@@ -84,6 +84,11 @@ function watchWorld() {
   });
 }
 
+async function turnStateHash(squads,mapJson,clock) {
+  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+  const bytes=new TextEncoder().encode(JSON.stringify(stable({squads,mapJson,clock})));
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+}
 function worldDocument(world) {
   const squads = Array.isArray(world?.squads) ? world.squads : null;
   const map = world?.map;
@@ -370,7 +375,7 @@ const api = {
     if (!keys.length || keys.some(key => !["dossier", "mem", "mor", "r"].includes(key))) throw new Error("Неизвестные поля статистики.");
     if (patch.mem !== undefined && (!Array.isArray(patch.mem) || patch.mem.length > 100)) throw new Error("В составе может быть не больше 100 участников.");
     for (const key of ["dossier", "r"]) if (patch[key] !== undefined && (!patch[key] || typeof patch[key] !== "object" || Array.isArray(patch[key]))) throw new Error("Неверный формат данных.");
-    if (patch.mor !== undefined && patch.mor !== null && (!Number.isFinite(patch.mor) || patch.mor < 0 || patch.mor > 100)) throw new Error("Мораль должна быть от 0 до 100.");
+    if (patch.mor !== undefined && patch.mor !== null && (!Number.isFinite(patch.mor) || patch.mor < -1000000 || patch.mor > 100)) throw new Error("Проверьте значение морали (от −1000000 до 100).");
     const clean = JSON.parse(JSON.stringify(patch));
     if (new Blob([JSON.stringify(clean)]).size > 200000) throw new Error("Слишком много данных в записи. Сократите описания.");
     const stable = value => value == null ? "null" : Array.isArray(value) ? "[" + value.map(stable).join(",") + "]" : typeof value === "object" ? "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stable(value[key])).join(",") + "}" : JSON.stringify(value);
@@ -408,10 +413,31 @@ const api = {
     const ref = doc(db, "public", "gameClock");
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
+      const worldRef=doc(db,"public","world"),undoRef=doc(db,"public","turnUndo"),worldSnap=await transaction.get(worldRef);
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
+      if(current.turn!==normalizeGameClock(fallback).turn)throw new Error("Ход уже изменился. Обновите страницу.");
+      if(!worldSnap.exists()||!window.LLEconomy)throw new Error("Дождитесь загрузки общей карты и экономики.");
+      const world=worldSnap.data(),squads=window.LLEconomy.advance(world.squads),before={squads:world.squads,mapJson:world.mapJson,version:world.version||1};
       const next = advanceCalendar(current);
+      const afterHash=await turnStateHash(squads,world.mapJson,next);
+      if(new Blob([JSON.stringify({squads,mapJson:world.mapJson})]).size>850000)throw new Error("Общая база заполнена.");
+      transaction.set(undoRef,{before,clock:current,afterHash,createdBy:state.user.uid,createdAt:serverTimestamp()});
+      transaction.update(worldRef,{squads,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       transaction.set(ref, { ...next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
-      return next;
+      return {clock:next,squads};
+    });
+  },
+  async rollbackGameTurn() {
+    if(!db||!["master","owner"].includes(state.profile?.role))throw new Error("Откат доступен только мастеру.");
+    return runTransaction(db,async tx=>{
+      const worldRef=doc(db,"public","world"),clockRef=doc(db,"public","gameClock"),undoRef=doc(db,"public","turnUndo");
+      const world=await tx.get(worldRef),clock=await tx.get(clockRef),undo=await tx.get(undoRef);
+      if(!world.exists()||!clock.exists()||!undo.exists())throw new Error("Нет снимка для отката. Снимки создаются при смене хода начиная с этого обновления.");
+      const saved=undo.data();
+      if(await turnStateHash(world.data().squads,world.data().mapJson,normalizeGameClock(clock.data()))!==saved.afterHash)throw new Error("После смены хода уже изменены отряды, карта или дата. Откат остановлен, чтобы не потерять эти изменения. Используйте резервную копию.");
+      tx.update(worldRef,{...saved.before,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.set(clockRef,{...saved.clock,updatedBy:state.user.uid,updatedAt:serverTimestamp()});tx.delete(undoRef);
+      return {clock:saved.clock,squads:saved.before.squads};
     });
   },
   async submitApplication(application) {
