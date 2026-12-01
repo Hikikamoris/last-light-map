@@ -89,6 +89,20 @@ async function turnStateHash(squads,mapJson,clock) {
   const bytes=new TextEncoder().encode(JSON.stringify(stable({squads,mapJson,clock})));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
 }
+// Keep each world in its own document to stay below Firestore's document limit.
+function turnSaveMeta(id, clock, kind) {
+  return { id, clock: normalizeGameClock(clock), kind, createdMs: Date.now() };
+}
+function writeTurnSave(tx, index, world, clock, kind, id) {
+  const before = { squads: world.squads, mapJson: world.mapJson, version: world.version || 1 };
+  if (new Blob([JSON.stringify({before,clock})]).size > 850000) throw new Error("Состояние слишком большое для сохранения. Переход отменён.");
+  const entry = turnSaveMeta(id, clock, kind);
+  const all = [...(Array.isArray(index.entries) ? index.entries : []), entry];
+  const entries = all.slice(-10);
+  tx.set(doc(db, "public", id), {before, clock: entry.clock, createdBy: state.user.uid, createdAt: serverTimestamp()});
+  tx.set(doc(db, "public", "turnSaves"), {entries});
+  all.slice(0, -10).forEach(item => tx.delete(doc(db, "public", item.id)));
+}
 function worldDocument(world) {
   const squads = Array.isArray(world?.squads) ? world.squads : null;
   const map = world?.map;
@@ -411,9 +425,11 @@ const api = {
   async advanceGameClock(fallback) {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Менять игровой ход может только мастер.");
     const ref = doc(db, "public", "gameClock");
+    const saveId = "turnSave_" + crypto.randomUUID();
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
       const worldRef=doc(db,"public","world"),undoRef=doc(db,"public","turnUndo"),worldSnap=await transaction.get(worldRef);
+      const saves = await transaction.get(doc(db,"public","turnSaves"));
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
       if(current.turn!==normalizeGameClock(fallback).turn)throw new Error("Ход уже изменился. Обновите страницу.");
       if(!worldSnap.exists()||!window.LLEconomy)throw new Error("Дождитесь загрузки общей карты и экономики.");
@@ -421,10 +437,46 @@ const api = {
       const next = advanceCalendar(current);
       const afterHash=await turnStateHash(squads,world.mapJson,next);
       if(new Blob([JSON.stringify({squads,mapJson:world.mapJson})]).size>850000)throw new Error("Общая база заполнена.");
+      writeTurnSave(transaction,saves.exists()?saves.data():{},world,current,"turn",saveId);
       transaction.set(undoRef,{before,clock:current,afterHash,createdBy:state.user.uid,createdAt:serverTimestamp()});
       transaction.update(worldRef,{squads,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       transaction.set(ref, { ...next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
       return {clock:next,squads};
+    });
+  },
+  async listTurnSaves() {
+    if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Сохранения доступны только мастеру.");
+    return runTransaction(db, async tx => {
+      const index = await tx.get(doc(db,"public","turnSaves"));
+      const world = await tx.get(doc(db,"public","world"));
+      const clock = await tx.get(doc(db,"public","gameClock"));
+      const undo = await tx.get(doc(db,"public","turnUndo"));
+      if (!world.exists() || !clock.exists()) throw new Error("Дождитесь загрузки общей карты и даты.");
+      const entries = index.exists() && Array.isArray(index.data().entries) ? index.data().entries : [];
+      if (!entries.length && undo.exists()) entries.push(turnSaveMeta("turnUndo",undo.data().clock,"legacy"));
+      return { entries: entries.slice().reverse(), current: normalizeGameClock(clock.data()), expectedHash: await turnStateHash(world.data().squads,world.data().mapJson,normalizeGameClock(clock.data())) };
+    });
+  },
+  async restoreTurnSave(id, expectedHash) {
+    if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Восстановление доступно только мастеру.");
+    if (typeof id !== "string" || !/^(turnSave_[a-zA-Z0-9-]+|turnUndo)$/.test(id)) throw new Error("Выберите сохранение из списка.");
+    const safetyId = "turnSave_" + crypto.randomUUID();
+    return runTransaction(db, async tx => {
+      const worldRef=doc(db,"public","world"),clockRef=doc(db,"public","gameClock");
+      const index=await tx.get(doc(db,"public","turnSaves"));
+      const world=await tx.get(worldRef),clock=await tx.get(clockRef),saved=await tx.get(doc(db,"public",id));
+      const manifest=index.exists()?index.data():{};
+      if (!saved.exists() || (id!=="turnUndo" && !(manifest.entries||[]).some(e=>e.id===id))) throw new Error("Это сохранение уже недоступно. Обновите список.");
+      if (!world.exists() || !clock.exists()) throw new Error("Не удалось прочитать текущее состояние.");
+      if (await turnStateHash(world.data().squads,world.data().mapJson,normalizeGameClock(clock.data())) !== expectedHash) throw new Error("Пока было открыто окно, данные изменились. Обновите список и подтвердите восстановление ещё раз.");
+      const value=saved.data();
+      if (!Array.isArray(value.before?.squads) || typeof value.before.mapJson!=="string" || !value.clock) throw new Error("Сохранение повреждено.");
+      JSON.parse(value.before.mapJson);
+      writeTurnSave(tx,manifest,world.data(),normalizeGameClock(clock.data()),"restore",safetyId);
+      tx.update(worldRef,{...value.before,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.set(clockRef,{...normalizeGameClock(value.clock),updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.delete(doc(db,"public","turnUndo"));
+      return {clock:normalizeGameClock(value.clock),squads:value.before.squads,mapJson:value.before.mapJson};
     });
   },
   async rollbackGameTurn() {
