@@ -51,6 +51,7 @@ export function createReconStore(context) {
   let publishPending = false;
   let activation = "", canRetry = false, needsSetup = false;
   let attempt = null, retryTimer = null, delay = 5000, holder = null;
+  let streamRetryTimer = null, streamDelay = 2000;
   function setStatus(message,retry = false) {
     if (activation === message && canRetry === retry) return;
     activation = message;
@@ -123,6 +124,8 @@ export function createReconStore(context) {
   function suspend() {
     epoch++;
     identity = "";
+    clearTimeout(streamRetryTimer);
+    streamRetryTimer = null;
     stopSetup();
     stopEnvelopes?.();
     stopEnvelopes = null;
@@ -150,6 +153,7 @@ export function createReconStore(context) {
     const request = query(collection(db,"broadcasts"),predicate);
     stopEnvelopes = onSnapshot(request, {includeMetadataChanges:true}, snapshot => {
       if (epoch !== generation || snapshot.metadata.fromCache) return;
+      streamDelay = 2000;
       const available = new Set();
       for (const docSnap of snapshot.docs) {
         const envelope = docSnap.data();
@@ -160,23 +164,32 @@ export function createReconStore(context) {
         available.add(id);
         const existing = sectors.get(id);
         if (existing) { existing.readers = readers; continue; }
-        const sector = {readers, payload:null, stop:() => {}};
+        const sector = {readers, payload:null, stopListener:() => {}, retryTimer:null, retryDelay:2000,
+          stop() { this.stopListener(); clearTimeout(this.retryTimer); this.retryTimer=null; }};
         sectors.set(id,sector);
-        sector.stop = onSnapshot(refs(id).payload, {includeMetadataChanges:true}, data => {
-          if (epoch !== generation || sectors.get(id) !== sector || data.metadata.fromCache) return;
-          try { sector.payload = data.exists() ? parsePayload(id, data) : null; }
-          catch (error) { sector.payload = null; problem(error); }
-          if (master && !data.metadata.hasPendingWrites) {
-            if (!data.exists()) requestSetup();
-            else if (sectors.size === sectorCount && [...sectors.values()].every(s => s.payload)) stopSetup();
-          }
-          notify();
-        }, error => {
+        const attachPayload = () => {
           if (epoch !== generation || sectors.get(id) !== sector) return;
-          sector.payload = null;
-          if (error.code !== "permission-denied") problem(error);
-          notify();
-        });
+          sector.stopListener = onSnapshot(refs(id).payload, {includeMetadataChanges:true}, data => {
+            if (epoch !== generation || sectors.get(id) !== sector || data.metadata.fromCache) return;
+            sector.retryDelay=2000;
+            try { sector.payload = data.exists() ? parsePayload(id, data) : null; }
+            catch (error) { sector.payload = null; problem(error); }
+            if (master && !data.metadata.hasPendingWrites) {
+              if (!data.exists()) requestSetup();
+              else if (sectors.size === sectorCount && [...sectors.values()].every(s => s.payload)) stopSetup();
+            }
+            notify();
+          }, error => {
+            if (epoch !== generation || sectors.get(id) !== sector) return;
+            sector.payload = null;
+            problem(new Error(error.code === "permission-denied" ? "Доступ к сектору пока не подтвердился. Повторяем подключение…" : (error.message || "Повторяем подключение к сектору…")));
+            notify();
+            clearTimeout(sector.retryTimer);
+            sector.retryTimer=setTimeout(() => {sector.retryTimer=null;sector.stopListener();attachPayload();},sector.retryDelay);
+            sector.retryDelay=Math.min(30000,sector.retryDelay*2);
+          });
+        };
+        attachPayload();
       }
       for (const [id, sector] of sectors) {
         if (!available.has(id)) {sector.stop(); sectors.delete(id);}
@@ -186,7 +199,11 @@ export function createReconStore(context) {
     }, error => {
       if (epoch !== generation) return;
       suspend();
-      problem(error);
+      problem(new Error(error.code === "permission-denied" ? "Доступ к разведке пока не подтвердился. Повторяем подключение…" : (error.message || "Повторяем подключение к разведке…")));
+      if (subscribers.size) {
+        streamRetryTimer = setTimeout(() => {streamRetryTimer=null;sync();},streamDelay);
+        streamDelay = Math.min(30000,streamDelay * 2);
+      }
     });
   }
   function ensureMaster() {

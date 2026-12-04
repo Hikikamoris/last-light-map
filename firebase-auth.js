@@ -1,4 +1,4 @@
-import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261204-auto1";
+import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261205-auto2";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
 let browserLocalPersistence, browserSessionPersistence, setPersistence;

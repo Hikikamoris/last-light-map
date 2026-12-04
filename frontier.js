@@ -102,7 +102,7 @@
     waiting.push(async () => {
       if (!current()) return;
       try {
-        const response = await fetch('./assets/recon/v2/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v3/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
@@ -160,8 +160,15 @@
   function attach(map,editor) {
     if(views.has(map)) return;
     const pane=map.createPane('reconTerrain');pane.style.zIndex=409;pane.style.pointerEvents='none';
+    const seamPane=map.createPane('reconSeams');seamPane.style.zIndex=411;seamPane.style.pointerEvents='none';
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
     const view={map,editor,images:new Map(),fog:L.layerGroup().addTo(map),marks:L.layerGroup().addTo(map)};
+    for (const [side,n] of [['south',2],['south',3],['south',4],['south',6],['east',2],['east',3],['east',4]]) {
+      const bounds=side==='south'
+        ? L.latLngBounds([0,n*160],[27.5,(n+1)*160])
+        : L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
+      L.imageOverlay('./assets/recon/seams-v3/'+side+n+'.webp',bounds,{pane:'reconSeams',interactive:false}).addTo(map);
+    }
     views.set(map,view);map.whenReady(()=>{view.ready=true;render(view)});map.on('moveend zoomend resize',()=>syncImages(view));
     drifting.add(view);
     if(!editor){
@@ -211,7 +218,7 @@
     panel.dataset.id=id;
     const body=panel.querySelector('.ds-dialog-body');
     body.innerHTML='<label class="ds-field">Сектор<select data-sector>'+Array.from(sectors.values(),v=>'<option value="'+v.id+'" '+(v.id===id?'selected':'')+'>'+v.label+'</option>').join('')+'</select></label>'+
-      (data?'<h3>Кому открыт сектор</h3><div class="recon-players"></div><button type="button" data-grant disabled>Сохранить доступ</button><h3>Метки разведки</h3><div class="recon-pins"></div>'+
+      (data?'<h3>Кому открыть сектор</h3><p class="ds-caption">Выбор игрока сохраняется сразу.</p><div class="recon-players"></div><h3>Метки разведки</h3><div class="recon-pins"></div>'+
         (picked?'<label class="ds-field">Название метки<input data-title maxlength="100"></label><label class="ds-field">Описание<textarea data-description maxlength="900"></textarea></label><button type="button" data-add>Поставить метку здесь</button>':'<p class="ds-caption">Нажмите на место в этом секторе на карте, чтобы поставить метку.</p>'):
         '')+'<p role="status" aria-live="polite"></p>'+
       (data?'':'<button type="button" data-retry-activation hidden>Повторить подключение</button>');
@@ -225,7 +232,6 @@
         if(!directory.has(uid))directory.set(uid,'Ранее открытый доступ · '+uid.slice(-6));
       }
       players.innerHTML=Array.from(directory,([uid,name])=>'<label><input type="checkbox" data-uid="'+esc(uid)+'" '+(data.visibleTo.includes(uid)?'checked':'')+'> '+esc(name)+'</label>').join('')||'Пока нет активных игроков.';
-      panel.querySelector('[data-grant]').disabled=!directory.size;
     }
     LLAuth.listUsers().then(list).catch(e=>{if(players.isConnected)players.textContent=e.message;});
     panel.querySelector('.recon-pins').innerHTML=(data.markers||[]).map((m,i)=>'<div><span>'+esc(m.title)+'</span><button type="button" data-remove="'+i+'">Убрать</button></div>').join('')||'Меток пока нет.';
@@ -247,8 +253,25 @@
     catch(e){if(form.isConnected)note(e.message||'Не удалось сохранить разведданные.');}
     finally{saving=false;form.inert=false;}
   }
+  async function saveAudience(){
+    if(saving||!isMaster()||!formSnapshot)return;
+    const form=panel.querySelector('form'),id=panel.dataset.id;
+    const before=[...formSnapshot.visibleTo];
+    const selected=Array.from(panel.querySelectorAll('[data-uid]:checked'),el=>el.dataset.uid);
+    if(JSON.stringify([...selected].sort())===JSON.stringify([...before].sort()))return;
+    saving=true;form.inert=true;note('Сохраняем доступ…');
+    try{
+      await LLRecon.setAudience(id,selected,before);
+      formSnapshot.visibleTo=selected;
+      note('Доступ сохранён. У выбранных игроков сектор откроется автоматически.');
+    }catch(error){
+      panel.querySelectorAll('[data-uid]').forEach(input=>{input.checked=before.includes(input.dataset.uid)});
+      note(error.message||'Не удалось сохранить доступ. Попробуйте ещё раз.');
+    }finally{saving=false;form.inert=false;}
+  }
   panel.addEventListener('change',e=>{
     if(e.target.matches('[data-sector]')){const sector=sectors.get(e.target.value);if(window.EM)EM.panTo(sector.bounds.getCenter());pick(e.target.value);return;}
+    if(e.target.matches('[data-uid]')){void saveAudience();return;}
   });
   panel.addEventListener('click',async e=>{
     const button=e.target.closest('button');
@@ -264,10 +287,6 @@
     }
     const id=panel.dataset.id,old=formSnapshot;
     if(!old)return;
-    if(button.hasAttribute('data-grant')){
-      const selected=Array.from(panel.querySelectorAll('[data-uid]:checked'),el=>el.dataset.uid);
-      return edit(()=>LLRecon.setAudience(id,selected,old.visibleTo));
-    }
     const pins=old.markers||[];
     if(button.hasAttribute('data-remove'))return edit(()=>LLRecon.updateMarkers(id,pins.filter((_,i)=>i!==Number(button.dataset.remove)),pins));
     if(button.hasAttribute('data-add')&&picked){
@@ -288,7 +307,12 @@
         const point=picked && {lng:picked.x,lat:715-picked.y};
         pick(panel.dataset.id,point);
       }
-    },e=>{reconError=e.message||String(e);if(formSnapshot)note(reconError);else showActivation();});
+    },e=>{
+      const message=e.message||String(e);
+      if(reconError!==message&&!isMaster())toast(message,'error');
+      reconError=message;
+      if(formSnapshot)note(reconError);else showActivation();
+    });
   }
   window.addEventListener('ll:recon-activation',()=>{reconError='';showActivation();});
   window.addEventListener('ll:auth-state',bind);

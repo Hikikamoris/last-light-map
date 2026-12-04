@@ -9,7 +9,7 @@
 .recon-players label:has(input:checked){border-color:#9c8546;background:#232719}
 .recon-players input{accent-color:var(--gd)}
 .recon-dialog [role=status]:empty{display:none}
-.recon-dialog button[data-grant],.recon-dialog button[data-add]{background:var(--gd);color:#17170f;font-weight:600;min-height:42px}
+.recon-dialog button[data-add]{background:var(--gd);color:#17170f;font-weight:600;min-height:42px}
 .recon-dialog button:disabled{opacity:.55}
 .recon-pins>div{border-bottom:1px solid var(--bd);padding:4px 0}
 .recon-pins span,.recon-dialog [role=status]{min-width:0;overflow-wrap:anywhere}
