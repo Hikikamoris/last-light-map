@@ -1,0 +1,16 @@
+.ds-dialog.recon-dialog{width:min(500px,calc(100vw - 24px))}
+.recon-dialog h3{margin:18px 0 8px}
+.recon-players,.recon-pins{display:grid;gap:6px;margin:6px 0 12px}
+.recon-players label,.recon-pins>div{display:flex;align-items:center;gap:8px;min-height:36px}
+.recon-pins>div{justify-content:space-between}
+.recon-players input{width:auto}
+.recon-dialog .ds-field{margin:8px 0}
+.recon-players label{min-height:44px;padding:5px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);cursor:pointer}
+.recon-players label:has(input:checked){border-color:#9c8546;background:#232719}
+.recon-players input{accent-color:var(--gd)}
+.recon-dialog [role=status]:empty{display:none}
+.recon-dialog button[data-grant],.recon-dialog button[data-add]{background:var(--gd);color:#17170f;font-weight:600;min-height:42px}
+.recon-dialog button:disabled{opacity:.55}
+.recon-pins>div{border-bottom:1px solid var(--bd);padding:4px 0}
+.recon-pins span,.recon-dialog [role=status]{min-width:0;overflow-wrap:anywhere}
+.recon-dialog input[type=file]{width:100%;max-width:100%}

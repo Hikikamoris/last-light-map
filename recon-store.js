@@ -1,0 +1,226 @@
+/* Each sector's recipient list is enforced by Firestore. Its decryption key and
+   markers live in a child document governed by that same recipient list. */
+const prefix = "recon-v1-";
+const channel = "Разведка карты";
+const sectorIds = new Set();
+for (let row = -1; row <= 5; row++) {
+  for (let col = -1; col <= 8; col++) {
+    if (row === -1 || row === 5 || col === -1 || col === 8) sectorIds.add("r" + row + "c" + col);
+  }
+}
+export const sectorCount = sectorIds.size;
+export const isReconRecord = id => id.startsWith(prefix) && sectorIds.has(id.slice(prefix.length));
+
+function validKey(raw) {
+  return typeof raw === "string" && /^[A-Za-z0-9+/]{43}=$/.test(raw) && btoa(atob(raw)) === raw;
+}
+function sortedReaders(values) {
+  if (!Array.isArray(values)) throw new Error("Укажите получателей.");
+  return [...new Set(values.filter(uid => typeof uid === "string" && uid.length && uid.length <= 128))].sort();
+}
+function parseMarkers(id, values) {
+  if (!Array.isArray(values) || values.length > 100) throw new Error("В одном секторе можно разместить до 100 меток.");
+  const [,r,c] = /^r(-?\d+)c(-?\d+)$/.exec(id);
+  const x = Number(c) * 160, y = Number(r) * 143;
+  const markerIds = new Set();
+  return values.map(marker => {
+    if (!marker || typeof marker.id !== "string" || !marker.id.length || marker.id.length > 100 || markerIds.has(marker.id))
+      throw new Error("У каждой метки должен быть свой идентификатор.");
+    if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y) || marker.x < x || marker.x > x + 160 || marker.y < y || marker.y > y + 143)
+      throw new Error("Поставьте метку внутри выбранного сектора.");
+    markerIds.add(marker.id);
+    return {
+      id: marker.id, x: marker.x, y: marker.y, title: String(marker.title || "Метка").slice(0,100),
+      caption: String(marker.caption || "").slice(0,48), description: String(marker.description || "").slice(0,1000),
+      color: /^#[a-f0-9]{6}$/i.test(marker.color) ? marker.color : "#e2b94a",
+      symbol: /^[a-z0-9_-]{1,32}$/i.test(marker.symbol) ? marker.symbol : "post"
+    };
+  });
+}
+function parsePayload(id, snap) {
+  const data = JSON.parse(snap.data().text);
+  if (!validKey(data.key)) throw new Error("Файл разведки повреждён.");
+  return {key: data.key, markers: parseMarkers(id, data.markers)};
+}
+
+export function createReconStore(context) {
+  const subscribers = new Set();
+  const sectors = new Map();
+  let stopEnvelopes = null, identity = "", epoch = 0;
+  let publishPending = false;
+  function rows() {
+    return Array.from(sectors.entries()).filter(([,sector]) => sector.payload).map(([id,sector]) => ({
+      id, visibleTo: [...sector.readers], markers: sector.payload.markers.map(marker => ({...marker}))
+    }));
+  }
+  function notify() {
+    if (publishPending) return;
+    publishPending = true;
+    queueMicrotask(() => {
+      publishPending = false;
+      for (const sub of subscribers) sub.receive(rows());
+    });
+  }
+  function problem(error) {
+    for (const sub of subscribers) sub.fail?.(error);
+  }
+  function suspend() {
+    epoch++;
+    identity = "";
+    stopEnvelopes?.();
+    stopEnvelopes = null;
+    for (const sector of sectors.values()) sector.stop();
+    sectors.clear();
+    notify();
+  }
+  function refs(id) {
+    if (!sectorIds.has(id)) throw new Error("Неизвестный сектор разведки.");
+    const {db,doc} = context();
+    const parent = doc(db, "broadcasts", prefix + id);
+    return {parent, payload: doc(parent, "comments", "atlas")};
+  }
+  function sync() {
+    const {db,state,query,collection,where,onSnapshot} = context();
+    const master = ["owner","master"].includes(state.profile?.role);
+    const allowed = db && state.user && (master || state.profile?.status === "active");
+    const next = allowed && subscribers.size ? state.user.uid + (master ? ":master" : ":player") : "";
+    if (next === identity) return;
+    suspend();
+    identity = next;
+    if (!identity) return;
+    const generation = epoch;
+    const predicate = master ? where("channel","==",channel) : where("visibleTo","array-contains",state.user.uid);
+    const request = query(collection(db,"broadcasts"),predicate);
+    stopEnvelopes = onSnapshot(request, {includeMetadataChanges:true}, snapshot => {
+      if (epoch !== generation || snapshot.metadata.fromCache) return;
+      const available = new Set();
+      for (const docSnap of snapshot.docs) {
+        const envelope = docSnap.data();
+        if (!isReconRecord(docSnap.id) || envelope.channel !== channel || envelope.audience !== "selected") continue;
+        const id = docSnap.id.slice(prefix.length);
+        const readers = sortedReaders(envelope.visibleTo);
+        if (!master && !readers.includes(state.user.uid)) continue;
+        available.add(id);
+        const existing = sectors.get(id);
+        if (existing) { existing.readers = readers; continue; }
+        const sector = {readers, payload:null, stop:() => {}};
+        sectors.set(id,sector);
+        sector.stop = onSnapshot(refs(id).payload, {includeMetadataChanges:true}, data => {
+          if (epoch !== generation || sectors.get(id) !== sector || data.metadata.fromCache) return;
+          try { sector.payload = data.exists() ? parsePayload(id, data) : null; }
+          catch (error) { sector.payload = null; problem(error); }
+          notify();
+        }, error => {
+          if (epoch !== generation || sectors.get(id) !== sector) return;
+          sector.payload = null;
+          if (error.code !== "permission-denied") problem(error);
+          notify();
+        });
+      }
+      for (const [id, sector] of sectors) {
+        if (!available.has(id)) {sector.stop(); sectors.delete(id);}
+      }
+      notify();
+    }, error => {
+      if (epoch !== generation) return;
+      suspend();
+      problem(error);
+    });
+  }
+  function ensureMaster() {
+    const {state,db} = context();
+    if (!db || !state.user || !["master","owner"].includes(state.profile?.role)) throw new Error("Разведкой управляет мастер.");
+  }
+  async function importKeys(file) {
+    ensureMaster();
+    const data = file && typeof file.text === "function" ? JSON.parse(await file.text()) : file;
+    if (data?.version !== 1 || !data.keys || Object.keys(data.keys).length !== sectorCount ||
+      ![...sectorIds].every(id => validKey(data.keys[id]))) throw new Error("Выберите мастерский файл ключей для всех 30 секторов.");
+    const keys = new Map(Object.entries(data.keys)), {db,state,runTransaction,serverTimestamp} = context();
+    const records = [...keys].map(([id,key]) => ({id,key,...refs(id)}));
+    // A digest binds all envelopes to one bundle even if a network outage
+    // interrupts the per-sector writes or two masters import at once.
+    const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(records.map(r => [r.id,r.key]).sort((a,b) => a[0].localeCompare(b[0],"en")))));
+    const packageLabel = "Закрытый сектор карты · " + [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2,"0")).join("");
+    // Rules check the existing parent on child creation. Empty envelopes commit
+    // first so an interrupted/retried import never exposes partial secrets.
+    await runTransaction(db, async tx => {
+      const current = await Promise.all(records.map(record => tx.get(record.parent)));
+      records.forEach((record, i) => {
+        if (current[i].exists()) {
+          const old = current[i].data();
+          if (old.channel !== channel || old.audience !== "selected") throw new Error("Конфликт данных сектора.");
+          if (old.text !== packageLabel) throw new Error("Сектора уже связаны с другим комплектом ключей. Используйте исходный файл.");
+          return;
+        }
+        tx.set(record.parent, {
+          authorUid:state.user.uid, senderName:"Мастер", channel, text:packageLabel, imageUrl:"",
+          // Rules require a nonempty array. A null value cannot match an account UID.
+          visibleTo:[null], audience:"selected", status:"Событие", createdAt:serverTimestamp(), updatedAt:serverTimestamp()
+        });
+      });
+    });
+    // Reading protected child documents uses a separate rule lookup of the
+    // parent per sector. Keep each transaction below the rule-call limit.
+    for (let i = 0; i < records.length; i += 6) {
+      const group = records.slice(i,i+6);
+      await runTransaction(db, async tx => {
+        const current = await Promise.all(group.map(record => tx.get(record.payload)));
+        group.forEach((record, j) => {
+          if (current[j].exists()) {
+            if (parsePayload(record.id,current[j]).key !== record.key)
+              throw new Error("Эта карта уже использует другой комплект ключей. Потребуется исходный файл.");
+            return;
+          }
+          tx.set(record.payload, {authorUid:state.user.uid, displayName:"Мастер", createdAt:serverTimestamp(),
+            text:JSON.stringify({key:record.key, markers:[]})});
+        });
+      });
+    }
+    return sectorCount;
+  }
+  async function setAudience(id, uids, previous) {
+    ensureMaster();
+    const readers = sortedReaders(uids);
+    if (readers.length !== new Set(uids).size || readers.length > 100) throw new Error("Выберите до 100 игроков.");
+    const {db,runTransaction,serverTimestamp} = context(), {parent,payload} = refs(id);
+    return runTransaction(db, async tx => {
+      const [envelope,secret] = await Promise.all([tx.get(parent),tx.get(payload)]);
+      if (!envelope.exists() || !secret.exists()) throw new Error("Сначала загрузите ключи разведки.");
+      const current = envelope.data();
+      if (current.channel !== channel || current.audience !== "selected") throw new Error("Неверные настройки доступа сектора.");
+      if (previous && JSON.stringify(sortedReaders(current.visibleTo)) !== JSON.stringify(sortedReaders(previous)))
+        throw new Error("Другой мастер уже изменил доступ. Откройте сектор ещё раз.");
+      tx.update(parent,{visibleTo:readers.length ? readers : [null], updatedAt:serverTimestamp()});
+    });
+  }
+  async function updateMarkers(id, markers, previous) {
+    ensureMaster();
+    const next = parseMarkers(id,markers), {db,runTransaction} = context(), {payload} = refs(id);
+    return runTransaction(db, async tx => {
+      const snap = await tx.get(payload);
+      if (!snap.exists()) throw new Error("Сначала загрузите ключи разведки.");
+      const current = parsePayload(id,snap);
+      if (previous && JSON.stringify(parseMarkers(id, previous)) !== JSON.stringify(current.markers))
+        throw new Error("Метки изменились в другом окне. Откройте сектор ещё раз.");
+      tx.update(payload,{text:JSON.stringify({key:current.key,markers:next})});
+    });
+  }
+  async function decrypt(id, bytes) {
+    const key = sectors.get(id)?.payload?.key, generation = epoch;
+    if (!key) throw new Error("Сектор пока не открыт.");
+    const cryptoKey = await crypto.subtle.importKey("raw",Uint8Array.from(atob(key),c=>c.charCodeAt(0)),{name:"AES-GCM"},false,["decrypt"]);
+    const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const result = await crypto.subtle.decrypt({name:"AES-GCM",iv:data.subarray(0,12)},cryptoKey,data.subarray(12));
+    if (epoch !== generation || sectors.get(id)?.payload?.key !== key) throw new Error("Доступ к сектору изменился.");
+    return result;
+  }
+  function watch(receive,fail) {
+    const sub = {receive,fail};
+    subscribers.add(sub);
+    sync();
+    receive(rows());
+    return () => {subscribers.delete(sub); if (!subscribers.size) suspend();};
+  }
+  return {api:{watch, importKeys, setAudience, updateMarkers, decrypt},sync,suspend};
+}

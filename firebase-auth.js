@@ -1,3 +1,4 @@
+import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261201-frontier1";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
 let browserLocalPersistence, browserSessionPersistence, setPersistence;
@@ -8,6 +9,10 @@ const state = { ready: false, configured: false, user: null, profile: null, appl
 let auth = null;
 let db = null;
 let authPersistence = null;
+const reconStore = createReconStore(() => ({
+  db, state, doc, collection, query, where, onSnapshot, runTransaction, serverTimestamp
+}));
+window.LLRecon = reconStore.api;
 let stopProfile = null;
 let stopApplication = null;
 let stopPosts = null;
@@ -118,6 +123,35 @@ function worldDocument(world) {
   return { ...data, version: 1, updatedBy: state.user.uid, updatedAt: serverTimestamp() };
 }
 
+function inPublicMap(x, y) {
+  return Number.isFinite(Number(x)) && Number.isFinite(Number(y)) &&
+    x >= 0 && x <= 1280 && y >= 0 && y <= 715;
+}
+
+function checkPublicSquadPosition(squad, previous) {
+  if ((squad.x == null && squad.y == null) || inPublicMap(squad.x, squad.y)) return;
+  if (previous && previous.x === squad.x && previous.y === squad.y) return;
+  throw new Error("Центр отряда виден всем игрокам. Разместите его на основной карте. Для отметки на новых землях откройте «Разведку».");
+}
+
+function checkPublicGeometry(next, previous) {
+  const map = JSON.parse(next.mapJson);
+  const oldMap = previous?.mapJson ? JSON.parse(previous.mapJson) : previous?.map || {};
+  for (const kind of ["lines", "zones", "pts", "labels"]) {
+    const oldFeatures = new Map((oldMap[kind] || []).map(feature => [feature.id, feature]));
+    for (const feature of map[kind]) {
+      const points = kind === "lines" || kind === "zones" ? feature.pts : [[feature.x, feature.y]];
+      if (Array.isArray(points) && points.every(p => Array.isArray(p) && inPublicMap(p[0], p[1]))) continue;
+      // Some old published contours extend past the image. Unrelated edits
+      // must still save while new frontier information stays out of public/world.
+      if (JSON.stringify(oldFeatures.get(feature.id)) === JSON.stringify(feature)) continue;
+      throw new Error("Объект выходит за основную карту. На новых землях ставьте метки через «Разведку», чтобы их увидели только выбранные игроки.");
+    }
+  }
+  const oldSquads = new Map((previous?.squads || []).map(squad => [String(squad.id), squad]));
+  for (const squad of next.squads) checkPublicSquadPosition(squad, oldSquads.get(String(squad.id)));
+}
+
 function newApplicationSquad(squad) {
   const { id, n, l, c, x, y } = squad;
   const name = String(n || "").trim();
@@ -128,6 +162,7 @@ function newApplicationSquad(squad) {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || !/^#[0-9a-f]{6}$/i.test(c)) {
     throw new Error("Проверьте цвет и координаты отряда на карте.");
   }
+  checkPublicSquadPosition(squad, null);
   const count = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
   return {
     id, n: name, l: leader, c, x, y,
@@ -146,6 +181,7 @@ function newApplicationSquad(squad) {
 
 function publish() {
   state.ready = true;
+  reconStore.sync();
   window.LLAuthState = { ...state };
   window.dispatchEvent(new CustomEvent("ll:auth-state", { detail: window.LLAuthState }));
 }
@@ -174,6 +210,7 @@ async function ensurePlayerProfile(user) {
 }
 
 function clearListeners() {
+  reconStore.suspend();
   if (stopProfile) stopProfile();
   if (stopApplication) stopApplication();
   if (stopPosts) stopPosts();
@@ -232,14 +269,14 @@ function startWallListeners() {
   }
   const master = ["master", "owner"].includes(state.profile?.role);
   const broadcastQueries = master
-    ? [query(collection(db, "broadcasts"), limit(100))]
+    ? [query(collection(db, "broadcasts"), limit(100 + sectorCount))]
     : [query(collection(db, "broadcasts"), where("audience", "==", "all"), limit(100))];
-  if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100)));
+  if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100 + sectorCount)));
   const broadcastStreams = broadcastQueries.map(() => new Map());
   const broadcastStops = broadcastQueries.map((broadcastQuery, streamIndex) => onSnapshot(broadcastQuery, (snap) => {
     const rows = broadcastStreams[streamIndex];
     rows.clear();
-    snap.docs.forEach((d) => rows.set(d.id, { id: d.id, cloud: true, kind: "broadcast", ...d.data() }));
+    snap.docs.filter(d => !isReconRecord(d.id)).slice(0,100).forEach((d) => rows.set(d.id, { id: d.id, cloud: true, kind: "broadcast", ...d.data() }));
     broadcastEntries = Array.from(new Map(broadcastStreams.flatMap((stream) => Array.from(stream.entries()))).values());
     dispatchWallEntries();
   }, (error) => { state.error = error.message; publish(); }));
@@ -302,7 +339,12 @@ const api = {
   },
   async saveWorld(world) {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Публиковать отряды и карту может только мастер.");
-    await setDoc(doc(db, "public", "world"), worldDocument(world));
+    const ref = doc(db, "public", "world"), next = worldDocument(world);
+    await runTransaction(db, async tx => {
+      const current = await tx.get(ref);
+      checkPublicGeometry(next, current.data());
+      tx.set(ref, next);
+    });
   },
   async uploadCharacterPortrait(file) {
     if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Добавлять портрет может только мастер.");
@@ -369,6 +411,7 @@ const api = {
       if(create&&index>=0)throw new Error("Этот отряд уже существует. Закройте форму и повторите создание.");
       if(!create&&index<0)throw new Error("Отряд больше не существует.");
       const current=create?null:squads[index],fields=["n","l","c","x","y","territoryRadius","set","lvl","ownerUid"];
+      checkPublicSquadPosition(input,current);
       if(current&&fields.some(k=>(current[k]??null)!==(expected?.[k]??null)))throw new Error("Настройки уже изменил другой мастер. Откройте форму заново.");
       if(nextOwner&&squads.some(s=>String(s.id)!==String(id)&&s.ownerUid===nextOwner))throw new Error("У этого игрока уже есть отряд.");
       let app=null,appRef=null;
@@ -417,6 +460,7 @@ const api = {
     const created = await runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
       if (snap.exists()) return false;
+      checkPublicGeometry(payload, null);
       transaction.set(ref, payload);
       return true;
     });
@@ -671,7 +715,7 @@ const api = {
     const visibleTo = Array.isArray(marker?.visibleTo) ? Array.from(new Set(marker.visibleTo.map(String).filter(Boolean))).slice(0, 100) : [];
     const x = Number(marker?.x), y = Number(marker?.y);
     const color = /^#[0-9a-f]{6}$/i.test(String(marker?.color || "")) ? marker.color : "#e2b94a";
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 2000 || y < 0 || y > 2000) throw new Error("Не удалось определить точку на карте.");
+    if (!inPublicMap(x,y)) throw new Error("На новых землях добавляйте метки через «Разведку». Тогда метка откроется вместе с сектором.");
     if (!visibleTo.length) throw new Error("Выберите игроков, которым будет видна метка.");
     await setDoc(doc(collection(db, "privateMapMarkers")), {
       x, y, symbol: String(marker?.symbol || "post").slice(0, 32),
@@ -906,27 +950,39 @@ if (!isUsableConfig(config)) {
       state.error = error.message || "Не удалось завершить вход Google.";
       publish();
     });
+    let authGeneration = 0;
     onAuthStateChanged(auth, async (user) => {
+      const generation = ++authGeneration;
       clearListeners();
       state.user = user;
       state.profile = null;
       state.application = null;
       state.error = "";
       if (!user) { startWallListeners(); publish(); return; }
+      publish();
       try {
         await ensurePlayerProfile(user);
+        if (generation !== authGeneration) return;
         stopProfile = onSnapshot(doc(db, "users", user.uid), (snap) => {
+          if (generation !== authGeneration) return;
           state.profile = snap.exists() ? snap.data() : null;
           startWallListeners();
           startPrivateMarkerListener();
           publish();
-        }, (error) => { state.error = error.message; publish(); });
+        }, (error) => {
+          if (generation !== authGeneration) return;
+          state.profile = null;
+          state.error = error.message;
+          publish();
+        });
         stopApplication = onSnapshot(doc(db, "applications", user.uid), (snap) => {
+          if (generation !== authGeneration) return;
           state.application = snap.exists() ? { id: snap.id, ...snap.data() } : null;
           startWallListeners();
           publish();
-        }, (error) => { state.error = error.message; publish(); });
+        }, (error) => { if (generation === authGeneration) { state.error = error.message; publish(); } });
       } catch (error) {
+        if (generation !== authGeneration) return;
         state.error = error.message || "Не удалось загрузить профиль.";
         publish();
       }
