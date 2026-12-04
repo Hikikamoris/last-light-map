@@ -1,4 +1,4 @@
-import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261201-frontier1";
+import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261204-auto1";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
 let browserLocalPersistence, browserSessionPersistence, setPersistence;
@@ -269,7 +269,7 @@ function startWallListeners() {
   }
   const master = ["master", "owner"].includes(state.profile?.role);
   const broadcastQueries = master
-    ? [query(collection(db, "broadcasts"), limit(100 + sectorCount))]
+    ? [query(collection(db, "broadcasts"), limit(101 + sectorCount))]
     : [query(collection(db, "broadcasts"), where("audience", "==", "all"), limit(100))];
   if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100 + sectorCount)));
   const broadcastStreams = broadcastQueries.map(() => new Map());
@@ -521,6 +521,28 @@ const api = {
       tx.set(clockRef,{...normalizeGameClock(value.clock),updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.delete(doc(db,"public","turnUndo"));
       return {clock:normalizeGameClock(value.clock),squads:value.before.squads,mapJson:value.before.mapJson};
+    });
+  },
+  async resetTurnNumber(expectedHash) {
+    if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Сброс хода доступен только мастеру.");
+    const safetyId = "turnSave_" + crypto.randomUUID();
+    return runTransaction(db, async tx => {
+      const worldRef = doc(db, "public", "world");
+      const clockRef = doc(db, "public", "gameClock");
+      const indexRef = doc(db, "public", "turnSaves");
+      const world = await tx.get(worldRef);
+      const clock = await tx.get(clockRef);
+      const index = await tx.get(indexRef);
+      if (!world.exists() || !clock.exists()) throw new Error("Дождитесь загрузки общей карты и даты.");
+      const current = normalizeGameClock(clock.data());
+      const hash = await turnStateHash(world.data().squads, world.data().mapJson, current);
+      if (hash !== expectedHash) throw new Error("Ход или данные изменились. Обновите список и повторите.");
+      if (current.turn === 1) return current;
+      writeTurnSave(tx, index.exists() ? index.data() : {}, world.data(), current, "reset", safetyId);
+      const first = { ...current, turn: 1 };
+      tx.set(clockRef, { ...first, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
+      tx.delete(doc(db, "public", "turnUndo"));
+      return first;
     });
   },
   async rollbackGameTurn() {

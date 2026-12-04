@@ -13,4 +13,3 @@
 .recon-dialog button:disabled{opacity:.55}
 .recon-pins>div{border-bottom:1px solid var(--bd);padding:4px 0}
 .recon-pins span,.recon-dialog [role=status]{min-width:0;overflow-wrap:anywhere}
-.recon-dialog input[type=file]{width:100%;max-width:100%}

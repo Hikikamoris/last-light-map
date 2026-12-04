@@ -1,5 +1,6 @@
 /* Each sector's recipient list is enforced by Firestore. Its decryption key and
    markers live in a child document governed by that same recipient list. */
+import {bootstrapId,masterWrappingKey,readAtlas} from "./recon-bootstrap.js?v=20261204-auto1";
 const prefix = "recon-v1-";
 const channel = "Разведка карты";
 const sectorIds = new Set();
@@ -9,7 +10,7 @@ for (let row = -1; row <= 5; row++) {
   }
 }
 export const sectorCount = sectorIds.size;
-export const isReconRecord = id => id.startsWith(prefix) && sectorIds.has(id.slice(prefix.length));
+export const isReconRecord = id => id === bootstrapId || (id.startsWith(prefix) && sectorIds.has(id.slice(prefix.length)));
 
 function validKey(raw) {
   return typeof raw === "string" && /^[A-Za-z0-9+/]{43}=$/.test(raw) && btoa(atob(raw)) === raw;
@@ -39,7 +40,7 @@ function parseMarkers(id, values) {
 }
 function parsePayload(id, snap) {
   const data = JSON.parse(snap.data().text);
-  if (!validKey(data.key)) throw new Error("Файл разведки повреждён.");
+  if (!validKey(data.key)) throw new Error("Данные разведки повреждены.");
   return {key: data.key, markers: parseMarkers(id, data.markers)};
 }
 
@@ -48,6 +49,61 @@ export function createReconStore(context) {
   const sectors = new Map();
   let stopEnvelopes = null, identity = "", epoch = 0;
   let publishPending = false;
+  let activation = "", canRetry = false, needsSetup = false;
+  let attempt = null, retryTimer = null, delay = 5000, holder = null;
+  function setStatus(message,retry = false) {
+    if (activation === message && canRetry === retry) return;
+    activation = message;
+    canRetry = retry;
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("ll:recon-activation"));
+  }
+  function stopSetup() {
+    needsSetup = false;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    attempt?.abort();
+    attempt = null;
+    holder = null;
+    delay = 5000;
+    setStatus("");
+  }
+  async function activate() {
+    if (!needsSetup || !identity.endsWith(":master") || attempt) return;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    const active = attempt = new AbortController();
+    const check = () => {
+      if (attempt !== active) throw new Error("Сеанс мастера изменился.");
+      ensureMaster();
+    };
+    try {
+      setStatus("Подключаем разведку…");
+      const wrapping = holder || await masterWrappingKey(context(),check);
+      check();
+      holder = wrapping;
+      const bundle = await readAtlas(wrapping,active.signal);
+      check();
+      if (bundle) {
+        await importKeys(bundle);
+        check();
+        setStatus("Открываем карту…");
+      } else {
+        setStatus("Карта готовится. Разведка подключится автоматически.",true);
+      }
+    } catch (error) {
+      if (attempt === active) setStatus("Не удалось подключиться к разведке. Попробуем ещё раз.",true);
+    } finally {
+      if (attempt === active) {
+        attempt = null;
+        retryTimer = setTimeout(()=>{retryTimer=null;activate();},delay);
+        delay = Math.min(60000,delay * 2);
+      }
+    }
+  }
+  function requestSetup() {
+    needsSetup = true;
+    if (!attempt && !retryTimer) void activate();
+  }
   function rows() {
     return Array.from(sectors.entries()).filter(([,sector]) => sector.payload).map(([id,sector]) => ({
       id, visibleTo: [...sector.readers], markers: sector.payload.markers.map(marker => ({...marker}))
@@ -67,6 +123,7 @@ export function createReconStore(context) {
   function suspend() {
     epoch++;
     identity = "";
+    stopSetup();
     stopEnvelopes?.();
     stopEnvelopes = null;
     for (const sector of sectors.values()) sector.stop();
@@ -96,7 +153,7 @@ export function createReconStore(context) {
       const available = new Set();
       for (const docSnap of snapshot.docs) {
         const envelope = docSnap.data();
-        if (!isReconRecord(docSnap.id) || envelope.channel !== channel || envelope.audience !== "selected") continue;
+        if (docSnap.id === bootstrapId || !isReconRecord(docSnap.id) || envelope.channel !== channel || envelope.audience !== "selected") continue;
         const id = docSnap.id.slice(prefix.length);
         const readers = sortedReaders(envelope.visibleTo);
         if (!master && !readers.includes(state.user.uid)) continue;
@@ -109,6 +166,10 @@ export function createReconStore(context) {
           if (epoch !== generation || sectors.get(id) !== sector || data.metadata.fromCache) return;
           try { sector.payload = data.exists() ? parsePayload(id, data) : null; }
           catch (error) { sector.payload = null; problem(error); }
+          if (master && !data.metadata.hasPendingWrites) {
+            if (!data.exists()) requestSetup();
+            else if (sectors.size === sectorCount && [...sectors.values()].every(s => s.payload)) stopSetup();
+          }
           notify();
         }, error => {
           if (epoch !== generation || sectors.get(id) !== sector) return;
@@ -120,6 +181,7 @@ export function createReconStore(context) {
       for (const [id, sector] of sectors) {
         if (!available.has(id)) {sector.stop(); sectors.delete(id);}
       }
+      if (master && !snapshot.metadata.hasPendingWrites && available.size !== sectorCount) requestSetup();
       notify();
     }, error => {
       if (epoch !== generation) return;
@@ -131,11 +193,15 @@ export function createReconStore(context) {
     const {state,db} = context();
     if (!db || !state.user || !["master","owner"].includes(state.profile?.role)) throw new Error("Разведкой управляет мастер.");
   }
-  async function importKeys(file) {
+  async function importKeys(data) {
     ensureMaster();
-    const data = file && typeof file.text === "function" ? JSON.parse(await file.text()) : file;
+    const originalUid = context().state.user.uid, originalEpoch = epoch;
+    const checkIdentity = () => {
+      ensureMaster();
+      if (originalEpoch !== epoch || context().state.user.uid !== originalUid) throw new Error("Сеанс мастера изменился.");
+    };
     if (data?.version !== 1 || !data.keys || Object.keys(data.keys).length !== sectorCount ||
-      ![...sectorIds].every(id => validKey(data.keys[id]))) throw new Error("Выберите мастерский файл ключей для всех 30 секторов.");
+      ![...sectorIds].every(id => validKey(data.keys[id]))) throw new Error("Данные новых участков карты повреждены.");
     const keys = new Map(Object.entries(data.keys)), {db,state,runTransaction,serverTimestamp} = context();
     const records = [...keys].map(([id,key]) => ({id,key,...refs(id)}));
     // A digest binds all envelopes to one bundle even if a network outage
@@ -146,11 +212,12 @@ export function createReconStore(context) {
     // first so an interrupted/retried import never exposes partial secrets.
     await runTransaction(db, async tx => {
       const current = await Promise.all(records.map(record => tx.get(record.parent)));
+      checkIdentity();
       records.forEach((record, i) => {
         if (current[i].exists()) {
           const old = current[i].data();
           if (old.channel !== channel || old.audience !== "selected") throw new Error("Конфликт данных сектора.");
-          if (old.text !== packageLabel) throw new Error("Сектора уже связаны с другим комплектом ключей. Используйте исходный файл.");
+          if (old.text !== packageLabel) throw new Error("Сектора уже связаны с другим комплектом карты.");
           return;
         }
         tx.set(record.parent, {
@@ -166,10 +233,11 @@ export function createReconStore(context) {
       const group = records.slice(i,i+6);
       await runTransaction(db, async tx => {
         const current = await Promise.all(group.map(record => tx.get(record.payload)));
+        checkIdentity();
         group.forEach((record, j) => {
           if (current[j].exists()) {
             if (parsePayload(record.id,current[j]).key !== record.key)
-              throw new Error("Эта карта уже использует другой комплект ключей. Потребуется исходный файл.");
+              throw new Error("Эта карта уже использует другой комплект участков.");
             return;
           }
           tx.set(record.payload, {authorUid:state.user.uid, displayName:"Мастер", createdAt:serverTimestamp(),
@@ -186,7 +254,7 @@ export function createReconStore(context) {
     const {db,runTransaction,serverTimestamp} = context(), {parent,payload} = refs(id);
     return runTransaction(db, async tx => {
       const [envelope,secret] = await Promise.all([tx.get(parent),tx.get(payload)]);
-      if (!envelope.exists() || !secret.exists()) throw new Error("Сначала загрузите ключи разведки.");
+      if (!envelope.exists() || !secret.exists()) throw new Error("Дождитесь подключения разведки.");
       const current = envelope.data();
       if (current.channel !== channel || current.audience !== "selected") throw new Error("Неверные настройки доступа сектора.");
       if (previous && JSON.stringify(sortedReaders(current.visibleTo)) !== JSON.stringify(sortedReaders(previous)))
@@ -199,7 +267,7 @@ export function createReconStore(context) {
     const next = parseMarkers(id,markers), {db,runTransaction} = context(), {payload} = refs(id);
     return runTransaction(db, async tx => {
       const snap = await tx.get(payload);
-      if (!snap.exists()) throw new Error("Сначала загрузите ключи разведки.");
+      if (!snap.exists()) throw new Error("Дождитесь подключения разведки.");
       const current = parsePayload(id,snap);
       if (previous && JSON.stringify(parseMarkers(id, previous)) !== JSON.stringify(current.markers))
         throw new Error("Метки изменились в другом окне. Откройте сектор ещё раз.");
@@ -222,5 +290,6 @@ export function createReconStore(context) {
     receive(rows());
     return () => {subscribers.delete(sub); if (!subscribers.size) suspend();};
   }
-  return {api:{watch, importKeys, setAudience, updateMarkers, decrypt},sync,suspend};
+  return {api:{watch, importKeys, setAudience, updateMarkers, decrypt,
+    get activation(){return activation;},get canRetryActivation(){return canRetry;},retryActivation:activate},sync,suspend};
 }

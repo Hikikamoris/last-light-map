@@ -29,6 +29,28 @@
     '<feTurbulence type="fractalNoise" baseFrequency=".009 .015" numOctaves="5" seed="41" stitchTiles="stitch"/>' +
     '<feColorMatrix type="matrix" values=".10 .13 .10 0 .070  .11 .14 .10 0 .083  .11 .14 .11 0 .081  0 0 0 0 1"/>' +
     '</filter><rect width="100%" height="100%" fill="#323935"/><rect width="100%" height="100%" filter="url(#mist)"/></svg>');
+  const drifting = new Set();
+  let driftX = 0, driftY = 0, driftVx = .07, driftVy = .025, driftFrame = 0;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  function moveMist() {
+    driftFrame++;
+    if (driftFrame % 80 === 0) {
+      driftVx = Math.max(-.13,Math.min(.13,driftVx+(Math.random()-.5)*.045));
+      driftVy = Math.max(-.11,Math.min(.11,driftVy+(Math.random()-.5)*.04));
+    }
+    driftX += driftVx;
+    driftY += driftVy;
+    for (const view of drifting) {
+      if (!view.ready || !view.map.getContainer().offsetWidth) continue;
+      const svg=view.map.getPanes().reconFog.querySelector('svg');
+      const pattern=svg?.querySelector('#recon-mist-' + (view.editor?'master':'map'));
+      if(pattern)pattern.setAttribute('patternTransform','translate('+driftX.toFixed(2)+' '+driftY.toFixed(2)+')');
+    }
+    if(!still.matches&&!document.hidden)requestAnimationFrame(moveMist);
+  }
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!still.matches)requestAnimationFrame(moveMist)});
+  still.addEventListener('change',()=>{if(!still.matches&&!document.hidden)requestAnimationFrame(moveMist)});
+  if(!still.matches)requestAnimationFrame(moveMist);
   function shadeFog(view, shape) {
     const svg = shape.getElement()?.ownerSVGElement;
     if (!svg) return;
@@ -80,7 +102,7 @@
     waiting.push(async () => {
       if (!current()) return;
       try {
-        const response = await fetch('./assets/recon/v1/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v2/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
@@ -113,6 +135,18 @@
         const shape=L.rectangle(sector.bounds,{pane:'reconFog',interactive:false,stroke:view.editor,weight:1,color:'#c4b789',opacity:.55,
           fill:true,fillColor:'#242925',fillOpacity:data?0:1,className:data?'recon-edge':'recon-unknown'}).addTo(view.fog);
         if(!data)shadeFog(view,shape);
+        if(!data) {
+          const fades=[];
+          const r=Number(sector.id.match(/^r(-?\d+)c/)[1]);
+          const c=Number(sector.id.match(/c(-?\d+)$/)[1]);
+          const open=id=>!sectors.has(id)||published.has(id);
+          if(open('r'+r+'c'+(c-1)))fades.push('linear-gradient(to right, transparent, black 12%)');
+          if(open('r'+r+'c'+(c+1)))fades.push('linear-gradient(to left, transparent, black 12%)');
+          if(open('r'+(r-1)+'c'+c))fades.push('linear-gradient(to bottom, transparent, black 12%)');
+          if(open('r'+(r+1)+'c'+c))fades.push('linear-gradient(to top, transparent, black 12%)');
+          const element=shape.getElement();
+          if(element&&fades.length){element.style.maskImage=fades.join(',');element.style.maskComposite='intersect';}
+        }
       }
       if(!data) continue;
       for(const pin of data.markers||[]){
@@ -129,6 +163,7 @@
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
     const view={map,editor,images:new Map(),fog:L.layerGroup().addTo(map),marks:L.layerGroup().addTo(map)};
     views.set(map,view);map.whenReady(()=>{view.ready=true;render(view)});map.on('moveend zoomend resize',()=>syncImages(view));
+    drifting.add(view);
     if(!editor){
       map.on('click', e=>{
         const sector=sectorAt(e.latlng.lng,715-e.latlng.lat);
@@ -161,6 +196,13 @@
   panel.addEventListener('close',()=>{if(!panel.open)clearForm();});
   function close(){if(!saving&&panel.open)panel.close();}
   function note(message){const out=panel.querySelector('[role=status]');if(out)out.textContent=message;}
+  function showActivation() {
+    const retry=panel.querySelector('[data-retry-activation]');
+    if(!retry)return;
+    const recon=window.LLRecon;
+    note(reconError || recon?.activation || 'Подключаем разведку…');
+    retry.hidden=!recon?.retryActivation || !(reconError || recon.canRetryActivation);
+  }
   function pick(id,ll){
     const s=sectors.get(id);
     picked=ll?{x:Math.min(s.west+159.99,Math.max(s.west+.01,ll.lng)),y:Math.min(s.top+142.99,Math.max(s.top+.01,715-ll.lat))}:null;
@@ -171,8 +213,9 @@
     body.innerHTML='<label class="ds-field">Сектор<select data-sector>'+Array.from(sectors.values(),v=>'<option value="'+v.id+'" '+(v.id===id?'selected':'')+'>'+v.label+'</option>').join('')+'</select></label>'+
       (data?'<h3>Кому открыт сектор</h3><div class="recon-players"></div><button type="button" data-grant disabled>Сохранить доступ</button><h3>Метки разведки</h3><div class="recon-pins"></div>'+
         (picked?'<label class="ds-field">Название метки<input data-title maxlength="100"></label><label class="ds-field">Описание<textarea data-description maxlength="900"></textarea></label><button type="button" data-add>Поставить метку здесь</button>':'<p class="ds-caption">Нажмите на место в этом секторе на карте, чтобы поставить метку.</p>'):
-        '<p>Для первой настройки выберите файл разведки мастера.</p><label class="ds-field">Файл разведки<input type="file" data-import accept=".json,application/json"></label>')+'<p role="status" aria-live="polite"></p>';
-    if(!data){if(reconError)note(reconError);return;}
+        '')+'<p role="status" aria-live="polite"></p>'+
+      (data?'':'<button type="button" data-retry-activation hidden>Повторить подключение</button>');
+    if(!data){showActivation();return;}
     const players=panel.querySelector('.recon-players');
     players.textContent='Загружаем игроков…';
     function list(rows){
@@ -206,12 +249,19 @@
   }
   panel.addEventListener('change',e=>{
     if(e.target.matches('[data-sector]')){const sector=sectors.get(e.target.value);if(window.EM)EM.panTo(sector.bounds.getCenter());pick(e.target.value);return;}
-    if(e.target.matches('[data-import]') && e.target.files[0])edit(()=>LLRecon.importKeys(e.target.files[0]));
   });
-  panel.addEventListener('click',e=>{
+  panel.addEventListener('click',async e=>{
     const button=e.target.closest('button');
     if(!button||saving)return;
     if(button.hasAttribute('data-close'))return close();
+    if(button.hasAttribute('data-retry-activation') && isMaster()){
+      button.disabled=true;
+      reconError='';
+      try{await LLRecon.retryActivation();}
+      catch(error){reconError=error.message || 'Не удалось подключить разведку.';}
+      finally{if(button.isConnected){button.disabled=false;showActivation();}}
+      return;
+    }
     const id=panel.dataset.id,old=formSnapshot;
     if(!old)return;
     if(button.hasAttribute('data-grant')){
@@ -238,8 +288,9 @@
         const point=picked && {lng:picked.x,lat:715-picked.y};
         pick(panel.dataset.id,point);
       }
-    },e=>{reconError=e.message||String(e);note(reconError);});
+    },e=>{reconError=e.message||String(e);if(formSnapshot)note(reconError);else showActivation();});
   }
+  window.addEventListener('ll:recon-activation',()=>{reconError='';showActivation();});
   window.addEventListener('ll:auth-state',bind);
   window.addEventListener('ll:recon-ready',bind);
   document.addEventListener('DOMContentLoaded',bind);
