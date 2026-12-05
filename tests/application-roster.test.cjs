@@ -75,7 +75,7 @@ function economy(squad) {
 
 test('create from application saves a stable minimized roster and updates the player in one transaction', async () => {
   const { api, documents, transactionReturns } = fixture();
-  const squad = await api.assignApplication('applicant', { squad: { ...setup, r: { f: 100, water: 40 } } });
+  const squad = await api.assignApplication('applicant', { squad: { ...setup, r: { f: 100, water: 40 } } }, api.applicationReviewSnapshot(draft));
   assert.deepEqual(squad.mem, [
     { id: 'application-member-22-1', n: 'Север', spec: 'Врач' },
     { id: 'application-member-22-2', n: 'Сова' }
@@ -97,7 +97,7 @@ test('attaching to an existing squad does not alter the roster, including a deli
   for (const mem of [[], [{ id: 'existing', n: 'Своя команда' }]]) {
     const existing = { id: 17, mem, dossier: { rosterManaged: true }, r: { f: 4, food: 24 } };
     const { api, documents } = fixture([existing]);
-    const result = await api.assignApplication('applicant', { squadId: '17' });
+    const result = await api.assignApplication('applicant', { squadId: '17' }, api.applicationReviewSnapshot(draft));
     assert.deepEqual(result.mem, mem);
     assert.deepEqual(result.dossier, existing.dossier);
     assert.deepEqual(result.r, existing.r);
@@ -107,7 +107,7 @@ test('attaching to an existing squad does not alter the roster, including a deli
 
 test('new squad created via settings is hydrated only if an applicant is assigned', async () => {
   const { api, documents } = fixture();
-  const assigned = await api.manageSquad({ ...setup, playerUid: 'applicant' }, null, true);
+  const assigned = await api.manageSquad({ ...setup, playerUid: 'applicant' }, null, true, api.applicationReviewSnapshot(draft));
   assert.deepEqual(assigned.mem.map(member => member.n), ['Север', 'Сова']);
   assert.equal(assigned.dossier.rosterManaged, true);
   assert.equal(assigned.r.f, 2);
@@ -120,7 +120,8 @@ test('new squad created via settings is hydrated only if an applicant is assigne
 
 test('a malformed application cannot create a squad with an empty shared roster', async () => {
   const { api, documents } = fixture([], { ...draft, members: [{ n: ' ' }, { spec: 'Врач' }] });
-  await assert.rejects(api.assignApplication('applicant', { squad: setup }), /нет персонажей с именем/);
+  const reviewed = api.applicationReviewSnapshot(documents.get('applications/applicant'));
+  await assert.rejects(api.assignApplication('applicant', { squad: setup }, reviewed), /нет персонажей с именем/);
   assert.deepEqual(documents.get('public/world').squads, []);
   assert.equal(documents.get('applications/applicant').status, 'pending');
   assert.equal(documents.get('users/applicant').status, 'visitor');
