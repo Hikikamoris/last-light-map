@@ -555,6 +555,7 @@ const api = {
     const keys = Object.keys(patch || {});
     if (!keys.length || keys.some(key => !["dossier", "mem", "mor", "r"].includes(key))) throw new Error("Неизвестные поля статистики.");
     if (patch.mem !== undefined && (!Array.isArray(patch.mem) || patch.mem.length > 100)) throw new Error("В составе может быть не больше 100 участников.");
+    if (patch.mem?.some(member => !member || typeof member !== "object" || Array.isArray(member))) throw new Error("Неверный формат состава.");
     for (const key of ["dossier", "r"]) if (patch[key] !== undefined && (!patch[key] || typeof patch[key] !== "object" || Array.isArray(patch[key]))) throw new Error("Неверный формат данных.");
     if (patch.mor !== undefined && patch.mor !== null && (!Number.isFinite(patch.mor) || patch.mor < -1000000 || patch.mor > 100)) throw new Error("Проверьте значение морали (от −1000000 до 100).");
     const clean = JSON.parse(JSON.stringify(patch));
@@ -570,7 +571,30 @@ const api = {
       const current = squads[index];
       if (keys.some(key => stable(current[key]) !== stable(expected?.[key]))) throw new Error("Эти данные уже изменил другой мастер. Закройте форму и откройте её заново.");
       const updated = { ...current, ...clean, statsRevision: Number(current.statsRevision || 0) + 1 };
-      if (clean.mem !== undefined) updated.dossier = { ...(updated.dossier || {}), rosterManaged: true };
+      if (clean.mem !== undefined) {
+        const previous = Array.isArray(current.mem) ? current.mem.filter(member => member && typeof member === "object" && !Array.isArray(member)) : [];
+        const oldLeader = previous[0], newLeader = clean.mem[0];
+        const name = member => String(member?.n || "").trim();
+        const previousLabel = String(current.l || "").trim();
+        updated.dossier = { ...(updated.dossier || {}), rosterManaged: true };
+        updated.r = { ...(updated.r || {}), f: clean.mem.length };
+
+        // The first roster entry is the leader. Keep a custom call sign
+        // during edits to the same leader, but not after succession.
+        if (oldLeader) {
+          // The dialog identifies a deliberate first-slot deletion even
+          // when two legacy entries without IDs have identical fields.
+          const firstRemoved = expected?.removedLeader === true && stable(previous.slice(1)) === stable(clean.mem);
+          const sameLeader = !firstRemoved && newLeader && (oldLeader.id != null
+            ? String(oldLeader.id) === String(newLeader.id)
+            : previous.length === clean.mem.length || stable(oldLeader) === stable(newLeader));
+          if (!sameLeader || (name(oldLeader) !== name(newLeader) && previousLabel === name(oldLeader))) {
+            updated.l = name(newLeader);
+          }
+        } else if (newLeader && !previousLabel) {
+          updated.l = name(newLeader);
+        }
+      }
       squads[index] = updated;
       if (new Blob([JSON.stringify({ ...world, squads })]).size > 850000) throw new Error("Общая база заполнена. Сократите описания или старые записи.");
       transaction.update(ref, { squads, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
