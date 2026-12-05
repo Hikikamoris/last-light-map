@@ -14,6 +14,17 @@
  dialog.innerHTML='<div class="mobile-menu-heading"><div><small>Divide et Impera Последний рассвет</small><h2 id="mobile-navigation-title">Разделы</h2></div><button type="button" aria-label="Закрыть меню">×</button></div>';
  document.body.append(dialog);
  var context=document.createElement('div');context.id='mobile-context';context.setAttribute('aria-label','Подразделы');context.hidden=true;header.after(context);
+ var contextView=null,contextMarkup='';
+ function itemKey(el){
+  return el&&JSON.stringify([el.tagName,el.getAttribute('href')||el.getAttribute('data-s')||el.getAttribute('data-at')||el.textContent.trim()]);
+ }
+ context.addEventListener('click',function(e){
+  var button=e.target.closest('button[data-context-tab]'),view=main.querySelector('.view.on');
+  var tabs=view&&view===contextView&&view.querySelector('.tabs');
+  if(!button||!tabs)return;
+  var key=itemKey(button),original=Array.from(tabs.children).find(function(el){return itemKey(el)===key;});
+  if(original&&!original.disabled)original.click();
+ });
  function close(){if(dialog.open)dialog.close();toggle.setAttribute('aria-expanded','false');}
  toggle.onclick=function(){dialog.showModal();toggle.setAttribute('aria-expanded','true');var active=nav.querySelector('a.on');if(active)active.focus();};
  dialog.querySelector('button').onclick=close;
@@ -25,7 +36,8 @@
   if(!media.matches){
    close();if(nav.parentNode!==home.parentNode)home.after(nav);
    document.querySelectorAll('.mobile-tabs-source').forEach(function(t){t.classList.remove('mobile-tabs-source');});
-   context.hidden=true;context.replaceChildren();return;
+   context.hidden=true;if(context.hasChildNodes())context.replaceChildren();
+   contextView=null;contextMarkup='';return;
   }
   if(nav.parentNode!==dialog)dialog.append(nav);
   var view=main.querySelector('.view.on'),tabs=view&&view.querySelector('.tabs'),fragment=document.createDocumentFragment();
@@ -35,7 +47,7 @@
     if(original.tagName!=='BUTTON')return;
     var button=original.cloneNode(true);button.removeAttribute('id');button.type='button';
     button.setAttribute('aria-pressed',String(original.classList.contains('on')));
-    button.onclick=function(){original.click();};fragment.append(button);
+    button.setAttribute('data-context-tab','');fragment.append(button);
    });
   }else if(view&&['v-map','v-editor','v-marker-studio'].includes(view.id)){
    ['#map','#editor','#marker-studio'].forEach(function(hash){
@@ -44,11 +56,26 @@
    });
    if(fragment.childNodes.length<2)fragment.replaceChildren();
   }
-  context.replaceChildren(fragment);context.hidden=!context.children.length;
+  var markup=Array.from(fragment.children).map(function(el){return el.outerHTML;}).join('');
+  var changed=contextView!==view||contextMarkup!==markup;
+  if(changed){
+   var focused=contextView===view&&context.contains(document.activeElement)?itemKey(document.activeElement):null;
+   context.replaceChildren(fragment);context.hidden=!context.children.length;
+   contextView=view;contextMarkup=markup;
+   var replacement=focused&&Array.from(context.children).find(function(el){return itemKey(el)===focused;});
+   if(replacement)replacement.focus({preventScroll:true});
+  }
   var active=nav.querySelector('a.on');nav.querySelectorAll('a').forEach(function(a){if(a===active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   if(active)toggle.setAttribute('aria-label','Открыть меню разделов. Сейчас: '+active.textContent.trim());
   document.body.style.setProperty('--mobile-nav-height',(header.offsetHeight+(context.hidden?0:context.offsetHeight))+'px');
-  if(context.querySelector('.on'))context.querySelector('.on').scrollIntoView({block:'nearest',inline:'nearest'});
+  if(changed){
+   var current=context.contains(document.activeElement)?document.activeElement:context.querySelector('.on');
+   if(current){
+    var item=current.getBoundingClientRect(),strip=context.getBoundingClientRect();
+    if(item.left<strip.left)context.scrollLeft+=item.left-strip.left;
+    else if(item.right>strip.right)context.scrollLeft+=item.right-strip.right;
+   }
+  }
  }
  var frame=0;function schedule(){if(!frame)frame=requestAnimationFrame(function(){frame=0;sync();});}
  new MutationObserver(schedule).observe(main,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
