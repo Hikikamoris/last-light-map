@@ -114,7 +114,7 @@ nav a,.tabs button{font-size:13px}.st{font-size:11px}button.pr:hover{filter:brig
 #ehint{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:900;background:#0d0e0cd9;border:1px solid var(--bd);border-radius:20px;padding:6px 16px;font:500 12px Oswald,sans-serif;letter-spacing:.05em;pointer-events:none;text-transform:uppercase;white-space:nowrap}
 #est{position:absolute;left:10px;bottom:10px;z-index:900;background:#0d0e0cd9;border:1px solid var(--bd);border-radius:8px;padding:4px 10px;font:12px Oswald,sans-serif;color:var(--mu);letter-spacing:.05em}
 .vh{width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--gd);box-shadow:0 0 0 2px #0008;cursor:move}
-#emod{position:absolute;inset:0;z-index:1200;background:#0009;align-items:center;justify-content:center}#emod .card{width:min(560px,90%)}
+#emod{position:absolute;inset:0;z-index:1200;background:#0009;align-items:center;justify-content:center}#emod .card{width:min(560px,90%);max-height:86%;overflow:auto}
 .fi{display:block;color:var(--mu);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-top:8px}.fi input:not([type=checkbox]),.fi select,.fi textarea{width:100%;margin-top:3px}.fi input[type=color]{height:34px;padding:2px}
 #emap .ml span,#emap .ml i{pointer-events:auto;cursor:pointer}#emap .ml.c span{pointer-events:none}
 .fab button{width:42px;height:42px;background:var(--pn);font-size:18px;padding:0}.fab button.on{border-color:var(--gd);color:var(--gd)}
@@ -233,7 +233,7 @@ function hideSignInSuccess(){var box=$('signin-success');if(!box)return;box.clas
 function showSignInSuccess(user){var box=$('signin-success');if(!box)return;var name=$('signin-success-name'),message=$('signin-success-message');if(name)name.textContent=user&&user.displayName?user.displayName:'Аккаунт Divide et Impera Последний рассвет';if(message)message.textContent=isMaster()?'Вход выполнен. Панель мастера доступна в меню.':isActivePlayer()?'Вход выполнен. Доступ к отряду подтверждён.':LLAuthState.application&&LLAuthState.application.status==='pending'?'Вход выполнен. Заявка на отряд ожидает решения мастера.':'Вход выполнен. Можно смотреть карту, стену и правила или подать заявку на отряд.';box.classList.add('on');box.setAttribute('aria-hidden','false');clearTimeout(signInSuccessTimer);signInSuccessTimer=setTimeout(hideSignInSuccess,4800);var b=$('signin-success-continue');if(b)b.focus()}
 function scheduleSignInSuccess(user){var uid=user&&user.uid||'';if(signInSuccessScheduled||uid&&uid===lastSignInSuccessUid&&Date.now()-lastSignInSuccessAt<1800)return;signInSuccessScheduled=true;setTimeout(function(){showSignInSuccess(user);lastSignInSuccessUid=uid;lastSignInSuccessAt=Date.now();signInSuccessScheduled=false},450)}
 function setupSignInSuccess(){var box=$('signin-success'),close=$('signin-success-close'),next=$('signin-success-continue');if(close)close.onclick=hideSignInSuccess;if(next)next.onclick=hideSignInSuccess;if(box)box.onclick=function(e){if(e.target===box)hideSignInSuccess()};document.addEventListener('keydown',function(e){if(e.key==='Escape'&&box&&box.classList.contains('on'))hideSignInSuccess()})}
-function refreshAuthUi(){go();if(location.hash==='#state')rState();if(location.hash==='#wall')rWall();if(location.hash==='#admin'&&isMaster())rAdm()}
+function refreshAuthUi(){if(currentView==='editor'&&mapDraftActive&&isMaster()&&mapDraftOwner!==currentMapDraftOwner()){endMapDraft();beginMapDraft();UND=[];RED=[];SELO=null;if(EM)refresh()}go();if(location.hash==='#state')rState();if(location.hash==='#wall')rWall();if(location.hash==='#admin'&&isMaster())rAdm()}
 setupSignInSuccess();window.addEventListener('ll:auth-state',function(e){LLAuthState=e.detail||LLAuthState;var user=LLAuthState.user,uid=user?user.uid:'';if(uid!==LLAuthUID){RD=null;LLAuthUID=uid}if(user&&takeSignInPending())scheduleSignInSuccess(user);refreshAuthUi()});
 var MAP_KEYS=['lines','zones','labels','pts','zoneTypes'],MAP_DRAFT_KEY='lastlight_map_draft',mapDraftActive=false,mapDraftDirty=false,mapDraftSession=0,mapPublishInFlight=false,mapPublishedSnapshot=null,mapDraftSnapshot=null,currentView='',worldSyncReady=false,worldCloudExists=false,worldLocalBackupAvailable=false,pendingCloudMap=null;try{worldLocalBackupAvailable=!!localStorage.getItem('lastlight_before_shared_world')}catch(e){}
 function copyMapState(o){var r={};MAP_KEYS.forEach(function(k){r[k]=JSON.parse(JSON.stringify(Array.isArray(o&&o[k])?o[k]:[]));if(k==='lines')r[k]=r[k].filter(function(l){return l&&['river','road','route'].indexOf(l.t)!==-1})});return r}
@@ -242,8 +242,51 @@ function sharedWorldSnapshot(){return{squads:JSON.parse(JSON.stringify(Array.isA
 function normalizedCloudWorld(v){var m=v&&v.map||{};if(v&&typeof v.mapJson==='string'){try{m=JSON.parse(v.mapJson)||{}}catch(e){m={}}}return{squads:Array.isArray(v&&v.squads)?JSON.parse(JSON.stringify(v.squads)):[],map:{lines:Array.isArray(m.lines)?m.lines.filter(function(x){return x&&x.t!=='border'}):[],zones:Array.isArray(m.zones)?m.zones:[],labels:Array.isArray(m.labels)?m.labels:[],pts:Array.isArray(m.pts)?m.pts:[],zoneTypes:Array.isArray(m.zoneTypes)?m.zoneTypes:[]}}}
 function cloudWorldFingerprint(v){var n=normalizedCloudWorld(v);return JSON.stringify(n)}
 
-var deferredLegacyMapDraft=null,OLD_MAP_DRAFT_KEY='lastlight_map_draft_previous';
-function archiveMapDraft(draft){try{localStorage.setItem(OLD_MAP_DRAFT_KEY,JSON.stringify(draft));localStorage.removeItem(MAP_DRAFT_KEY)}catch(e){storageError(e);return false}toast('Открыта актуальная общая карта. Прежний черновик сохранён отдельно: его можно скачать через «Экспорт / импорт».','ok',10000);return true}
+var deferredLegacyMapDraft=null,OLD_MAP_DRAFT_KEY='lastlight_map_draft_previous',MAP_DRAFT_PREFIX=MAP_DRAFT_KEY+':tab:',
+ mapDraftOwner='',mapDraftKey='',mapDraftSource=null,mapDraftLocalPointers=new Map();
+function currentMapDraftOwner(){return LLAuthState.user&&LLAuthState.user.uid||''}
+function mapDraftOwnerPrefix(owner){return MAP_DRAFT_PREFIX+encodeURIComponent(owner)+':'}
+function mapDraftPointer(owner){return MAP_DRAFT_KEY+':resume:'+encodeURIComponent(owner)}
+function readMapDraftPointer(owner){try{return sessionStorage.getItem(mapDraftPointer(owner))||mapDraftLocalPointers.get(owner)||null}catch(e){return mapDraftLocalPointers.get(owner)||null}}
+function writeMapDraftPointer(key){key=key||'none';mapDraftLocalPointers.set(mapDraftOwner,key);try{sessionStorage.setItem(mapDraftPointer(mapDraftOwner),key)}catch(e){}}
+function renewMapDraftKey(){
+ var token=typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+ mapDraftKey=mapDraftOwnerPrefix(mapDraftOwner)+token;
+}
+function mapDraftKeys(){
+ var keys=[];for(var i=0;i<localStorage.length;i++){var key=localStorage.key(i);if(key&&key.indexOf(MAP_DRAFT_PREFIX)===0)keys.push(key)}
+ return keys;
+}
+function readStoredMapDraft(key){
+ var raw=localStorage.getItem(key);if(!raw)return null;
+ var draft=JSON.parse(raw);return {key:key,raw:raw,draft:draft};
+}
+function storedMapDrafts(){
+ var prefix=mapDraftOwnerPrefix(mapDraftOwner);
+ return mapDraftKeys().filter(function(key){return key.indexOf(prefix)===0}).concat([MAP_DRAFT_KEY,OLD_MAP_DRAFT_KEY])
+  .map(function(key){try{return readStoredMapDraft(key)}catch(e){return null}})
+  .filter(function(row){return row&&row.draft&&validMapDraft(row.draft.data)})
+  .sort(function(a,b){return (Number(b.draft.updated)||0)-(Number(a.draft.updated)||0)});
+}
+function hasStoredMapDraft(){return !!localStorage.getItem(MAP_DRAFT_KEY)||mapDraftKeys().length>0}
+function parkMapDraft(){
+ // The source already exists independently. Never overwrite another saved draft when parking it.
+ if(mapDraftSource&&mapDraftSource.key===mapDraftKey)renewMapDraftKey();
+ mapDraftSource=null;writeMapDraftPointer(null);
+ toast('Открыта актуальная общая карта. Прежний черновик можно скачать через «Экспорт / импорт».','ok',10000);
+}
+function persistMapDraft(draft,changed){
+ if(!changed){
+  if(mapDraftKey)localStorage.removeItem(mapDraftKey);
+  if(mapDraftSource||readMapDraftPointer(mapDraftOwner))writeMapDraftPointer(null);
+  mapDraftSource=null;return;
+ }
+ var signature=JSON.stringify([mapPublishedSnapshot,draft]);
+ if(mapDraftSource&&mapDraftSource.signature===signature&&localStorage.getItem(mapDraftSource.key)===mapDraftSource.raw)return;
+ var raw=JSON.stringify({v:2,updated:Date.now(),base:mapPublishedSnapshot,data:draft});
+ localStorage.setItem(mapDraftKey,raw);mapDraftSource={key:mapDraftKey,raw:raw,signature:signature};
+ writeMapDraftPointer(mapDraftKey);
+}
 function mergeMapDraft(base,local,remote){
  var result={},conflict=false;
  MAP_KEYS.forEach(function(k){
@@ -276,7 +319,7 @@ function applyCloudWorld(v){
    if(newConflict&&saved)toast('Общая карта обновилась. Ваш черновик сохранён; отмените его, чтобы загрузить новые контуры, или сохраните копию через «Экспорт / импорт».','error',11000);
    return;
   }
-  if(deferredLegacyMapDraft){var old=deferredLegacyMapDraft;deferredLegacyMapDraft=null;if(JSON.stringify(copyMapState(old.data))!==JSON.stringify(incomingMap))archiveMapDraft(old);}
+  if(deferredLegacyMapDraft){var old=deferredLegacyMapDraft;deferredLegacyMapDraft=null;if(JSON.stringify(copyMapState(old.data))!==JSON.stringify(incomingMap))parkMapDraft();}
   if(sameMap){
    var hadConflict=!!pendingCloudMap;pendingCloudMap=null;
    if(squadsChanged){D.squads=cloud.squads;save();redrawSyncedMap(true)}
@@ -298,21 +341,26 @@ function updateDraftUi(){var status=$('ed-save-status'),publish=$('ed-publish'),
 function validMapDraft(o){return !!o&&['lines','zones','labels','pts'].every(function(k){return Array.isArray(o[k])})}
 function beginMapDraft(){
  if(mapDraftActive)return;mapDraftSession++;mapPublishedSnapshot=copyMapState(D);
- var stored=null;try{stored=JSON.parse(localStorage.getItem(MAP_DRAFT_KEY)||'null')}catch(e){toast('Черновик карты не удалось прочитать. Исходная карта сохранена.','error',9000)}
+ var owner=currentMapDraftOwner();if(!mapDraftKey||mapDraftOwner!==owner){mapDraftOwner=owner;renewMapDraftKey()}
+ var stored=null;mapDraftSource=null;
+ try{
+  var pointer=readMapDraftPointer(owner),key=pointer&&pointer.indexOf(mapDraftOwnerPrefix(owner))===0?pointer:!pointer?MAP_DRAFT_KEY:null;
+  mapDraftSource=key?readStoredMapDraft(key):null;stored=mapDraftSource&&mapDraftSource.draft;
+ }catch(e){toast('Черновик карты не удалось прочитать. Исходная карта сохранена.','error',9000)}
  var draft=mapPublishedSnapshot;mapDraftDirty=false;deferredLegacyMapDraft=null;
  if(stored&&validMapDraft(stored.data)){
   if(stored.v===2&&validMapDraft(stored.base)){
    var merged=mergeMapDraft(stored.base,stored.data,mapPublishedSnapshot);
-   if(merged.conflict){archiveMapDraft(stored)}else draft=merged.map;
+   if(merged.conflict){parkMapDraft()}else{draft=merged.map;mapDraftSource.signature=JSON.stringify([copyMapState(stored.base),copyMapState(stored.data)])}
   }else if(stored.v===1){
    if(!worldSyncReady&&LLAuthState.configured)deferredLegacyMapDraft=stored;
-   else if(worldCloudExists&&JSON.stringify(copyMapState(stored.data))!==JSON.stringify(mapPublishedSnapshot))archiveMapDraft(stored);
+   else if(worldCloudExists&&JSON.stringify(copyMapState(stored.data))!==JSON.stringify(mapPublishedSnapshot))parkMapDraft();
    else draft=copyMapState(stored.data);
   }
  }else if(stored)toast('Черновик карты повреждён и не был загружен. Исходная карта сохранена.','error',9000);
  applyMapState(draft);mapDraftSnapshot=copyMapState(draft);mapDraftDirty=JSON.stringify(draft)!==JSON.stringify(mapPublishedSnapshot);mapDraftActive=true;updateDraftUi();
 }
-function save(){try{if(mapDraftActive){var draft=copyMapState(D),changed=JSON.stringify(draft)!==JSON.stringify(mapPublishedSnapshot);if(changed){localStorage.setItem(MAP_DRAFT_KEY,JSON.stringify({v:2,updated:Date.now(),base:mapPublishedSnapshot,data:draft}));mapDraftSnapshot=draft;mapDraftDirty=true}else{mapDraftSnapshot=draft;mapDraftDirty=false;localStorage.removeItem(MAP_DRAFT_KEY)}var persisted=JSON.parse(JSON.stringify(D));MAP_KEYS.forEach(function(k){persisted[k]=mapPublishedSnapshot[k]});localStorage.setItem('lastlight',JSON.stringify(persisted));updateDraftUi();return true}localStorage.setItem('lastlight',JSON.stringify(D));return true}catch(e){storageError(e);return false}}
+function save(){try{if(mapDraftActive){var draft=copyMapState(D),changed=JSON.stringify(draft)!==JSON.stringify(mapPublishedSnapshot);mapDraftSnapshot=draft;mapDraftDirty=changed;persistMapDraft(draft,changed);var persisted=JSON.parse(JSON.stringify(D));MAP_KEYS.forEach(function(k){persisted[k]=mapPublishedSnapshot[k]});localStorage.setItem('lastlight',JSON.stringify(persisted));updateDraftUi();return true}localStorage.setItem('lastlight',JSON.stringify(D));return true}catch(e){storageError(e);return false}}
 async function publishMapDraft(){
  if(!mapDraftActive||!mapDraftDirty||mapPublishInFlight)return false;
  if(!worldSyncReady){toast('Общая база ещё подключается. Черновик сохранён, попробуйте через секунду.','error');return false}
@@ -342,8 +390,8 @@ async function publishMapDraft(){
  }
  toast('Карта, зоны и маршруты опубликованы для всех игроков.','ok',8500);return true;
 }
-function discardMapDraft(){if(!mapDraftActive||!mapDraftDirty)return false;try{localStorage.removeItem(MAP_DRAFT_KEY)}catch(e){storageError(e);return false}if(pendingCloudMap){mapPublishedSnapshot=copyMapState(pendingCloudMap);pendingCloudMap=null}applyMapState(mapPublishedSnapshot);mapDraftSnapshot=copyMapState(mapPublishedSnapshot);mapDraftDirty=false;save();UND=[];RED=[];SELO=null;if(typeof refresh==='function'){refresh()}updateDraftUi();toast('Черновик отменён. Сохранённая карта не изменена.','ok');return true}
-function endMapDraft(){if(!mapDraftActive)return;if(mapDraftDirty){try{localStorage.setItem(MAP_DRAFT_KEY,JSON.stringify({v:2,updated:Date.now(),base:mapPublishedSnapshot,data:copyMapState(D)}))}catch(e){storageError(e)}}applyMapState(mapPublishedSnapshot);mapDraftActive=false;if(pendingCloudMap){var pending=pendingCloudMap;pendingCloudMap=null;applyCloudWorld({map:pending,squads:D.squads})}if(typeof drawMap==='function'){drawMap();drawFeat();drawLeg()}}
+function discardMapDraft(){if(!mapDraftActive||!mapDraftDirty)return false;try{persistMapDraft(null,false)}catch(e){storageError(e);return false}if(pendingCloudMap){mapPublishedSnapshot=copyMapState(pendingCloudMap);pendingCloudMap=null}applyMapState(mapPublishedSnapshot);mapDraftSnapshot=copyMapState(mapPublishedSnapshot);mapDraftDirty=false;save();UND=[];RED=[];SELO=null;if(typeof refresh==='function'){refresh()}updateDraftUi();toast('Черновик отменён. Сохранённая карта не изменена.','ok');return true}
+function endMapDraft(){if(!mapDraftActive)return;if(mapDraftDirty){try{persistMapDraft(copyMapState(D),true)}catch(e){storageError(e)}}applyMapState(mapPublishedSnapshot);mapDraftActive=false;if(pendingCloudMap){var pending=pendingCloudMap;pendingCloudMap=null;applyCloudWorld({map:pending,squads:D.squads})}if(typeof drawMap==='function'){drawMap();drawFeat();drawLeg()}}
 function me(){
  if(!LLAuthState.user)return null;
  if(isMaster())return D.squads.find(function(s){return s.id===D.me});
@@ -468,7 +516,7 @@ function localBackupRestoreBlock(){
  if(worldCloudExists)return 'Файл JSON не меняет общую игру. Для общего отката откройте «Сохранённые ходы».';
  if(!worldSyncReady)return 'Не удалось подтвердить, что общей игры нет. Дождитесь подключения и попробуйте снова.';
  if(mapDraftActive)return 'Сначала выйдите из редактора карты.';
- try{if(localStorage.getItem(MAP_DRAFT_KEY))return 'Сначала сохраните отдельно или отмените черновик в редакторе карты.'}catch(error){return 'Нет доступа к хранилищу этого браузера.'}
+ try{if(hasStoredMapDraft())return 'В браузере есть черновики карты. Скачайте или удалите их через «Экспорт / импорт».'}catch(error){return 'Нет доступа к хранилищу этого браузера.'}
  return '';
 }
 function readLocalBackup(raw){
@@ -524,7 +572,7 @@ $('prof').onclick=function(){var p=$('pop'),s=me(),u=LLAuthState.user,app=LLAuth
  }
  if($('nt'))$('nt').onclick=async function(){var b=this;b.disabled=true;try{var result=await LLAuth.advanceGameClock(GAME_CLOCK||legacyGameClock()),g=result.clock;GAME_CLOCK=g;D.turn=g.turn;D.gameDate={year:g.year,month:g.month,day:g.day};D.squads=result.squads;save();clock();p.classList.remove('on');go()}catch(e){authMessage(e)}finally{if(b.isConnected)b.disabled=false}};
  if($('turn-undo'))$('turn-undo').onclick=function(){p.classList.remove('on');LLTurnSaves.open()};
- $('rst').onclick=function(){if(confirm('Удалить все данные в этом браузере?')){try{localStorage.removeItem('lastlight');localStorage.removeItem(MAP_DRAFT_KEY)}catch(e){storageError(e);return}location.reload()}}};
+ $('rst').onclick=function(){if(confirm('Удалить все данные в этом браузере?')){try{localStorage.removeItem('lastlight');localStorage.removeItem(MAP_DRAFT_KEY);localStorage.removeItem(OLD_MAP_DRAFT_KEY);mapDraftKeys().forEach(function(key){localStorage.removeItem(key)})}catch(e){storageError(e);return}location.reload()}}};
 // окно мастера
 var at='Заявки',ar=0;
 var PF=[['r.f','Бойцы'],['r.food','Еда'],['r.water','Вода'],['r.ammo','Патроны'],['r.mats','Материалы'],['r.meds','Медикаменты'],['mor','Мораль'],['lvl','Уровень общины'],['b.farm','Фермы'],['b.well','Колодцы'],['b.shop','Мастерские'],['b.wall','Стены'],['x','X на карте'],['y','Y на карте'],['territoryRadius','Радиус территории']];
@@ -1094,6 +1142,31 @@ function insp(){if(!EM)return;var o=SO(),h='';
  else if(TOOL==='pt')h+='<div class="pal">'+Object.keys(TYPES).map(function(k){return'<button data-pt="'+k+'" class="'+(PT===k?'on':'')+'">'+ico(k,20)+TYPES[k][1]+'</button>'}).join('')+'</div>';
  else h+='<div style="color:var(--mu);line-height:1.6">'+HN[TOOL]+'</div>';
  $('einsp').innerHTML=h;var panel=$('einsp'),done=panel.querySelector('[data-ia=fin]'),cancel=panel.querySelector('[data-ia=cancel]');if(done)done.onclick=function(e){e.preventDefault();e.stopPropagation();fin()};if(cancel)cancel.onclick=function(e){e.preventDefault();e.stopPropagation();cancel1()}}
+function openMapDraftCopies(){
+ var modal=$('emod'),box=modal.querySelector('[data-map-draft-copies]');
+ if(!box){box=document.createElement('div');box.setAttribute('data-map-draft-copies','');modal.querySelector('.card').appendChild(box)}
+ var rows=storedMapDrafts().filter(function(row){return row.key!==mapDraftKey});
+ box.innerHTML=rows.length?'<h4>Другие черновики в этом браузере</h4>'+rows.map(function(row,i){
+  var updated=Number(row.draft.updated),date=Number.isFinite(updated)&&updated>0?new Date(updated).toLocaleString('ru-RU'):'Прежний черновик';
+  var counts=(row.draft.data.labels.length+row.draft.data.pts.length)+' меток, '+row.draft.data.lines.length+' линий';
+  return '<div style="display:flex;gap:6px;align-items:center"><span style="flex:1">'+esc(date+' · '+counts)+'</span><button type="button" data-map-copy-download="'+i+'">Скачать</button><button type="button" data-map-copy-delete="'+i+'">Удалить</button></div>';
+ }).join(''):'';
+ box.onclick=function(event){
+  var button=event.target.closest('[data-map-copy-download],[data-map-copy-delete]');if(!button)return;
+  var index=Number(button.getAttribute('data-map-copy-download')??button.getAttribute('data-map-copy-delete')),row=rows[index];if(!row)return;
+  if(button.hasAttribute('data-map-copy-delete')){
+   if(!confirm('Удалить эту сохранённую копию черновика на этом устройстве? Общая карта не изменится.'))return;
+   try{
+    if(localStorage.getItem(row.key)!==row.raw){toast('Черновик обновился в другой вкладке. Проверьте список заново.','error');openMapDraftCopies();return}
+    localStorage.removeItem(row.key);
+    if(readMapDraftPointer(mapDraftOwner)===row.key)writeMapDraftPointer(null);
+   }catch(error){storageError(error);return}
+   openMapDraftCopies();return;
+  }
+  var old=row.draft.data,blob=new Blob([JSON.stringify({l:old.lines,z:old.zones,b:old.labels,p:old.pts,zt:old.zoneTypes||[]},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='divide-et-impera-map-draft.json';link.click();setTimeout(function(){URL.revokeObjectURL(url)},1000);
+ };
+}
 function drawTools(){$('etools').innerHTML=TOOLS.map(function(t){return t==='-'?'<hr>':'<button data-t="'+t[0]+'" title="'+t[2]+' ('+t[3]+')" class="'+(TOOL===t[0]?'on':'')+'">'+ico(t[1],22)+'<sup>'+t[3]+'</sup></button>'}).join('')}
 function drawTop(){$('etop').innerHTML='<h2>Редактор карты</h2><button data-ib="undo" title="Отменить (Ctrl+Z)">'+ico('undo',16)+'</button><button data-ib="redo" title="Вернуть (Ctrl+Y)">'+ico('redo',16)+'</button><button data-ib="fit">Вся карта</button><button data-ib="recon">Разведка</button><button data-ib="territories">Территории отрядов</button><button class="pr" data-ib="route">Нарисовать маршрут</button><button class="pr" data-ib="point">Добавить значок</button><button class="pr" id="ed-publish" data-ib="publish" '+(mapDraftDirty?'':'disabled')+'>Сохранить изменения</button><button id="ed-discard" data-ib="discard" '+(mapDraftDirty?'':'disabled')+'>Отменить черновик</button><span class="save-status" id="ed-save-status">'+(mapDraftDirty?'Черновик сохранён отдельно · карта ещё не обновлена':'Нет несохранённых изменений')+'</span><span class="sp"></span>'+LAY.map(function(l){return'<button class="chip '+(VIS[l[0]]===false?'':'on')+'" data-iv="'+l[0]+'">'+l[1]+'</button>'}).join('')+'<button data-ie="exp">Экспорт / импорт</button><a href="#map">К карте →</a>'}
 function setT(t){if(t==='ell'){ZSH='ell';t='zone'}else if(t==='zone'&&ZSH!=='poly'&&ZSH!=='ell')ZSH='poly';TOOL=t;TERRITORY_PANEL=false;VACT='';if(t!=='sel'&&t!=='era')SELO=null;if(t==='pt')VIS.pts=true;else if(t==='label')VIS.labels=true;else if(t==='zone')VIS.zones=true;else if(t==='line')VIS[LT]=true;handles();cancel1();$('emap').classList.toggle('cr',t!=='sel');drawTools();drawTop();updatePreviewStyle();$('ehint').textContent=t==='zone'?(ZSH==='ell'?HN.ell:HN.zone):(HN[t]||'');drawEPts();drawFeat();insp()}
@@ -1114,7 +1187,7 @@ $('ed2').addEventListener('click',function(e){var t=e.target.closest('button,a')
  else if((x=t.getAttribute('data-ib'))){if(x==='undo')undo();else if(x==='redo')redo();else if(x==='fit')EM.fitBounds(LLFrontier.bounds);else if(x==='recon')LLFrontier.open();else if(x==='territories'){SELO=null;setT('sel');VIS.zones=true;TERRITORY_PANEL=true;drawFeat();drawTop();insp();$('ehint').textContent='Выберите отряд справа или нажмите на его контур на карте.'}else if(x==='publish')publishMapDraft();else if(x==='discard')discardMapDraft();else if(x==='route'){VIS.route=true;setT('line');LT='route';updatePreviewStyle();drawTop();insp();$('ehint').textContent='Маршрут: ставьте точки на карте, Enter — закончить, Esc — отменить.'}else if(x==='point'){VIS.pts=true;setT('pt');PT='post';drawTop();insp();$('ehint').textContent='Значок: выберите тип справа, затем кликните на карте.'}}
  else if((x=t.getAttribute('data-squad-territory'))){openSquadTerritory(x)}
  else if((x=t.getAttribute('data-iv'))){VIS[x]=VIS[x]===false;drawFeat();drawEPts();drawTop()}
- else if((x=t.getAttribute('data-ie'))){if(x==='exp'){$('emt').value=snap();var previous=$('emod').querySelector('[data-ie=previous]');if(!previous){previous=document.createElement('button');previous.setAttribute('data-ie','previous');previous.textContent='Скачать прежний черновик';$('emod').querySelector('.card').appendChild(previous)}previous.hidden=!localStorage.getItem(OLD_MAP_DRAFT_KEY);$('emod').style.display='flex'}else if(x==='previous'){var old=JSON.parse(localStorage.getItem(OLD_MAP_DRAFT_KEY)||'null');if(old&&validMapDraft(old.data)){var blob=new Blob([JSON.stringify({l:old.data.lines,z:old.data.zones,b:old.data.labels,p:old.data.pts,zt:old.data.zoneTypes||[]},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='divide-et-impera-previous-map-draft.json';link.click();setTimeout(function(){URL.revokeObjectURL(url)},1000)}}else if(x==='x')$('emod').style.display='none';else if(x==='imp'){try{var j=$('emt').value;JSON.parse(j);pushU();ld(j);$('emod').style.display='none'}catch(er){alert('Не удалось прочитать JSON')}}}
+ else if((x=t.getAttribute('data-ie'))){if(x==='exp'){$('emt').value=snap();openMapDraftCopies();$('emod').style.display='flex'}else if(x==='x')$('emod').style.display='none';else if(x==='imp'){try{var j=$('emt').value;JSON.parse(j);pushU();ld(j);$('emod').style.display='none'}catch(er){alert('Не удалось прочитать JSON')}}}
  else if((x=t.getAttribute('data-lt'))){LT=x;VIS[x]=true;updatePreviewStyle();drawTop();insp();$('ehint').textContent=x==='route'?'Маршрут: ставьте точки на карте, Enter — закончить, Esc — отменить.':HN.line}
  else if((x=t.getAttribute('data-zshape'))){ZSH=x==='ell'?'ell':'poly';cancel1();drawTop();updatePreviewStyle();insp();$('ehint').textContent=ZSH==='ell'?HN.ell:HN.zone}
  else if((x=t.getAttribute('data-zt'))){ZT=zoneStyles()[x]?x:'danger';VIS.zones=true;updatePreviewStyle();drawTop();insp()}
