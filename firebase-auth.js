@@ -1,8 +1,9 @@
-import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261205-shared2";
+import {createReconStore, isReconRecord, reconSectorIds, sectorCount} from "./recon-store.js?v=20261205-direct1";
+import {readGrantedReconParents} from "./recon-access.js?v=20261205-direct1";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
 let browserLocalPersistence, browserSessionPersistence, setPersistence;
-let getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs;
+let getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection, getDocs;
 let query, orderBy, limit, where, onSnapshot, serverTimestamp, runTransaction;
 
 const state = { ready: false, configured: false, user: null, profile: null, application: null, applicationReady: false, error: "", notice: "" };
@@ -417,6 +418,26 @@ function startWallListeners() {
     : [query(collection(db, "broadcasts"), where("audience", "==", "all"), limit(100))];
   if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100 + sectorCount)));
   const broadcastStreams = broadcastQueries.map(() => new Map());
+  let reconFallbackTimer = null;
+  let reconFallbackStopped = false;
+  const reconFallbackUid = state.user?.uid;
+  async function refreshReconFallback() {
+    if (reconFallbackStopped || state.user?.uid !== reconFallbackUid || !getDocFromServer) return;
+    try {
+      const docs = await readGrantedReconParents(reconSectorIds, (sectorId) =>
+        getDocFromServer(doc(db, "broadcasts", "recon-v1-" + sectorId)));
+      if (reconFallbackStopped || state.user?.uid !== reconFallbackUid) return;
+      reconStore.acceptShared({docs, metadata:{fromCache:false,hasPendingWrites:false}});
+      if (state.error === "Missing or insufficient permissions.") {state.error = ""; publish();}
+    } catch (error) {
+      if (!reconFallbackStopped && state.user?.uid === reconFallbackUid) {
+        reconStore.sharedFailure(error);
+      }
+    } finally {
+      if (!reconFallbackStopped && state.user?.uid === reconFallbackUid)
+        reconFallbackTimer = setTimeout(refreshReconFallback, 30000);
+    }
+  }
   const broadcastStops = broadcastQueries.map((broadcastQuery, streamIndex) => onSnapshot(broadcastQuery, {includeMetadataChanges:true}, (snap) => {
     if (!master && streamIndex === 1) reconStore.acceptShared(snap);
     const rows = broadcastStreams[streamIndex];
@@ -424,8 +445,19 @@ function startWallListeners() {
     snap.docs.filter(d => !isReconRecord(d.id)).slice(0,100).forEach((d) => rows.set(d.id, { id: d.id, cloud: true, kind: "broadcast", ...d.data() }));
     broadcastEntries = Array.from(new Map(broadcastStreams.flatMap((stream) => Array.from(stream.entries()))).values());
     dispatchWallEntries();
-  }, (error) => { if (!master && streamIndex === 1) reconStore.sharedFailure(error); state.error = error.message; publish(); }));
-  stopBroadcasts = () => broadcastStops.forEach((stop) => stop());
+  }, (error) => {
+    if (!master && streamIndex === 1 && error.code === "permission-denied") {
+      void refreshReconFallback();
+      return;
+    }
+    if (!master && streamIndex === 1) reconStore.sharedFailure(error);
+    state.error = error.message; publish();
+  }));
+  stopBroadcasts = () => {
+    reconFallbackStopped = true;
+    clearTimeout(reconFallbackTimer);
+    broadcastStops.forEach((stop) => stop());
+  };
 }
 
 const api = {
@@ -1271,7 +1303,7 @@ if (!isUsableConfig(config)) {
     ]);
     ({ initializeApp } = appSdk);
     ({ getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, browserLocalPersistence, browserSessionPersistence, setPersistence } = authSdk);
-    ({ getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, orderBy, limit, where, onSnapshot, serverTimestamp, runTransaction } = firestoreSdk);
+    ({ getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection, getDocs, query, orderBy, limit, where, onSnapshot, serverTimestamp, runTransaction } = firestoreSdk);
     const app = initializeApp(config);
     auth = getAuth(app);
     try {

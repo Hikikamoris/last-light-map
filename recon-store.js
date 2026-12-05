@@ -10,6 +10,7 @@ for (let row = -1; row <= 5; row++) {
   }
 }
 export const sectorCount = sectorIds.size;
+export const reconSectorIds = [...sectorIds];
 export const isReconRecord = id => id === bootstrapId || (id.startsWith(prefix) && sectorIds.has(id.slice(prefix.length)));
 
 function validKey(raw) {
