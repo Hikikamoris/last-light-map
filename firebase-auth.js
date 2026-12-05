@@ -5,7 +5,7 @@ let browserLocalPersistence, browserSessionPersistence, setPersistence;
 let getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs;
 let query, orderBy, limit, where, onSnapshot, serverTimestamp, runTransaction;
 
-const state = { ready: false, configured: false, user: null, profile: null, application: null, error: "", notice: "" };
+const state = { ready: false, configured: false, user: null, profile: null, application: null, applicationReady: false, error: "", notice: "" };
 let auth = null;
 let db = null;
 let authPersistence = null;
@@ -115,6 +115,59 @@ function writeTurnSave(tx, index, world, clock, kind, id) {
   tx.set(doc(db, "public", "turnSaves"), {entries});
   all.slice(0, -10).forEach(item => tx.delete(doc(db, "public", item.id)));
 }
+function restoredTurnWorld(before, current) {
+  if (!Array.isArray(before?.squads) || typeof before.mapJson !== "string" || !Array.isArray(current?.squads)) {
+    throw new Error("Сохранение или текущее состояние повреждено.");
+  }
+  JSON.parse(before.mapJson);
+  function byId(records) {
+    const index = new Map();
+    for (const squad of records) {
+      const id = squad?.id;
+      if ((typeof id !== "string" && typeof id !== "number") || !String(id).trim() || index.has(String(id))) {
+        throw new Error("Нельзя восстановить ход: в отрядах отсутствует или повторяется идентификатор.");
+      }
+      index.set(String(id), squad);
+    }
+    return index;
+  }
+  const saved = byId(before.squads), live = byId(current.squads);
+  const missing = [...live.entries()].filter(([id, squad]) => squad.ownerUid && !saved.has(id));
+  if (missing.length) {
+    const names = missing.slice(0, 4).map(([id, squad]) => '«' + (String(squad.n || id).slice(0, 100)) + '»').join(", ");
+    throw new Error("Восстановление отменено: в этом сохранении нет закреплённых за игроками отрядов: " +
+      names + (missing.length > 4 ? " и ещё " + (missing.length - 4) : "") +
+      ". Выберите более новое сохранение, где эти отряды уже существовали.");
+  }
+
+  const revision = value => Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : 0;
+  const squads = [...saved.entries()].map(([id, archived]) => {
+    const liveSquad = live.get(id);
+    const restored = { ...archived, statsRevision: Math.max(revision(archived.statsRevision), revision(liveSquad?.statsRevision)) + 1 };
+    if (liveSquad) restored.id = liveSquad.id;
+    // Player profiles and applications are not part of the archive, so their
+    // squad assignment in the shared world must also remain current.
+    delete restored.ownerUid;
+    if (liveSquad?.ownerUid) {
+      restored.ownerUid = liveSquad.ownerUid;
+      restored.npc = 0;
+      restored.reg = liveSquad.reg || "approved";
+    } else if (!liveSquad) {
+      restored.npc = 1;
+    } else if (liveSquad.npc === undefined) {
+      delete restored.npc;
+    } else {
+      restored.npc = liveSquad.npc;
+    }
+    return restored;
+  });
+  const result = { squads, mapJson: before.mapJson, version: before.version || 1 };
+  if (new Blob([JSON.stringify(result)]).size > 850000) {
+    throw new Error("Состояние после восстановления слишком большое. Восстановление отменено.");
+  }
+  return result;
+}
+
 function worldDocument(world) {
   const squads = Array.isArray(world?.squads) ? world.squads : null;
   const map = world?.map;
@@ -167,6 +220,25 @@ function checkPublicGeometry(next, previous) {
   }
   const oldSquads = new Map((previous?.squads || []).map(squad => [String(squad.id), squad]));
   for (const squad of next.squads) checkPublicSquadPosition(squad, oldSquads.get(String(squad.id)));
+}
+
+function withApplicationRoster(squad, application) {
+  // A submitted application is private; publish only the roster's game fields.
+  // Derive IDs from the squad and original slot so retries use the same IDs.
+  const field = value => typeof value === "string" ? value.trim().slice(0, 100) : "";
+  const entries = Array.isArray(application.members) ? application.members.slice(0, 8) : [];
+  const mem = entries.flatMap((member, index) => {
+    const n = field(member?.n);
+    if (!n) return [];
+    const spec = field(member?.spec);
+    return [{ id: `application-member-${squad.id}-${index + 1}`, n, ...(spec ? { spec } : {}) }];
+  });
+  if (!mem.length) throw new Error("В заявке нет персонажей с именем. Уточните состав перед созданием отряда.");
+  return {
+    ...squad, mem,
+    dossier: { ...squad.dossier, rosterManaged: true },
+    r: { ...squad.r, f: mem.length }
+  };
 }
 
 function newApplicationSquad(squad) {
@@ -467,7 +539,8 @@ const api = {
       if(nextOwner&&squads.some(s=>String(s.id)!==String(id)&&s.ownerUid===nextOwner))throw new Error("У этого игрока уже есть отряд.");
       let app=null,appRef=null;
       if(nextOwner&&nextOwner!==oldOwner){appRef=doc(db,"applications",nextOwner);const appSnap=await tx.get(appRef);app=appSnap.exists()?appSnap.data():null;if(app?.applicantUid!==nextOwner||!["pending","approved"].includes(app.status))throw new Error("У игрока нет доступной заявки. Сначала он должен подать заявку.");}
-      const updated={...(current||{id,reg:"approved",mem:[],dossier:{rosterManaged:true},r:{f:0,food:0,water:0,ammo:0,mats:0,meds:0},b:{},mor:70}),n,l,c,x:input.x,y:input.y,territoryRadius:input.territoryRadius,set:!!input.set,lvl:Math.floor(input.lvl),statsRevision:Number(current?.statsRevision||0)+1,npc:nextOwner?0:1};
+      let updated={...(current||{id,reg:"approved",mem:[],dossier:{rosterManaged:true},r:{f:0,food:0,water:0,ammo:0,mats:0,meds:0},b:{},mor:70}),n,l,c,x:input.x,y:input.y,territoryRadius:input.territoryRadius,set:!!input.set,lvl:Math.floor(input.lvl),statsRevision:Number(current?.statsRevision||0)+1,npc:nextOwner?0:1};
+      if(create&&app)updated=withApplicationRoster(updated,app);
       if(nextOwner)updated.ownerUid=nextOwner;else delete updated.ownerUid;
       if(create)squads.push(updated);else squads[index]=updated;
       if(new Blob([JSON.stringify({...world,squads})]).size>850000)throw new Error("Общая база заполнена. Сократите старые описания.");
@@ -568,14 +641,14 @@ const api = {
       const current = normalizeGameClock(clock.data());
       if (await turnStateHash(world.data().squads,world.data().mapJson,current) !== expectedHash) throw new Error("Пока было открыто окно, данные изменились. Обновите список и подтвердите восстановление ещё раз.");
       const value=saved.data();
-      if (!Array.isArray(value.before?.squads) || typeof value.before.mapJson!=="string" || !value.clock) throw new Error("Сохранение повреждено.");
-      JSON.parse(value.before.mapJson);
+      if (!value.clock) throw new Error("Сохранение повреждено.");
+      const restoredWorld = restoredTurnWorld(value.before, world.data());
       writeTurnSave(tx,manifest,world.data(),current,"restore",safetyId);
       const restored = { ...normalizeGameClock(value.clock), revision: nextClockRevision(current) };
-      tx.update(worldRef,{...value.before,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.update(worldRef,{...restoredWorld,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.set(clockRef,{...restored,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.delete(doc(db,"public","turnUndo"));
-      return {clock:restored,squads:value.before.squads,mapJson:value.before.mapJson};
+      return {clock:restored,squads:restoredWorld.squads,mapJson:restoredWorld.mapJson};
     });
   },
   async resetTurnNumber(expectedHash) {
@@ -608,10 +681,12 @@ const api = {
       if(!world.exists()||!clock.exists()||!undo.exists())throw new Error("Нет снимка для отката. Снимки создаются при смене хода начиная с этого обновления.");
       const saved=undo.data(), current=normalizeGameClock(clock.data());
       if(await turnStateHash(world.data().squads,world.data().mapJson,current)!==saved.afterHash)throw new Error("После смены хода уже изменены отряды, карта или дата. Откат остановлен, чтобы не потерять эти изменения. Используйте резервную копию.");
+      if (!saved.clock) throw new Error("Сохранение повреждено.");
+      const restoredWorld = restoredTurnWorld(saved.before, world.data());
       const restored = { ...normalizeGameClock(saved.clock), revision: nextClockRevision(current) };
-      tx.update(worldRef,{...saved.before,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.update(worldRef,{...restoredWorld,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.set(clockRef,{...restored,updatedBy:state.user.uid,updatedAt:serverTimestamp()});tx.delete(undoRef);
-      return {clock:restored,squads:saved.before.squads};
+      return {clock:restored,squads:restoredWorld.squads};
     });
   },
   async submitApplication(application) {
@@ -934,7 +1009,7 @@ const api = {
         if (squads.some((squad) => squad && String(squad.id) === String(newSquad.id))) {
           throw new Error("Такой номер отряда уже занят. Повторите создание.");
         }
-        assigned = { ...newSquad, ownerUid: uid, reg: "approved", npc: 0 };
+        assigned = withApplicationRoster({ ...newSquad, ownerUid: uid, reg: "approved", npc: 0 }, app);
         squads.push(assigned);
       } else {
         const index = squads.findIndex((squad) => squad && String(squad.id) === existingId);
@@ -944,6 +1019,7 @@ const api = {
         squads[index] = assigned;
       }
 
+      if (new Blob([JSON.stringify({...world, squads})]).size > 850000) throw new Error("Общая база заполнена. Сократите старые описания.");
       transaction.update(worldRef, { squads, updatedBy: masterUid, updatedAt: serverTimestamp() });
       transaction.update(appRef, {
         status: "approved", decisionReason: "", reviewedBy: masterUid,
@@ -1080,6 +1156,7 @@ if (!isUsableConfig(config)) {
       state.user = user;
       state.profile = null;
       state.application = null;
+      state.applicationReady = false;
       state.error = "";
       if (!user) { startWallListeners(); publish(); return; }
       publish();
@@ -1098,12 +1175,17 @@ if (!isUsableConfig(config)) {
           state.error = error.message;
           publish();
         });
-        stopApplication = onSnapshot(doc(db, "applications", user.uid), (snap) => {
+        stopApplication = onSnapshot(doc(db, "applications", user.uid), { includeMetadataChanges: true }, (snap) => {
           if (generation !== authGeneration) return;
+          // A cached miss or an optimistic write cannot establish the application's server version.
+          if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
           state.application = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+          state.applicationReady = true;
           startWallListeners();
           publish();
-        }, (error) => { if (generation === authGeneration) { state.error = error.message; publish(); } });
+        }, (error) => {
+          if (generation === authGeneration) { state.applicationReady = false; state.error = error.message; publish(); }
+        });
       } catch (error) {
         if (generation !== authGeneration) return;
         state.error = error.message || "Не удалось загрузить профиль.";
