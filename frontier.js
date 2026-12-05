@@ -102,7 +102,7 @@
     waiting.push(async () => {
       if (!current()) return;
       try {
-        const response = await fetch('./assets/recon/v3/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v4/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
@@ -163,11 +163,12 @@
     const seamPane=map.createPane('reconSeams');seamPane.style.zIndex=411;seamPane.style.pointerEvents='none';
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
     const view={map,editor,images:new Map(),fog:L.layerGroup().addTo(map),marks:L.layerGroup().addTo(map)};
-    for (const [side,n] of [['south',2],['south',3],['south',4],['south',6],['east',2],['east',3],['east',4]]) {
-      const bounds=side==='south'
-        ? L.latLngBounds([0,n*160],[27.5,(n+1)*160])
-        : L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
-      L.imageOverlay('./assets/recon/seams-v3/'+side+n+'.webp',bounds,{pane:'reconSeams',interactive:false}).addTo(map);
+    for (const [side,n] of [...Array.from({length:8},(_,n)=>['north',n]),...Array.from({length:8},(_,n)=>['south',n]),...Array.from({length:5},(_,n)=>['west',n]),...Array.from({length:5},(_,n)=>['east',n])]) {
+      const bounds=side==='south'?L.latLngBounds([0,n*160],[27.5,(n+1)*160])
+        :side==='north'?L.latLngBounds([687.5,n*160],[715,(n+1)*160])
+        :side==='west'?L.latLngBounds([715-(n+1)*143,0],[715-n*143,27.5])
+        :L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
+      L.imageOverlay('./assets/recon/seams-v4/'+side+n+'.webp',bounds,{pane:'reconSeams',interactive:false}).addTo(map);
     }
     views.set(map,view);map.whenReady(()=>{view.ready=true;render(view)});map.on('moveend zoomend resize',()=>syncImages(view));
     drifting.add(view);
