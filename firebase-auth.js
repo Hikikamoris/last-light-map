@@ -44,8 +44,13 @@ function normalizeGameClock(value) {
   const advanceValue = Math.min(max, Math.max(1, Math.floor(Number(source.advanceValue) || 7)));
   return {
     turn: Math.max(1, Math.floor(Number(source.turn) || 1)),
-    year, month, day, advanceValue, advanceUnit
+    year, month, day, advanceValue, advanceUnit,
+    ...(Number.isSafeInteger(source.revision) && source.revision > 0 ? { revision: source.revision } : {})
   };
+}
+
+function nextClockRevision(current) {
+  return (current.revision || 0) + 1;
 }
 
 function advanceCalendar(clock) {
@@ -123,6 +128,16 @@ function worldDocument(world) {
     throw new Error("Общая карта слишком большая для одной записи. Уменьшите число объектов или разделите их.");
   }
   return { ...data, version: 1, updatedBy: state.user.uid, updatedAt: serverTimestamp() };
+}
+
+function comparablePublicMap(map) {
+  if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Не удалось прочитать общую карту.");
+  const normalized = Object.fromEntries(["lines", "zones", "labels", "pts", "zoneTypes"].map(key => [key, Array.isArray(map[key]) ? map[key] : []]));
+  // Match the editor's view: old border features are ignored and an omitted optional array is empty.
+  normalized.lines = normalized.lines.filter(line => line && ["river", "road", "route"].includes(line.t));
+  const stable = value => Array.isArray(value) ? value.map(stable) :
+    value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
+  return JSON.stringify(stable(normalized));
 }
 
 function inPublicMap(x, y) {
@@ -316,7 +331,7 @@ const api = {
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
-      const next = { ...current, advanceValue, advanceUnit };
+      const next = { ...current, advanceValue, advanceUnit, revision: nextClockRevision(current) };
       transaction.set(ref, { ...next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
       return next;
     });
@@ -334,7 +349,7 @@ const api = {
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
-      const next = { ...current, year: gameYear, month: gameMonth, day: gameDay };
+      const next = { ...current, year: gameYear, month: gameMonth, day: gameDay, revision: nextClockRevision(current) };
       transaction.set(ref, { ...next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
       return next;
     });
@@ -346,6 +361,21 @@ const api = {
       const current = await tx.get(ref);
       checkPublicGeometry(next, current.data());
       tx.set(ref, next);
+    });
+  },
+  async publishWorldMap(map, expectedBase) {
+    if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Общую карту может публиковать только мастер.");
+    const ref = doc(db, "public", "world"), expected = comparablePublicMap(expectedBase);
+    await runTransaction(db, async tx => {
+      const snapshot = await tx.get(ref);
+      if (!snapshot.exists()) throw new Error("Общая карта ещё не создана. Сначала опубликуйте первую версию.");
+      const current = snapshot.data();
+      const currentMap = typeof current.mapJson === "string" ? JSON.parse(current.mapJson) : current.map;
+      if (comparablePublicMap(currentMap) !== expected) throw new Error("Общая карта изменилась в другом окне. Черновик сохранён. Дождитесь синхронизации и проверьте изменения перед повторной публикацией.");
+      const next = worldDocument({ squads: current.squads, map });
+      checkPublicGeometry(next, current);
+      // Never publish squads or other world fields from this editor's browser state.
+      tx.update(ref, { mapJson: next.mapJson, updatedBy: next.updatedBy, updatedAt: next.updatedAt });
     });
   },
   async uploadCharacterPortrait(file) {
@@ -496,10 +526,12 @@ const api = {
       const worldRef=doc(db,"public","world"),undoRef=doc(db,"public","turnUndo"),worldSnap=await transaction.get(worldRef);
       const saves = await transaction.get(doc(db,"public","turnSaves"));
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
-      if(current.turn!==normalizeGameClock(fallback).turn)throw new Error("Ход уже изменился. Обновите страницу.");
+      const expected = normalizeGameClock(fallback);
+      // A restore can return to the very same displayed turn and date.
+      if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error("Игровой ход или дата уже изменились. Обновите страницу и проверьте текущий ход.");
       if(!worldSnap.exists()||!window.LLEconomy)throw new Error("Дождитесь загрузки общей карты и экономики.");
       const world=worldSnap.data(),squads=window.LLEconomy.advance(world.squads),before={squads:world.squads,mapJson:world.mapJson,version:world.version||1};
-      const next = advanceCalendar(current);
+      const next = { ...advanceCalendar(current), revision: nextClockRevision(current) };
       const afterHash=await turnStateHash(squads,world.mapJson,next);
       if(new Blob([JSON.stringify({squads,mapJson:world.mapJson})]).size>850000)throw new Error("Общая база заполнена.");
       writeTurnSave(transaction,saves.exists()?saves.data():{},world,current,"turn",saveId);
@@ -533,15 +565,17 @@ const api = {
       const manifest=index.exists()?index.data():{};
       if (!saved.exists() || (id!=="turnUndo" && !(manifest.entries||[]).some(e=>e.id===id))) throw new Error("Это сохранение уже недоступно. Обновите список.");
       if (!world.exists() || !clock.exists()) throw new Error("Не удалось прочитать текущее состояние.");
-      if (await turnStateHash(world.data().squads,world.data().mapJson,normalizeGameClock(clock.data())) !== expectedHash) throw new Error("Пока было открыто окно, данные изменились. Обновите список и подтвердите восстановление ещё раз.");
+      const current = normalizeGameClock(clock.data());
+      if (await turnStateHash(world.data().squads,world.data().mapJson,current) !== expectedHash) throw new Error("Пока было открыто окно, данные изменились. Обновите список и подтвердите восстановление ещё раз.");
       const value=saved.data();
       if (!Array.isArray(value.before?.squads) || typeof value.before.mapJson!=="string" || !value.clock) throw new Error("Сохранение повреждено.");
       JSON.parse(value.before.mapJson);
-      writeTurnSave(tx,manifest,world.data(),normalizeGameClock(clock.data()),"restore",safetyId);
+      writeTurnSave(tx,manifest,world.data(),current,"restore",safetyId);
+      const restored = { ...normalizeGameClock(value.clock), revision: nextClockRevision(current) };
       tx.update(worldRef,{...value.before,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
-      tx.set(clockRef,{...normalizeGameClock(value.clock),updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.set(clockRef,{...restored,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.delete(doc(db,"public","turnUndo"));
-      return {clock:normalizeGameClock(value.clock),squads:value.before.squads,mapJson:value.before.mapJson};
+      return {clock:restored,squads:value.before.squads,mapJson:value.before.mapJson};
     });
   },
   async resetTurnNumber(expectedHash) {
@@ -560,7 +594,7 @@ const api = {
       if (hash !== expectedHash) throw new Error("Ход или данные изменились. Обновите список и повторите.");
       if (current.turn === 1) return current;
       writeTurnSave(tx, index.exists() ? index.data() : {}, world.data(), current, "reset", safetyId);
-      const first = { ...current, turn: 1 };
+      const first = { ...current, turn: 1, revision: nextClockRevision(current) };
       tx.set(clockRef, { ...first, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
       tx.delete(doc(db, "public", "turnUndo"));
       return first;
@@ -572,11 +606,12 @@ const api = {
       const worldRef=doc(db,"public","world"),clockRef=doc(db,"public","gameClock"),undoRef=doc(db,"public","turnUndo");
       const world=await tx.get(worldRef),clock=await tx.get(clockRef),undo=await tx.get(undoRef);
       if(!world.exists()||!clock.exists()||!undo.exists())throw new Error("Нет снимка для отката. Снимки создаются при смене хода начиная с этого обновления.");
-      const saved=undo.data();
-      if(await turnStateHash(world.data().squads,world.data().mapJson,normalizeGameClock(clock.data()))!==saved.afterHash)throw new Error("После смены хода уже изменены отряды, карта или дата. Откат остановлен, чтобы не потерять эти изменения. Используйте резервную копию.");
+      const saved=undo.data(), current=normalizeGameClock(clock.data());
+      if(await turnStateHash(world.data().squads,world.data().mapJson,current)!==saved.afterHash)throw new Error("После смены хода уже изменены отряды, карта или дата. Откат остановлен, чтобы не потерять эти изменения. Используйте резервную копию.");
+      const restored = { ...normalizeGameClock(saved.clock), revision: nextClockRevision(current) };
       tx.update(worldRef,{...saved.before,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
-      tx.set(clockRef,{...saved.clock,updatedBy:state.user.uid,updatedAt:serverTimestamp()});tx.delete(undoRef);
-      return {clock:saved.clock,squads:saved.before.squads};
+      tx.set(clockRef,{...restored,updatedBy:state.user.uid,updatedAt:serverTimestamp()});tx.delete(undoRef);
+      return {clock:restored,squads:saved.before.squads};
     });
   },
   async submitApplication(application) {
@@ -701,7 +736,18 @@ const api = {
     });
     return new Blob(parts, { type: meta.mime });
   },
-  async updateWallEntry(id, kind, text) {
+  orderSnapshot(order) {
+    return {
+      text: typeof order?.text === "string" ? order.text : "",
+      status: order?.status || "Ожидает вердикта",
+      verdict: order?.verdict || ""
+    };
+  },
+  isOrderPending(order) {
+    const snapshot = api.orderSnapshot(order);
+    return snapshot.status === "Ожидает вердикта" && !snapshot.verdict;
+  },
+  async updateWallEntry(id, kind, text, expectedOrder, reopenDecided = false) {
     const user = state.user;
     if (!db || !user) throw new Error("Сначала войдите через Google.");
     const body = String(text || "").trim();
@@ -711,14 +757,37 @@ const api = {
     const parent = ({ order: "orders", post: "posts", broadcast: "broadcasts" })[kind];
     if (!parent) throw new Error("Неизвестный тип записи.");
     const ref = doc(db, parent, id);
-    if (!isMaster) {
-      if (kind !== "order" || state.profile?.role !== "player") {
-        throw new Error("Редактировать публикации может только её автор или мастер.");
-      }
-      const snap = await getDoc(ref);
-      if (!snap.exists() || snap.data().authorUid !== user.uid) throw new Error("Можно редактировать только свой пост.");
+    if (kind !== "order") {
+      if (!isMaster) throw new Error("Редактировать публикации может только мастер.");
+      await updateDoc(ref, { text: body, updatedAt: serverTimestamp() });
+      return;
     }
-    await updateDoc(ref, { text: body, updatedAt: serverTimestamp() });
+    // Read and write in one transaction: never change an order that was
+    // revised or reviewed while this editor was open.
+    if (!expectedOrder) throw new Error("Закройте редактор и откройте приказ заново.");
+    const expected = api.orderSnapshot(expectedOrder);
+    await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("Этот приказ больше недоступен.");
+      const current = snap.data();
+      if (!isMaster && (state.profile?.role !== "player" || current.authorUid !== user.uid)) {
+        throw new Error("Можно редактировать только свой приказ.");
+      }
+      const actual = api.orderSnapshot(current);
+      if (!isMaster && !api.isOrderPending(actual)) {
+        throw new Error("Мастер уже вынес вердикт. Этот приказ больше нельзя редактировать.");
+      }
+      if (Object.keys(expected).some(key => actual[key] !== expected[key])) {
+        throw new Error("Приказ изменился. Закройте редактор и откройте актуальную версию.");
+      }
+      if (actual.text === body) return;
+      const patch = { text: body, updatedAt: serverTimestamp() };
+      if (!api.isOrderPending(actual)) {
+        if (!reopenDecided) throw new Error("Сначала подтвердите отмену прежнего вердикта.");
+        Object.assign(patch, { status: "Ожидает вердикта", verdict: "", reviewedBy: "" });
+      }
+      tx.update(ref, patch);
+    });
   },
   async deleteWallEntry(id, kind) {
     const user = state.user;
@@ -773,11 +842,22 @@ const api = {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Удалять личные метки может только мастер.");
     await deleteDoc(doc(db, "privateMapMarkers", id));
   },
-  async decideOrder(id, status, verdict) {
-    if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Нет прав мастера.");
-    await updateDoc(doc(db, "orders", id), {
-      status: String(status), verdict: String(verdict || ""),
-      reviewedBy: state.user.uid, updatedAt: serverTimestamp()
+  async decideOrder(id, status, verdict, expectedOrder) {
+    if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Нет прав мастера.");
+    if (!["Принято", "Отклонено"].includes(status)) throw new Error("Выберите решение по приказу.");
+    if (!expectedOrder) throw new Error("Закройте редактор и откройте приказ заново.");
+    const expected = api.orderSnapshot(expectedOrder);
+    const ref = doc(db, "orders", id), reviewer = state.user.uid;
+    await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("Этот приказ больше недоступен.");
+      const actual = api.orderSnapshot(snap.data());
+      if (Object.keys(expected).some(key => actual[key] !== expected[key])) {
+        throw new Error("Приказ или вердикт уже изменился. Закройте редактор и откройте актуальную версию.");
+      }
+      tx.update(ref, {
+        status, verdict: String(verdict || ""), reviewedBy: reviewer, updatedAt: serverTimestamp()
+      });
     });
   },
   watchPlayerOrders(uid, receive, fail) {

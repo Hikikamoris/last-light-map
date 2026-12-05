@@ -28,9 +28,11 @@
     var date = entry.createdAt && entry.createdAt.toDate ? entry.createdAt.toDate().toLocaleString("ru-RU") : "Только что";
     var verdict = entry.verdict ? '<div class="vd">'+renderText(entry.verdict)+'</div>' : "";
     var mine = LLAuthState.user && entry.authorUid === LLAuthState.user.uid;
-    var actions = master || mine ? '<div class="order-actions"><button type="button" data-squad-order-edit="'+esc(entry.id)+'">Изменить приказ</button>'+
+    var canEdit = master || mine && window.LLAuth.isOrderPending(entry);
+    var actions = master || mine ? '<div class="order-actions">'+
+      (canEdit ? '<button type="button" data-squad-order-edit="'+esc(entry.id)+'">Изменить приказ</button>' : "")+
       '<button type="button" data-squad-order-delete="'+esc(entry.id)+'">Удалить приказ</button></div>' : "";
-    if (master) actions += '<button type="button" class="pr" data-article-verdict="'+esc(entry.id)+'">'+(entry.verdict ? "Редактировать вердикт" : "Написать вердикт")+'</button>';
+    if (master) actions += '<button type="button" class="pr" data-article-verdict="'+esc(entry.id)+'">'+(window.LLAuth.isOrderPending(entry) ? "Написать вердикт" : "Редактировать вердикт")+'</button>';
     return '<article class="card post squad-order"><div class="broadcast-head"><b>'+esc(entry.squadName || entry.authorName || "Отряд")+'</b>'+
       '<small>'+esc(date)+'</small><span class="st '+(entry.status==="Принято"?"ok":entry.status==="Отклонено"?"no":"")+'">'+esc(entry.status || "Ожидает вердикта")+'</span></div>'+
       (entry.imageUrl?'<img class="pim" src="'+esc(entry.imageUrl)+'" alt="">':"")+renderText(entry.text)+verdict+actions+'</article>';

@@ -415,13 +415,29 @@
       }, false);
     };
   }
+  function orderDraftId(order, expected) {
+    // Drafts based on an older order or verdict must not appear as current.
+    var source = JSON.stringify(expected), hash = 2166136261;
+    for (var i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619);
+    return order.id + ":" + (hash >>> 0).toString(36);
+  }
   function edit(entry) {
-    var field = document.createElement("textarea");
-    window.LLWallDraft.bind(field, "order-edit", entry.id);
-    if (!field.value) field.value = entry.text || "";
+    var auth = window.LLAuth, expected = auth.orderSnapshot(entry), pending = auth.isOrderPending(expected);
+    var reopen = false;
+    if (!pending) {
+      if (!window.isMaster || !isMaster()) {
+        toast("Мастер уже вынес вердикт. Этот приказ больше нельзя редактировать.", "error");
+        return;
+      }
+      reopen = confirm("Если изменить текст приказа, прежний вердикт будет снят, а приказ снова будет ждать решения. Продолжить?");
+      if (!reopen) return;
+    }
+    var field = document.createElement("textarea"), draftId = orderDraftId(entry, expected);
+    window.LLWallDraft.bind(field, "order-edit", draftId);
+    if (!field.value) field.value = expected.text;
     openEditor(field, async function (value) {
-      await window.LLAuth.updateWallEntry(entry.id, entry.kind, value);
-      window.LLWallDraft.clear("order-edit", entry.id);
+      await auth.updateWallEntry(entry.id, "order", value, expected, reopen);
+      window.LLWallDraft.clear("order-edit", draftId);
       renderCloudWall(); if (window.LLSquadOrders) window.LLSquadOrders.refresh();
       toast("Приказ обновлён.", "ok");
     }, true);
@@ -429,19 +445,21 @@
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-article-verdict]");
     if (!button || !window.isMaster || !isMaster()) return;
-    var id = button.dataset.articleVerdict, field = document.createElement("textarea");
-    var order = window.LLSquadOrders && window.LLSquadOrders.find(id) || window.LLAuth.wallEntries().find(function (entry) { return entry.id === id && entry.kind === "order"; });
-    field.dataset.mediaViewer = order && order.authorUid || "";
-    window.LLWallDraft.bind(field, "verdict", id);
-    if (!field.value && order && order.verdict) field.value = order.verdict;
+    var id = button.dataset.articleVerdict, field = document.createElement("textarea"), auth = window.LLAuth;
+    var order = window.LLSquadOrders && window.LLSquadOrders.find(id) || auth.wallEntries().find(function (entry) { return entry.id === id && entry.kind === "order"; });
+    if (!order) { toast("Не удалось найти приказ. Обновите список.", "error"); return; }
+    var expected = auth.orderSnapshot(order), draftId = orderDraftId(order, expected);
+    field.dataset.mediaViewer = order.authorUid || "";
+    window.LLWallDraft.bind(field, "verdict", draftId);
+    if (!field.value && expected.verdict) field.value = expected.verdict;
     openEditor(field, async function (value) {
       var decision = document.getElementById("verdict-decision").value;
-      await window.LLAuth.decideOrder(id, decision, value);
-      window.LLWallDraft.clear("verdict", id);
+      await auth.decideOrder(id, decision, value, expected);
+      window.LLWallDraft.clear("verdict", draftId);
       if (typeof renderCloudVerdicts === "function") renderCloudVerdicts();
       renderCloudWall(); toast("Вердикт опубликован.", "ok");
     }, false, true);
-    if (order && ["Принято", "Отклонено"].includes(order.status)) document.getElementById("verdict-decision").value = order.status;
+    if (["Принято", "Отклонено"].includes(expected.status)) document.getElementById("verdict-decision").value = expected.status;
   });
   window.LLArticles = { render: render, mount: mount, edit: edit, parse: parse, open: openEditor };
 }());
