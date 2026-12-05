@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&family=Rubik:wght@400;500;600&family=Russo+One&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script src="./map-detail-layer.js?v=20261122-map-seams1"></script>
-<link rel="stylesheet" href="./frontier.css?v=20261205-history1"><script src="./frontier.js?v=20261205-history1"></script><script src="./map-atmosphere.js?v=20261201-frontier1"></script>
+<link rel="stylesheet" href="./frontier.css?v=20261205-history1"><script src="./frontier.js?v=20261205-recon-review1"></script><script src="./map-atmosphere.js?v=20261201-frontier1"></script>
 <style>.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-marker-shadow,.leaflet-tile-container,.leaflet-pane>svg,.leaflet-pane>canvas,.leaflet-zoom-box,.leaflet-image-layer,.leaflet-layer{position:absolute;left:0;top:0}.leaflet-container{overflow:hidden}.leaflet-marker-icon,.leaflet-image-layer{max-width:none!important}.leaflet-pane{z-index:400}.leaflet-marker-pane{z-index:600}.leaflet-popup-pane{z-index:700}.leaflet-map-pane canvas{z-index:100}.leaflet-zoom-animated{transform-origin:0 0}.leaflet-control{position:relative;z-index:800;pointer-events:auto;float:left;clear:both}.leaflet-top,.leaflet-bottom{position:absolute;z-index:1000;pointer-events:none}.leaflet-top{top:0}.leaflet-left{left:0}.leaflet-bar a{display:block;width:30px;height:30px;line-height:30px;text-align:center;background:#fff;color:#000;text-decoration:none;border-bottom:1px solid #ccc}.leaflet-bar{box-shadow:0 1px 5px rgba(0,0,0,.65);border-radius:4px;overflow:hidden;margin:10px}.leaflet-popup{position:absolute;text-align:center;margin-bottom:20px}#map .leaflet-image-layer,#emap .leaflet-image-layer{image-rendering:auto;filter:contrast(1.06) brightness(1.025) saturate(.94)}
 .leaflet-popup-content-wrapper{background:#fff;color:#111;padding:1px;text-align:left;border-radius:10px}.leaflet-popup-content{margin:10px 14px;min-width:140px}.leaflet-popup-tip-container{width:40px;height:20px;position:absolute;left:50%;margin-left:-20px;overflow:hidden;pointer-events:none}.leaflet-popup-tip{width:17px;height:17px;padding:1px;margin:-10px auto 0;transform:rotate(45deg);background:#fff}.leaflet-popup-close-button{position:absolute;top:0;right:0;padding:4px 8px;color:#666;text-decoration:none}.leaflet-interactive{cursor:pointer}.leaflet-grab{cursor:grab}</style>
 <style>
@@ -589,6 +589,7 @@ function openSquadApplication(application,player,action){
   document.body.appendChild(dialog);
  }
  if(dialog.open)return;
+ var expectedReview=window.LLAuth.applicationReviewSnapshot(application),reviewer=LLAuthState.user?.uid,busy=false,stale=false;
  var account=player&&(player.displayName||player.email)||application.callSign||application.id;
  if(player&&player.email&&player.email!==account)account+=' · '+player.email;
  var members=Array.isArray(application.members)?application.members.filter(Boolean):[];
@@ -617,40 +618,49 @@ function openSquadApplication(application,player,action){
  dialog.innerHTML='<form><h3 id="squad-application-title">'+heading+'</h3><p class="application-account">'+esc(account)+'</p>'+
   (action==='reject'?'':'<details><summary>Описания персонажей из заявки</summary>'+applicationRosterMarkup(members)+'</details>')+
   fields+'<p data-application-error role="alert" hidden></p><div class="application-actions">'+
-  '<button class="pr" type="submit">'+submitText+'</button><button type="button" data-application-cancel>Отмена</button></div></form>';
+  '<button class="pr" type="submit">'+submitText+'</button><button type="button" data-application-refresh hidden>Обновить список заявок</button><button type="button" data-application-cancel>Отмена</button></div></form>';
  var form=dialog.querySelector('form'),submit=form.querySelector('[type="submit"]');
  var cancel=form.querySelector('[data-application-cancel]'),errorBox=form.querySelector('[data-application-error]');
- cancel.onclick=function(){dialog.close()};
- dialog.oncancel=function(event){if(submit.disabled)event.preventDefault()};
+ var refresh=form.querySelector('[data-application-refresh]');
+ cancel.onclick=function(){if(!busy)dialog.close()};
+ refresh.onclick=function(){if(!busy){dialog.close();loadCloudApplications()}};
+ dialog.oncancel=function(event){if(busy)event.preventDefault()};
  form.onsubmit=async function(event){
   event.preventDefault();
-  if(submit.disabled)return;
+  if(busy||stale)return;
   var data=new FormData(form);
   errorBox.hidden=true;
+  busy=true;
   submit.disabled=cancel.disabled=true;
   try{
    var api=window.LLAuth;
+   if(!reviewer||!isMaster()||LLAuthState.user?.uid!==reviewer){
+    var changed=new Error('Аккаунт мастера изменился. Обновите список заявок и откройте решение заново.');
+    changed.code='application-review-stale';throw changed;
+   }
    if(action==='reject'){
     var reason=String(data.get('reason')||'').trim();
     if(!reason)throw new Error('Укажите причину отказа.');
-    await api.decideApplication(application.id,'rejected',reason);
+    await api.decideApplication(application.id,'rejected',reason,expectedReview);
    }else if(action==='attach'){
-    await api.assignApplication(application.id,{squadId:String(data.get('squadId'))});
+    await api.assignApplication(application.id,{squadId:String(data.get('squadId'))},expectedReview);
    }else{
     squad.n=String(data.get('n')||'').trim();
     squad.l=String(data.get('l')||'').trim();
     if(!squad.n||!squad.l)throw new Error('Укажите название отряда и позывной главы.');
     squad.c=data.get('c');squad.set=data.has('set');
     PF.forEach(function(field){sv2(squad,field[0],Number(data.get(field[0])))});
-    await api.assignApplication(application.id,{squad:squad});
+    await api.assignApplication(application.id,{squad:squad},expectedReview);
    }
    dialog.close();
    loadCloudApplications();
    toast(action==='reject'?'Заявка отклонена.':'Отряд закреплён за игроком.','ok');
   }catch(error){
+   stale=error.code==='application-review-stale';
    errorBox.textContent=error.message||'Не удалось сохранить решение по заявке.';
    errorBox.hidden=false;
-  }finally{submit.disabled=cancel.disabled=false}
+   if(stale){refresh.hidden=false;refresh.focus()}
+  }finally{busy=false;submit.disabled=stale;cancel.disabled=false}
  };
  dialog.showModal();
  dialog.scrollTop=0;
@@ -1107,6 +1117,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261120-map-detail1"></script><script src="./order-articles.js?v=20261205-concurrency1"></script><script src="./rp-social.js?v=20261205-private-markers1"></script><script src="./squad-orders.js?v=20261205-concurrency1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261125-brand-clean1"></script><script src="./squad-dossier.js?v=20261205-roster-stock-wall1"></script><script src="./squad-settings.js?v=20261125-brand-clean1"></script><script src="./squad-development.js?v=20261205-settlements1"></script>
+</script><script src="./order-tables.js?v=20261120-map-detail1"></script><script src="./order-articles.js?v=20261205-concurrency1"></script><script src="./rp-social.js?v=20261205-private-markers1"></script><script src="./squad-orders.js?v=20261205-concurrency1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261125-brand-clean1"></script><script src="./squad-dossier.js?v=20261205-roster-stock-wall1"></script><script src="./squad-settings.js?v=20261205-recon-review1"></script><script src="./squad-development.js?v=20261205-settlements1"></script>
 <script src="./squad-combat.js?v=20261205-settlements1"></script><script src="./order-reference.js?v=20261125-order-dossier3"></script><script src="./squad-economy.js?v=20261205-settlements1"></script><script src="./rules-editor.js?v=20261205-recovery1"></script>
-<script src="./turn-saves.js?v=20261205-application1"></script><script type="module" src="./firebase-auth.js?v=20261205-private-markers1"></script><script src="./mobile-navigation.js?v=20261125-brand-clean1"></script></body></html>
+<script src="./turn-saves.js?v=20261205-application1"></script><script type="module" src="./firebase-auth.js?v=20261205-recon-review1"></script><script src="./mobile-navigation.js?v=20261125-brand-clean1"></script></body></html>

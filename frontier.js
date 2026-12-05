@@ -32,7 +32,19 @@
   const drifting = new Set();
   let driftX = 0, driftY = 0, driftVx = .07, driftVy = .025, driftFrame = 0;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let pendingMistFrame = null;
+  function mistAllowed() { return !still.matches && !document.hidden; }
+  function syncMist() {
+    if (mistAllowed()) {
+      if (pendingMistFrame === null) pendingMistFrame = requestAnimationFrame(moveMist);
+    } else if (pendingMistFrame !== null) {
+      cancelAnimationFrame(pendingMistFrame);
+      pendingMistFrame = null;
+    }
+  }
   function moveMist() {
+    pendingMistFrame = null;
+    if (!mistAllowed()) return;
     driftFrame++;
     if (driftFrame % 80 === 0) {
       driftVx = Math.max(-.13,Math.min(.13,driftVx+(Math.random()-.5)*.045));
@@ -46,11 +58,11 @@
       const pattern=svg?.querySelector('#recon-mist-' + (view.editor?'master':'map'));
       if(pattern)pattern.setAttribute('patternTransform','translate('+driftX.toFixed(2)+' '+driftY.toFixed(2)+')');
     }
-    if(!still.matches&&!document.hidden)requestAnimationFrame(moveMist);
+    syncMist();
   }
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!still.matches)requestAnimationFrame(moveMist)});
-  still.addEventListener('change',()=>{if(!still.matches&&!document.hidden)requestAnimationFrame(moveMist)});
-  if(!still.matches)requestAnimationFrame(moveMist);
+  document.addEventListener('visibilitychange', syncMist);
+  still.addEventListener('change', syncMist);
+  syncMist();
   function shadeFog(view, shape) {
     const svg = shape.getElement()?.ownerSVGElement;
     if (!svg) return;
@@ -197,10 +209,37 @@
   const panel=document.createElement('dialog');
   panel.className='ds-dialog recon-dialog';
   panel.setAttribute('aria-label','Разведка');
+  // Unsaved Recon notes stay in this tab and cannot follow an account change.
+  const markerDrafts=new Map();
+  let markerDraftOwner='';
+  function syncDraftOwner(){
+    const owner=isMaster()?(window.LLAuthState?.user?.uid||''):'';
+    if(owner!==markerDraftOwner){markerDraftOwner=owner;markerDrafts.clear();}
+    return owner;
+  }
+  function rememberMarkerDraft(){
+    const owner=syncDraftOwner(),id=panel.dataset.id;
+    const title=panel.querySelector('[data-title]'),description=panel.querySelector('[data-description]');
+    if(!owner||owner!==panel.dataset.draftOwner||!id||!picked||!title||!description)return;
+    if(!title.value&&!description.value){markerDrafts.delete(id);return;}
+    markerDrafts.set(id,{point:{...picked},title:title.value,description:description.value});
+  }
+  function markersChanged(before,latest){
+    return !!latest&&JSON.stringify(before.markers||[])!==JSON.stringify(latest.markers||[]);
+  }
+  function flagMarkerReview(){
+    const review=panel.querySelector('[data-review-markers]');
+    if(!review)return;
+    review.hidden=false;
+    panel.querySelectorAll('[data-add],[data-remove]').forEach(button=>{button.disabled=true});
+    note('Метки изменились в другом окне. Черновик сохранён. Покажите изменения, проверьте список и повторите сохранение.');
+  }
+  panel.addEventListener('input',e=>{if(e.target.matches('[data-title],[data-description]'))rememberMarkerDraft();});
   function clearForm(){
     formSnapshot=null;
     picked=null;
     delete panel.dataset.id;
+    delete panel.dataset.draftOwner;
     panel.replaceChildren();
   }
   panel.addEventListener('close',()=>{if(!panel.open)clearForm();});
@@ -214,18 +253,23 @@
     retry.hidden=!recon?.retryActivation || !(reconError || recon.canRetryActivation);
   }
   function pick(id,ll){
-    const s=sectors.get(id);
-    picked=ll?{x:Math.min(s.west+159.99,Math.max(s.west+.01,ll.lng)),y:Math.min(s.top+142.99,Math.max(s.top+.01,715-ll.lat))}:null;
+    const s=sectors.get(id),owner=syncDraftOwner(),draft=owner&&markerDrafts.get(id);
+    picked=draft?{...draft.point}:ll?{x:Math.min(s.west+159.99,Math.max(s.west+.01,ll.lng)),y:Math.min(s.top+142.99,Math.max(s.top+.01,715-ll.lat))}:null;
     const data=published.get(id);
     formSnapshot=data?JSON.parse(JSON.stringify(data)):null;
-    panel.dataset.id=id;
+    panel.dataset.id=id;panel.dataset.draftOwner=owner;
     const body=panel.querySelector('.ds-dialog-body');
     body.innerHTML='<label class="ds-field">Сектор<select data-sector>'+Array.from(sectors.values(),v=>'<option value="'+v.id+'" '+(v.id===id?'selected':'')+'>'+v.label+'</option>').join('')+'</select></label>'+
-      (data?'<h3>Кому открыть сектор</h3><p class="ds-caption">Выбор игрока сохраняется сразу.</p><div class="recon-players"></div><h3>Метки разведки</h3><div class="recon-pins"></div>'+
-        (picked?'<label class="ds-field">Название метки<input data-title maxlength="100"></label><label class="ds-field">Описание<textarea data-description maxlength="900"></textarea></label><button type="button" data-add>Поставить метку здесь</button>':'<p class="ds-caption">Нажмите на место в этом секторе на карте, чтобы поставить метку.</p>'):
+      (data?'<h3>Кому открыть сектор</h3><p class="ds-caption">Выбор игрока сохраняется сразу.</p><div class="recon-players"></div><h3>Метки разведки</h3><div class="recon-pins"></div><button type="button" data-review-markers hidden>Показать изменения</button>'+
+        (picked?'<label class="ds-field">Название метки<input data-title maxlength="100"></label><label class="ds-field">Описание<textarea data-description maxlength="900"></textarea></label><button type="button" data-add>Поставить метку здесь</button> <button type="button" data-discard-marker-draft>Очистить черновик</button>':'<p class="ds-caption">Нажмите на место в этом секторе на карте, чтобы поставить метку.</p>'):
         '')+'<p role="status" aria-live="polite"></p>'+
       (data?'':'<button type="button" data-retry-activation hidden>Повторить подключение</button>');
     if(!data){showActivation();return;}
+    if(draft){
+      panel.querySelector('[data-title]').value=draft.title;
+      panel.querySelector('[data-description]').value=draft.description;
+      note('Восстановлен черновик метки для прежней точки этого сектора.');
+    }
     const players=panel.querySelector('.recon-players');
     players.textContent='Загружаем игроков…';
     function list(rows){
@@ -248,12 +292,12 @@
   }
   panel.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
   panel.addEventListener('submit',e=>e.preventDefault());
-  async function edit(fn){
+  async function edit(fn,onSuccess){
     if(saving||!isMaster())return;
     const form=panel.querySelector('form');
     saving=true;form.inert=true;note('Сохраняем…');
-    try{await fn();if(panel.open&&form.isConnected){panel.close();toast('Разведданные сохранены.','ok');}}
-    catch(e){if(form.isConnected)note(e.message||'Не удалось сохранить разведданные.');}
+    try{await fn();if(onSuccess)onSuccess();if(panel.open&&form.isConnected){panel.close();toast('Разведданные сохранены.','ok');}}
+    catch(e){if(form.isConnected){if(/Метки изменились в другом окне/.test(e.message||''))flagMarkerReview();else note(e.message||'Не удалось сохранить разведданные.');}}
     finally{saving=false;form.inert=false;}
   }
   async function saveAudience(){
@@ -273,12 +317,13 @@
     }finally{saving=false;form.inert=false;}
   }
   panel.addEventListener('change',e=>{
+    if(saving||panel.dataset.draftOwner!==syncDraftOwner())return;
     if(e.target.matches('[data-sector]')){const sector=sectors.get(e.target.value);if(window.EM)EM.panTo(sector.bounds.getCenter());pick(e.target.value);return;}
     if(e.target.matches('[data-uid]')){void saveAudience();return;}
   });
   panel.addEventListener('click',async e=>{
     const button=e.target.closest('button');
-    if(!button||saving)return;
+    if(!button||saving||button.disabled||panel.dataset.draftOwner!==syncDraftOwner())return;
     if(button.hasAttribute('data-close'))return close();
     if(button.hasAttribute('data-retry-activation') && isMaster()){
       button.disabled=true;
@@ -290,13 +335,34 @@
     }
     const id=panel.dataset.id,old=formSnapshot;
     if(!old)return;
+    if(button.hasAttribute('data-review-markers')){
+      if(!markersChanged(old,published.get(id))){
+        note('Ждём обновления списка меток. Черновик сохранён.');
+        return;
+      }
+      rememberMarkerDraft();
+      const point=picked&&{lng:picked.x,lat:715-picked.y};
+      pick(id,point);
+      if(formSnapshot)note('Показан актуальный список меток. Проверьте его и повторите сохранение.');
+      return;
+    }
+    if(button.hasAttribute('data-discard-marker-draft')){
+      markerDrafts.delete(id);
+      pick(id,null);
+      if(formSnapshot)note('Черновик очищен. Чтобы поставить новую метку, выберите точку на карте.');
+      return;
+    }
     const pins=old.markers||[];
     if(button.hasAttribute('data-remove'))return edit(()=>LLRecon.updateMarkers(id,pins.filter((_,i)=>i!==Number(button.dataset.remove)),pins));
     if(button.hasAttribute('data-add')&&picked){
       const title=panel.querySelector('[data-title]').value.trim();
       if(!title){note('Введите название метки.');return;}
+      rememberMarkerDraft();
+      const owner=markerDraftOwner,draft=markerDrafts.get(id);
       const pin={...picked,id:crypto.randomUUID(),title,description:panel.querySelector('[data-description]').value.trim(),color:'#e4bd5b',symbol:'post',caption:''};
-      edit(()=>LLRecon.updateMarkers(id,pins.concat(pin),pins));
+      edit(()=>LLRecon.updateMarkers(id,pins.concat(pin),pins),()=>{
+        if(syncDraftOwner()===owner&&markerDrafts.get(id)===draft)markerDrafts.delete(id);
+      });
     }
   });
   function bind(){
@@ -305,11 +371,12 @@
       const next=new Map(entries.map(v=>[v.id,v]));
       published=next;
       for(const view of views.values())render(view);
-      if(panel.open&&!isMaster()){panel.close();clearForm();}
-      if(panel.open&&!saving&&!formSnapshot&&published.has(panel.dataset.id)) {
+      if(panel.open&&(!isMaster()||panel.dataset.draftOwner!==syncDraftOwner())){panel.close();clearForm();}
+      const latest=published.get(panel.dataset.id);
+      if(panel.open&&!saving&&!formSnapshot&&latest) {
         const point=picked && {lng:picked.x,lat:715-picked.y};
         pick(panel.dataset.id,point);
-      }
+      }else if(panel.open&&!saving&&formSnapshot&&markersChanged(formSnapshot,latest))flagMarkerReview();
     },e=>{
       const message=e.message||String(e);
       if(reconError!==message&&!isMaster())toast(message,'error');
@@ -318,7 +385,11 @@
     });
   }
   window.addEventListener('ll:recon-activation',()=>{reconError='';showActivation();});
-  window.addEventListener('ll:auth-state',bind);
+  window.addEventListener('ll:auth-state',()=>{
+    const owner=syncDraftOwner();
+    if(panel.open&&(!isMaster()||panel.dataset.draftOwner!==owner)){panel.close();clearForm();}
+    bind();
+  });
   window.addEventListener('ll:recon-ready',bind);
   document.addEventListener('DOMContentLoaded',bind);
   window.addEventListener('load',bind);

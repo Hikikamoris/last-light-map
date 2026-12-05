@@ -222,6 +222,47 @@ function checkPublicGeometry(next, previous) {
   for (const squad of next.squads) checkPublicSquadPosition(squad, oldSquads.get(String(squad.id)));
 }
 
+function applicationReviewSnapshot(application) {
+  if (!application || typeof application !== "object") return null;
+  function timestamp(value) {
+    if (value == null) return null;
+    if (Number.isSafeInteger(value.seconds) && Number.isInteger(value.nanoseconds)) {
+      return ["timestamp", value.seconds, value.nanoseconds];
+    }
+    if (value instanceof Date) return ["date", value.getTime()];
+    // Older applications may have no timestamps or use a plain scalar.
+    return ["legacy", value];
+  }
+  function canonical(value) {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+    }
+    return value;
+  }
+  // Do not round Firestore timestamps to milliseconds. Include the actual
+  // review contents as a fallback when historical timestamps are missing.
+  const copy = { ...application };
+  delete copy.id; // listApplications adds the Firestore document ID to the row.
+  for (const name of ["submittedAt", "updatedAt", "reviewedAt"]) copy[name] = timestamp(copy[name]);
+  return JSON.stringify(canonical(copy));
+}
+
+function checkApplicationReviewer(reviewer) {
+  if (reviewer && state.user?.uid === reviewer && ["master", "owner"].includes(state.profile?.role)) return;
+  const error = new Error("Аккаунт мастера изменился. Обновите список заявок и откройте решение заново.");
+  error.code = "application-review-stale";
+  throw error;
+}
+
+function checkApplicationReview(uid, current, expected) {
+  if (current?.applicantUid === uid && ["pending", "approved"].includes(current.status) &&
+      typeof expected === "string" && applicationReviewSnapshot(current) === expected) return;
+  const error = new Error("Заявка изменилась или уже рассмотрена. Обновите список заявок, откройте её заново и проверьте новую версию перед решением.");
+  error.code = "application-review-stale";
+  throw error;
+}
+
 function withApplicationRoster(squad, application) {
   // A submitted application is private; publish only the roster's game fields.
   // Derive IDs from the squad and original slot so retries use the same IDs.
@@ -519,15 +560,15 @@ const api = {
     for(let i=0;i<count;i++)await setDoc(doc(db,"public",id+"chunk"+i),{data:data.slice(i*400000,(i+1)*400000)});
     await setDoc(doc(db,"public",id),{kind:"ruleMedia",mime:file.type,count,ready:true});return{id,mime:file.type};
   },
-  async manageSquad(input, expected, create = false) {
+  async manageSquad(input, expected, create = false, expectedReview) {
     if (!db || !state.user || !["master","owner"].includes(state.profile?.role)) throw new Error("Управлять отрядами может только мастер.");
     const n=String(input?.n||"").trim(),l=String(input?.l||"").trim(),c=String(input?.c||""),id=input?.id;
     if (!n || n.length>100 || l.length>100 || !/^#[0-9a-f]{6}$/i.test(c) || !id || String(id).length>100) throw new Error("Укажите название и корректный цвет отряда.");
     for(const [key,min,max] of [["x",-10000,10000],["y",-10000,10000],["territoryRadius",1,10000],["lvl",1,1000]]) if(!Number.isFinite(input[key])||input[key]<min||input[key]>max)throw new Error("Проверьте координаты, радиус и уровень отряда.");
     const nextOwner=String(input.playerUid||"");
-    const oldOwner=String(expected?.ownerUid||"");
+    const oldOwner=String(expected?.ownerUid||""),master=state.user.uid;
     if(nextOwner && nextOwner!==oldOwner){const users=await getDocs(collection(db,"users"));const user=users.docs.find(d=>d.id===nextOwner);if(!user||user.data().role!=="player")throw new Error("Выберите аккаунт игрока.");}
-    const ref=doc(db,"public","world"),master=state.user.uid;
+    const ref=doc(db,"public","world");
     return runTransaction(db,async tx=>{
       const snap=await tx.get(ref),world=snap.exists()?snap.data():null;if(!Array.isArray(world?.squads))throw new Error("Сначала опубликуйте общую карту в панели мастера.");
       const squads=world.squads.slice(),index=squads.findIndex(s=>String(s.id)===String(id));
@@ -538,7 +579,12 @@ const api = {
       if(current&&fields.some(k=>(current[k]??null)!==(expected?.[k]??null)))throw new Error("Настройки уже изменил другой мастер. Откройте форму заново.");
       if(nextOwner&&squads.some(s=>String(s.id)!==String(id)&&s.ownerUid===nextOwner))throw new Error("У этого игрока уже есть отряд.");
       let app=null,appRef=null;
-      if(nextOwner&&nextOwner!==oldOwner){appRef=doc(db,"applications",nextOwner);const appSnap=await tx.get(appRef);app=appSnap.exists()?appSnap.data():null;if(app?.applicantUid!==nextOwner||!["pending","approved"].includes(app.status))throw new Error("У игрока нет доступной заявки. Сначала он должен подать заявку.");}
+      if(nextOwner&&nextOwner!==oldOwner){
+        appRef=doc(db,"applications",nextOwner);
+        app=(await tx.get(appRef)).data();
+        checkApplicationReview(nextOwner,app,expectedReview);
+      }
+      checkApplicationReviewer(master);
       let updated={...(current||{id,reg:"approved",mem:[],dossier:{rosterManaged:true},r:{f:0,food:0,water:0,ammo:0,mats:0,meds:0},b:{},mor:70}),n,l,c,x:input.x,y:input.y,territoryRadius:input.territoryRadius,set:!!input.set,lvl:Math.floor(input.lvl),statsRevision:Number(current?.statsRevision||0)+1,npc:nextOwner?0:1};
       if(create&&app)updated=withApplicationRoster(updated,app);
       if(nextOwner)updated.ownerUid=nextOwner;else delete updated.ownerUid;
@@ -1046,8 +1092,9 @@ const api = {
     const snap = await getDocs(query(collection(db, "applications"), orderBy("submittedAt", "desc")));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   },
-  async assignApplication(uid, assignment) {
-    if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Нет прав мастера.");
+  applicationReviewSnapshot,
+  async assignApplication(uid, assignment, expectedReview) {
+    if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Нет прав мастера.");
     const masterUid = state.user.uid;
     const existingId = String(assignment?.squadId ?? "");
     const newSquad = assignment?.squad ? newApplicationSquad(assignment.squad) : null;
@@ -1057,10 +1104,9 @@ const api = {
     const worldRef = doc(db, "public", "world");
     return runTransaction(db, async (transaction) => {
       const app = (await transaction.get(appRef)).data();
-      if (app?.applicantUid !== uid || !["pending", "approved"].includes(app.status)) {
-        throw new Error("Заявка больше не доступна для назначения.");
-      }
+      checkApplicationReview(uid, app, expectedReview);
       const world = (await transaction.get(worldRef)).data();
+      checkApplicationReviewer(masterUid);
       if (!Array.isArray(world?.squads)) throw new Error("Сначала опубликуйте общую карту в панели мастера.");
       const squads = world.squads.slice();
       if (squads.some((squad) => squad?.ownerUid === uid)) {
@@ -1123,8 +1169,8 @@ const api = {
       return releasedSquad;
     });
   },
-  async decideApplication(uid, decision, reason = "") {
-    if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Нет прав мастера.");
+  async decideApplication(uid, decision, reason = "", expectedReview) {
+    if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Нет прав мастера.");
     if (decision !== "rejected") throw new Error("Для одобрения заявки создайте или выберите отряд игрока.");
     const decisionReason = String(reason).trim();
     if (!decisionReason) throw new Error("Укажите причину отказа.");
@@ -1133,10 +1179,9 @@ const api = {
     const userRef = doc(db, "users", uid);
     await runTransaction(db, async (transaction) => {
       const app = (await transaction.get(appRef)).data();
-      if (app?.applicantUid !== uid || !["pending", "approved"].includes(app.status)) {
-        throw new Error("Эта заявка уже рассмотрена.");
-      }
+      checkApplicationReview(uid, app, expectedReview);
       const world = (await transaction.get(doc(db, "public", "world"))).data();
+      checkApplicationReviewer(masterUid);
       if (Array.isArray(world?.squads) && world.squads.some((squad) => squad?.ownerUid === uid)) {
         throw new Error("За игроком уже закреплён отряд. Сначала снимите привязку в панели мастера.");
       }
