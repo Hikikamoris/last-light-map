@@ -32,7 +32,7 @@ function browser(api) {
   const state = { D: {...empty(),pts:[place('draft')],squads:[{id:'a',r:{food:100}}]},base:empty(), messages:[] };
   const methods = new Function('state','api',`var MAP_KEYS=['lines','zones','labels','pts','zoneTypes'],D=state.D,
     mapDraftActive=true,mapDraftDirty=true,mapPublishInFlight=false,mapDraftSession=1,mapPublishedSnapshot=state.base,
-    worldSyncReady=true,worldCloudExists=true,pendingCloudWorldData=null;
+    worldSyncReady=true,worldCloudExists=true,pendingCloudMap=null;
     const window={LLAuth:api};
     function toast(text){state.messages.push(text)} function updateDraftUi(){} function authMessage(e){state.messages.push(e.message)}
     function save(){state.savedMap=copyMapState(D);state.savedBase=copyMapState(mapPublishedSnapshot);mapDraftDirty=JSON.stringify(state.savedMap)!==JSON.stringify(state.savedBase)}
