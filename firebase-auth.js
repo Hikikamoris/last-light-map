@@ -222,6 +222,20 @@ function checkPublicGeometry(next, previous) {
   for (const squad of next.squads) checkPublicSquadPosition(squad, oldSquads.get(String(squad.id)));
 }
 
+function checkClockEditor(reviewer) {
+  if (!reviewer || state.user?.uid !== reviewer || !["master", "owner"].includes(state.profile?.role)) {
+    throw new Error("Аккаунт мастера изменился. Откройте окно заново.");
+  }
+}
+
+function checkClockEditRevision(current, expected) {
+  if (JSON.stringify(current) === JSON.stringify(normalizeGameClock(expected))) return;
+  const error = new Error("Игровое время изменилось в другой вкладке. Сверьте актуальные значения перед сохранением.");
+  error.code = "game-clock-stale";
+  error.current = current;
+  throw error;
+}
+
 function applicationReviewSnapshot(application) {
   if (!application || typeof application !== "object") return null;
   function timestamp(value) {
@@ -440,10 +454,12 @@ const api = {
     if (!Number.isFinite(advanceValue) || advanceValue < 1 || advanceValue > max) {
       throw new Error(advanceUnit === "months" ? "Укажите от 1 до 12 месяцев." : "Укажите от 1 до 366 дней.");
     }
-    const ref = doc(db, "public", "gameClock");
+    const reviewer = state.user?.uid, ref = doc(db, "public", "gameClock");
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
+      checkClockEditor(reviewer);
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
+      checkClockEditRevision(current, fallback);
       const next = { ...current, advanceValue, advanceUnit, revision: nextClockRevision(current) };
       transaction.set(ref, { ...next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
       return next;
@@ -458,10 +474,12 @@ const api = {
     if (!Number.isInteger(gameMonth) || gameMonth < 1 || gameMonth > 12) throw new Error("Выберите месяц от января до декабря.");
     const maxDay = daysInMonth(gameYear, gameMonth);
     if (!Number.isInteger(gameDay) || gameDay < 1 || gameDay > maxDay) throw new Error(`В этом месяце должно быть от 1 до ${maxDay} дней.`);
-    const ref = doc(db, "public", "gameClock");
+    const reviewer = state.user?.uid, ref = doc(db, "public", "gameClock");
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
+      checkClockEditor(reviewer);
       const current = normalizeGameClock(snap.exists() ? snap.data() : fallback || DEFAULT_GAME_CLOCK);
+      checkClockEditRevision(current, fallback);
       const next = { ...current, year: gameYear, month: gameMonth, day: gameDay, revision: nextClockRevision(current) };
       transaction.set(ref, { ...next, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
       return next;
@@ -686,21 +704,27 @@ const api = {
   },
   async listTurnSaves() {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Сохранения доступны только мастеру.");
+    const reviewer = state.user?.uid;
     return runTransaction(db, async tx => {
       const index = await tx.get(doc(db,"public","turnSaves"));
       const world = await tx.get(doc(db,"public","world"));
       const clock = await tx.get(doc(db,"public","gameClock"));
       const undo = await tx.get(doc(db,"public","turnUndo"));
+      checkClockEditor(reviewer);
       if (!world.exists() || !clock.exists()) throw new Error("Дождитесь загрузки общей карты и даты.");
       const entries = index.exists() && Array.isArray(index.data().entries) ? index.data().entries : [];
       if (!entries.length && undo.exists()) entries.push(turnSaveMeta("turnUndo",undo.data().clock,"legacy"));
-      return { entries: entries.slice().reverse(), current: normalizeGameClock(clock.data()), expectedHash: await turnStateHash(world.data().squads,world.data().mapJson,normalizeGameClock(clock.data())) };
+      const current = normalizeGameClock(clock.data());
+      const expectedHash = await turnStateHash(world.data().squads,world.data().mapJson,current);
+      checkClockEditor(reviewer);
+      return { entries: entries.slice().reverse(), current, expectedHash };
     });
   },
   async restoreTurnSave(id, expectedHash) {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Восстановление доступно только мастеру.");
     if (typeof id !== "string" || !/^(turnSave_[a-zA-Z0-9-]+|turnUndo)$/.test(id)) throw new Error("Выберите сохранение из списка.");
     const safetyId = "turnSave_" + crypto.randomUUID();
+    const reviewer = state.user?.uid;
     return runTransaction(db, async tx => {
       const worldRef=doc(db,"public","world"),clockRef=doc(db,"public","gameClock");
       const index=await tx.get(doc(db,"public","turnSaves"));
@@ -710,6 +734,7 @@ const api = {
       if (!world.exists() || !clock.exists()) throw new Error("Не удалось прочитать текущее состояние.");
       const current = normalizeGameClock(clock.data());
       if (await turnStateHash(world.data().squads,world.data().mapJson,current) !== expectedHash) throw new Error("Пока было открыто окно, данные изменились. Обновите список и подтвердите восстановление ещё раз.");
+      checkClockEditor(reviewer);
       const value=saved.data();
       if (!value.clock) throw new Error("Сохранение повреждено.");
       const restoredWorld = restoredTurnWorld(value.before, world.data());
@@ -724,6 +749,7 @@ const api = {
   async resetTurnNumber(expectedHash) {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Сброс хода доступен только мастеру.");
     const safetyId = "turnSave_" + crypto.randomUUID();
+    const reviewer = state.user?.uid;
     return runTransaction(db, async tx => {
       const worldRef = doc(db, "public", "world");
       const clockRef = doc(db, "public", "gameClock");
@@ -735,6 +761,7 @@ const api = {
       const current = normalizeGameClock(clock.data());
       const hash = await turnStateHash(world.data().squads, world.data().mapJson, current);
       if (hash !== expectedHash) throw new Error("Ход или данные изменились. Обновите список и повторите.");
+      checkClockEditor(reviewer);
       if (current.turn === 1) return current;
       writeTurnSave(tx, index.exists() ? index.data() : {}, world.data(), current, "reset", safetyId);
       const first = { ...current, turn: 1, revision: nextClockRevision(current) };

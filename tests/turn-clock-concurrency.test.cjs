@@ -68,10 +68,71 @@ test('existing clocks upgrade on first write; rollback, reset and settings keep 
   const rolled=await api.rollbackGameTurn();
   assert.deepEqual(rolled.clock,{...initial,revision:2});
   assert.equal(docs.get(worldKey).squads[0].r.food,40);
-  const date=await api.saveGameDate(8,4,9,initial);
+  const date=await api.saveGameDate(8,4,9,rolled.clock);
   const step=await api.saveGameClockStep(2,'months',date);
   assert.deepEqual([date.revision,step.revision],[3,4]);
   const archive=await api.listTurnSaves();
   const reset=await api.resetTurnNumber(archive.expectedHash);
   assert.deepEqual([reset.turn,reset.day,reset.revision],[1,9,5]);
+});
+
+test('stale date form cannot overwrite a newer clock from another tab', async () => {
+  const { api, docs } = setup();
+  const opened = structuredClone(docs.get(clockKey));
+  const date = await api.saveGameDate(8, 9, 7, opened);
+  await assert.rejects(() => api.saveGameDate(8, 10, 16, opened), { code: 'game-clock-stale' });
+  assert.equal(docs.get(clockKey).day, date.day);
+  assert.equal(docs.get(clockKey).month, date.month);
+});
+
+test('stale period form cannot overwrite a newer period from another tab', async () => {
+  const { api, docs } = setup();
+  const opened = structuredClone(docs.get(clockKey));
+  const confirmed = await api.saveGameClockStep(2, 'months', opened);
+  await assert.rejects(() => api.saveGameClockStep(14, 'days', opened), { code: 'game-clock-stale' });
+  assert.equal(docs.get(clockKey).advanceUnit, confirmed.advanceUnit);
+  assert.equal(docs.get(clockKey).advanceValue, confirmed.advanceValue);
+});
+
+test('Firestore emulator: simultaneous restore attempts from two masters apply only once', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST,
+}, async () => {
+  const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
+  const { doc, getDoc, runTransaction, setDoc, serverTimestamp } = require('firebase/firestore');
+  const rules = readFileSync(join(__dirname, '..', 'firestore.rules'), 'utf8');
+  const env = await initializeTestEnvironment({ projectId: 'demo-last-light-turn-concurrency', firestore: { rules } });
+  const world = { version: 1, squads: [{ id: 'test', r: { food: 40 } }], mapJson: '{"lines":[],"zones":[],"labels":[],"pts":[]}' };
+  const save = 'turnSave_shared';
+  function client(uid) {
+    const database=env.authenticatedContext(uid).firestore();
+    const api=new Function('window','database','uid','deps',`
+      const createReconStore=()=>({api:{}});
+      ${source}
+      db=database;state.user={uid};state.profile={role:'master'};
+      ({doc,serverTimestamp,runTransaction}=deps);
+      return api;
+    `)({}, database, uid, { doc, serverTimestamp, runTransaction });
+    return { api, database };
+  }
+  try {
+    await env.withSecurityRulesDisabled(async context => {
+      const db=context.firestore();
+      for (const uid of ['a','b']) await setDoc(doc(db,'users',uid),{uid,role:'master',status:'active'});
+      await setDoc(doc(db,clockKey),initial);
+      await setDoc(doc(db,worldKey),world);
+      const old={...initial,turn:2};
+      await setDoc(doc(db,'public',save),{before:{...world,squads:[{id:'test',r:{food:20}}]},clock:old});
+      await setDoc(doc(db,'public','turnSaves'),{entries:[{id:save,clock:old}]});
+    });
+    const a=client('a'),b=client('b');
+    const [first,second]=await Promise.all([a.api.listTurnSaves(),b.api.listTurnSaves()]);
+    assert.equal(first.expectedHash,second.expectedHash);
+    const attempts=await Promise.allSettled([a.api.restoreTurnSave(save,first.expectedHash),b.api.restoreTurnSave(save,second.expectedHash)]);
+    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+    assert.match(attempts.find(x=>x.status==='rejected').reason.message,/данные изменились/);
+    const data=(await getDoc(doc(a.database,'public','turnSaves'))).data();
+    assert.equal(data.entries.length,2);
+    assert.equal((await getDoc(doc(a.database,worldKey))).data().squads[0].r.food,20);
+    assert.equal((await getDoc(doc(a.database,clockKey))).data().revision,1);
+  } finally { await env.cleanup(); }
 });
