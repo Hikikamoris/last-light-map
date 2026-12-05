@@ -419,10 +419,17 @@ function startWallListeners() {
   if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100 + sectorCount)));
   const broadcastStreams = broadcastQueries.map(() => new Map());
   let reconFallbackTimer = null;
+  let reconFallbackPulseStop = null;
   let reconFallbackStopped = false;
+  let reconFallbackActive = false;
+  let reconFallbackBusy = false;
+  let reconFallbackAgain = false;
   const reconFallbackUid = state.user?.uid;
   async function refreshReconFallback() {
     if (reconFallbackStopped || state.user?.uid !== reconFallbackUid || !getDocFromServer) return;
+    if (reconFallbackBusy) {reconFallbackAgain = true; return;}
+    reconFallbackBusy = true;
+    clearTimeout(reconFallbackTimer);
     try {
       const docs = await readGrantedReconParents(reconSectorIds, (sectorId) =>
         getDocFromServer(doc(db, "broadcasts", "recon-v1-" + sectorId)));
@@ -434,9 +441,27 @@ function startWallListeners() {
         reconStore.sharedFailure(error);
       }
     } finally {
-      if (!reconFallbackStopped && state.user?.uid === reconFallbackUid)
-        reconFallbackTimer = setTimeout(refreshReconFallback, 30000);
+      reconFallbackBusy = false;
+      if (!reconFallbackStopped && state.user?.uid === reconFallbackUid) {
+        if (reconFallbackAgain) {
+          reconFallbackAgain = false;
+          queueMicrotask(refreshReconFallback);
+        } else {
+          // The per-player signal handles normal changes immediately. This
+          // slow check also repairs missed events after a connection outage.
+          reconFallbackTimer = setTimeout(refreshReconFallback, 900000);
+        }
+      }
     }
+  }
+  function startReconFallback() {
+    if (reconFallbackActive || !reconFallbackUid) return;
+    reconFallbackActive = true;
+    reconFallbackPulseStop = onSnapshot(doc(db,"public","reconPulse_"+reconFallbackUid),
+      {includeMetadataChanges:true}, snap => {
+        if (!snap.metadata.fromCache) void refreshReconFallback();
+      }, () => {void refreshReconFallback();});
+    void refreshReconFallback();
   }
   const broadcastStops = broadcastQueries.map((broadcastQuery, streamIndex) => onSnapshot(broadcastQuery, {includeMetadataChanges:true}, (snap) => {
     if (!master && streamIndex === 1) reconStore.acceptShared(snap);
@@ -447,7 +472,7 @@ function startWallListeners() {
     dispatchWallEntries();
   }, (error) => {
     if (!master && streamIndex === 1 && error.code === "permission-denied") {
-      void refreshReconFallback();
+      startReconFallback();
       return;
     }
     if (!master && streamIndex === 1) reconStore.sharedFailure(error);
@@ -456,6 +481,7 @@ function startWallListeners() {
   stopBroadcasts = () => {
     reconFallbackStopped = true;
     clearTimeout(reconFallbackTimer);
+    reconFallbackPulseStop?.();
     broadcastStops.forEach((stop) => stop());
   };
 }

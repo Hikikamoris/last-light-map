@@ -292,7 +292,7 @@ export function createReconStore(context) {
     ensureMaster();
     const readers = sortedReaders(uids);
     if (readers.length !== new Set(uids).size || readers.length > 100) throw new Error("Выберите до 100 игроков.");
-    const {db,runTransaction,serverTimestamp} = context(), {parent,payload} = refs(id);
+    const {db,doc,runTransaction,serverTimestamp} = context(), {parent,payload} = refs(id);
     return runTransaction(db, async tx => {
       const [envelope,secret] = await Promise.all([tx.get(parent),tx.get(payload)]);
       if (!envelope.exists() || !secret.exists()) throw new Error("Дождитесь подключения разведки.");
@@ -301,6 +301,13 @@ export function createReconStore(context) {
       if (previous && JSON.stringify(sortedReaders(current.visibleTo)) !== JSON.stringify(sortedReaders(previous)))
         throw new Error("Другой мастер уже изменил доступ. Откройте сектор ещё раз.");
       tx.update(parent,{visibleTo:readers.length ? readers : [null], updatedAt:serverTimestamp()});
+      const oldReaders = sortedReaders(current.visibleTo);
+      for (const uid of new Set([...oldReaders,...readers])) {
+        if (oldReaders.includes(uid) === readers.includes(uid)) continue;
+        // A signal contains no sector data. It wakes only this player's
+        // direct document checks when the master grants or revokes access.
+        tx.set(doc(db,"public","reconPulse_"+uid),{updatedAt:serverTimestamp()},{merge:true});
+      }
     });
   }
   async function updateMarkers(id, markers, previous) {
