@@ -2,9 +2,34 @@
   "use strict";
   var prefix = "LLARTICLE1\n";
   var allowed = new Set(["P", "BR", "STRONG", "B", "EM", "I", "U", "S", "STRIKE", "H2", "H3", "BLOCKQUOTE", "UL", "OL", "LI", "A", "IMG", "HR", "TABLE", "COLGROUP", "COL", "TBODY", "TR", "TD", "TH", "VIDEO", "AUDIO", "DIV"]);
-  var activeSave = null, draftField = null, selection = null;
-  var pendingUploads = 0, mediaCache = new Map(), mediaUser = null;
+  var editorSession = null, selection = null;
+  var mediaCache = new Map(), mediaUser = null;
   var expenseKinds = [["food","Еда","порций"],["water","Вода","ед."],["mats","Материалы","ед."],["ammo","Патроны","шт."],["meds","Медикаменты","компл."],["fuel","Топливо","л"],["equipment","Снаряжение","ед."]];
+  function editorActor() {
+    var auth = window.LLAuthState || {}, profile = auth.profile || {};
+    return JSON.stringify([auth.user && auth.user.uid || "", profile.role || "", profile.status || ""]);
+  }
+  function sessionCurrent(session, dialog) {
+    return !!session && editorSession === session && dialog.open && session.actor === editorActor();
+  }
+  function releaseEditor() { editorSession = null; selection = null; }
+  function verdictDecision(value) { return ["Принято", "Отклонено"].includes(value) ? value : ""; }
+  function storedDraftTicket(field) {
+    var key = field.dataset.wallDraftKey;
+    if (!key) return null;
+    try {
+      var raw = localStorage.getItem(key);
+      return raw && JSON.parse(raw).text === field.value ? {key:key,raw:raw} : null;
+    } catch (error) { return null; }
+  }
+  function clearDraftTicket(ticket, field) {
+    if (!ticket) return;
+    try {
+      if (localStorage.getItem(ticket.key) !== ticket.raw) return;
+      localStorage.removeItem(ticket.key);
+      field.value = "";
+    } catch (error) {}
+  }
   function expenses(value) {
     if (!value || typeof value !== "object") return null;
     var result = { items: {}, other: "", none: value.none === true };
@@ -70,6 +95,11 @@
   }
   new MutationObserver(function () { hydrateMedia(document); }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener("ll:auth-state", function () {
+    if (editorSession && editorSession.actor !== editorActor()) {
+      var editorDialog = document.getElementById("order-writing-dialog");
+      releaseEditor();
+      if (editorDialog) { if (editorDialog.open) editorDialog.close(); editorDialog.replaceChildren(); }
+    }
     var uid = window.LLAuthState && window.LLAuthState.user && window.LLAuthState.user.uid;
     if (uid !== mediaUser) {
       mediaCache.forEach(function (promise) { promise.then(function (url) { URL.revokeObjectURL(url); }).catch(function () {}); });
@@ -139,7 +169,7 @@
     try {
       var article = JSON.parse(text.slice(prefix.length));
       if (typeof article.title !== "string" || typeof article.html !== "string") return null;
-      return { title: article.title.slice(0, 160), html: clean(article.html), expenses: expenses(article.expenses) };
+      return { title: article.title.slice(0, 160), html: clean(article.html), expenses: expenses(article.expenses), decision: verdictDecision(article.decision) };
     } catch (error) { return null; }
   }
   function plainHtml(text) {
@@ -244,16 +274,23 @@
       expenses: readExpenses()
     });
   }
-  function saveDraft() {
-    if (!draftField) return;
-    var value = articleValue();
+  function saveDraft(skipIfUnchanged) {
+    var session = editorSession, dialog = document.getElementById("order-writing-dialog");
+    if (!sessionCurrent(session, dialog) || session.saving) return;
+    var draftField = session.field, value = articleValue();
     var title = document.getElementById("order-writing-title").value.trim();
     var body = document.getElementById("order-writing-body");
-    draftField.value = title || body.textContent.trim() || body.querySelector("img,video,audio") || hasExpenses(readExpenses()) ? value : "";
+    var decision = session.verdictMode ? verdictDecision(dialog.querySelector("#verdict-decision").value) : "";
+    var draftValue = decision ? prefix + JSON.stringify(Object.assign(JSON.parse(value.slice(prefix.length)), {decision:decision})) : value;
+    var text = title || body.textContent.trim() || body.querySelector("img,video,audio") || hasExpenses(readExpenses()) ? draftValue : "";
+    if (skipIfUnchanged === true && draftField.value === text) return;
+    draftField.value = text;
     draftField.dispatchEvent(new Event("input", { bubbles: true }));
+    session.ticket = storedDraftTicket(draftField);
     var note = document.getElementById("order-writing-note");
     var status = draftField.dataset.wallDraftStatus && document.getElementById(draftField.dataset.wallDraftStatus);
-    note.textContent = status ? status.textContent : "Черновик сохранён в этом браузере на 12 часов.";
+    if (draftField.dataset.wallDraftKey) note.textContent = status ? status.textContent : !text ? "Черновик очищен." :
+      session.ticket ? "Черновик сохранён в этом браузере на 12 часов." : "Не удалось сохранить черновик в браузере.";
     if (value.length > 24000) note.textContent = "Приказ слишком большой. Сократите его до 24 000 символов вместе с оформлением.";
   }
   function openEditor(field, onSave, editing, verdictMode) {
@@ -261,8 +298,9 @@
     if (!dialog) {
       dialog = document.createElement("dialog"); dialog.id = "order-writing-dialog"; document.body.appendChild(dialog);
     }
-    if (dialog.open) return;
-    draftField = field; activeSave = onSave; selection = null;
+    if (dialog.open) return false;
+    var session = editorSession = { field:field, actor:editorActor(), verdictMode:!!verdictMode, saving:false, uploads:0, ticket:storedDraftTicket(field) };
+    selection = null;
     var article = parse(field.value) || { title: "", html: plainHtml(field.value) };
     var tools = [["bold","Ж"],["italic","К"],["underline","Ч"],["strikeThrough","S̶"],["h2","H₂"],["h3","H₃"],["p","Текст"],["blockquote","❝"],["link","Ссылка"]];
     var inserts = [["image","Фото"],["gif","GIF"],["video","Видео"],["audio","Аудио"],["table","Таблица"],["divider","Разделитель"],["insertUnorderedList","• Список"],["insertOrderedList","1. Список"]];
@@ -276,10 +314,11 @@
       '<div id="order-writing-body" class="order-article-body" contenteditable="true" role="textbox" aria-label="Текст приказа" aria-multiline="true"></div>' +
       (!verdictMode && !field.dataset.publicRules ? expenseForm(article.expenses) : "") +
       '</div><div class="order-writing-bottom"><span id="order-writing-note" role="status">Черновик хранится 12 часов после последнего изменения.</span>' +
-      (verdictMode ? '<label>Решение<select id="verdict-decision"><option value="Принято">Принять</option><option value="Отклонено">Отклонить</option></select></label>' : "") +
+      (verdictMode ? '<label>Решение<select id="verdict-decision"><option value="">Выберите решение</option><option value="Принято">Принять</option><option value="Отклонено">Отклонить</option></select></label>' : "") +
       '<button type="button" class="pr" data-order-submit>'+(verdictMode?"Опубликовать вердикт":editing?"Сохранить изменения":"Отправить приказ")+'</button></div>';
     var title = document.getElementById("order-writing-title"), body = document.getElementById("order-writing-body");
     title.value = article.title || (verdictMode ? "Вердикт мастера" : ""); body.innerHTML = article.html || "<p><br></p>";
+    if (verdictMode) dialog.querySelector("#verdict-decision").value = article.decision || verdictDecision(field.dataset.verdictDecision);
     var expenseSection = dialog.querySelector("#order-expenses");
     if (expenseSection) {
       var toggleExpenses = function () { var none = expenseSection.querySelector("[data-expense-none]").checked; expenseSection.querySelectorAll(".order-expenses-fields input,.order-expenses-fields textarea").forEach(function(input){input.disabled=none;}); expenseSection.classList.toggle("no-expenses",none); };
@@ -290,14 +329,16 @@
     if (window.LLOrderTables) window.LLOrderTables.install(dialog, body, saveDraft);
     var picker = dialog.querySelector("#order-media-picker"), insertMenu = dialog.querySelector(".order-insert-menu");
     async function insertFiles(files) {
+      if (!sessionCurrent(session, dialog) || session.saving || session.uploads) return;
       var insertion = selection && selection.cloneRange();
-      pendingUploads++;
+      session.uploads++;
       var submit = dialog.querySelector("[data-order-submit]"), close = dialog.querySelector("[data-order-close]");
       submit.disabled = close.disabled = true;
       document.getElementById("order-writing-note").textContent = "Загружаем вложение…";
       try {
         for (var file of Array.from(files)) {
           var media = field.dataset.publicRules ? await window.LLAuth.uploadRuleMedia(file) : await window.LLAuth.uploadArticleMedia(file, field.dataset.mediaViewer || "");
+          if (!sessionCurrent(session, dialog)) return;
           if (insertion && body.contains(insertion.commonAncestorContainer)) selection = insertion;
           focusSelection();
           var tag = media.mime.startsWith("image/") ? "img" : media.mime.startsWith("video/") ? "video" : "audio";
@@ -310,20 +351,21 @@
           saveDraft(); hydrateMedia(body);
         }
       } catch (error) {
+        if (!sessionCurrent(session, dialog)) return;
         var message = error.code === "permission-denied"
           ? "Firebase пока запрещает загрузку. Мастеру нужно опубликовать правила orderMedia."
           : error.message || "Не удалось загрузить файл.";
         toast(message, "error", 12000);
         document.getElementById("order-writing-note").textContent = message;
       } finally {
-        pendingUploads--;
-        submit.disabled = close.disabled = pendingUploads > 0;
-        picker.value = "";
+        session.uploads--;
+        if (sessionCurrent(session, dialog)) { submit.disabled = close.disabled = false; picker.value = ""; }
       }
     }
     picker.onchange = function () { if (picker.files.length) insertFiles(picker.files); };
     body.addEventListener("paste", function (event) {
       event.preventDefault();
+      if (!sessionCurrent(session, dialog) || session.saving) return;
       var clipboard = event.clipboardData;
       rememberSelection();
       if (clipboard.files.length) { insertFiles(clipboard.files); return; }
@@ -331,17 +373,17 @@
       document.execCommand("insertHTML", false, html ? clean(html) : plainHtml(clipboard.getData("text/plain")));
       saveDraft();
     });
-    dialog.onclose = function () { draftField = null; activeSave = null; selection = null; };
+    dialog.onclose = function () { if (!dialog.open && editorSession === session) releaseEditor(); };
     dialog.oncancel = function (event) {
       if (!insertMenu.hidden) { insertMenu.hidden = true; event.preventDefault(); return; }
-      if (dialog.querySelector("[data-order-submit]").disabled || pendingUploads) event.preventDefault();
+      if (session.saving || session.uploads) event.preventDefault();
     };
     dialog.querySelector(".order-writing-tools").onpointerdown = function (event) { if (event.target.closest("button")) event.preventDefault(); };
     insertMenu.onpointerdown = function (event) { if (event.target.closest("button")) event.preventDefault(); };
     dialog.querySelector("[data-order-plus]").onpointerdown = function (event) { event.preventDefault(); };
     dialog.onclick = async function (event) {
       var button = event.target.closest("button");
-      if (!button) return;
+      if (!button || !sessionCurrent(session, dialog) || session.saving) return;
       if (button.hasAttribute("data-order-plus")) {
         insertMenu.hidden = !insertMenu.hidden;
         var plusRect = button.getBoundingClientRect(), dialogRect = dialog.getBoundingClientRect();
@@ -349,12 +391,12 @@
         insertMenu.style.top = Math.min(plusRect.bottom + 6, window.innerHeight - 170) + "px";
         return;
       }
-      if (button.hasAttribute("data-order-close")) { dialog.close(); return; }
+      if (button.hasAttribute("data-order-close")) { if (!session.uploads) dialog.close(); return; }
       var command = button.dataset.orderTool;
       if (command) {
         insertMenu.hidden = true;
         if (["image", "gif", "audio", "video"].includes(command)) {
-          if (pendingUploads) return;
+          if (session.uploads) return;
           picker.accept = command === "image" ? "image/jpeg,image/png,image/webp" : command === "gif" ? "image/gif" : command + "/*";
           picker.click(); return;
         }
@@ -378,6 +420,9 @@
         rememberSelection(); saveDraft(); return;
       }
       if (button.hasAttribute("data-order-submit")) {
+        if (session.uploads) return;
+        var decision = verdictMode ? verdictDecision(dialog.querySelector("#verdict-decision").value) : "";
+        if (verdictMode && !decision) { toast("Выберите решение по приказу.", "error"); return; }
         if (expenseSection) {
           var invalid = Array.from(expenseSection.querySelectorAll("input[type=number]")).find(function(input){return !input.disabled && !input.checkValidity();});
           if (invalid) { invalid.reportValidity(); invalid.focus(); return; }
@@ -388,15 +433,32 @@
           toast("Укажите заголовок и содержание приказа.", "error"); return;
         }
         if (value.length > 24000) { toast("Сократите приказ до 24 000 символов вместе с оформлением.", "error"); return; }
-        saveDraft();
-        button.disabled = true; dialog.querySelector("[data-order-close]").disabled = true;
-        try { await activeSave(value); dialog.close(); }
-        catch (error) { authMessage(error); }
-        finally { button.disabled = false; dialog.querySelector("[data-order-close]").disabled = false; }
+        saveDraft(true);
+        var ticket = session.ticket;
+        var controls = Array.from(dialog.querySelectorAll("button,input,select,textarea")).map(function(el){return {el:el,disabled:el.disabled}});
+        session.saving = true; body.contentEditable = "false";
+        controls.forEach(function(control){control.el.disabled=true});
+        try {
+          var onSuccess = await onSave(value, decision);
+          clearDraftTicket(ticket, field);
+          if (sessionCurrent(session, dialog)) {
+            dialog.close();
+            if (typeof onSuccess === "function") onSuccess();
+          }
+        } catch (error) {
+          if (sessionCurrent(session, dialog)) authMessage(error);
+        } finally {
+          session.saving = false;
+          if (sessionCurrent(session, dialog)) {
+            controls.forEach(function(control){control.el.disabled=control.disabled});
+            body.contentEditable = "true";
+          }
+        }
       }
     };
     dialog.showModal(); title.focus(); hydrateMedia(body);
     if(window.LLOrderReference && !verdictMode && !field.dataset.publicRules) LLOrderReference.install(dialog,field);
+    return true;
   }
   function mount(card) {
     var field = card.querySelector("#wt"), publish = card.querySelector("#wp");
@@ -409,9 +471,10 @@
     button.onclick = function () {
       openEditor(field, async function (value) {
         await window.LLAuth.createWallEntry(value);
-        window.LLWallDraft.clear("post", "main"); field.value = "";
-        if (window.LLSquadOrders) window.LLSquadOrders.refresh(); else rWall();
-        toast("Приказ отправлен мастеру.", "ok");
+        return function () {
+          if (window.LLSquadOrders) window.LLSquadOrders.refresh(); else rWall();
+          toast("Приказ отправлен мастеру.", "ok");
+        };
       }, false);
     };
   }
@@ -437,9 +500,10 @@
     if (!field.value) field.value = expected.text;
     openEditor(field, async function (value) {
       await auth.updateWallEntry(entry.id, "order", value, expected, reopen);
-      window.LLWallDraft.clear("order-edit", draftId);
-      renderCloudWall(); if (window.LLSquadOrders) window.LLSquadOrders.refresh();
-      toast("Приказ обновлён.", "ok");
+      return function () {
+        renderCloudWall(); if (window.LLSquadOrders) window.LLSquadOrders.refresh();
+        toast("Приказ обновлён.", "ok");
+      };
     }, true);
   }
   document.addEventListener("click", function (event) {
@@ -451,15 +515,17 @@
     var expected = auth.orderSnapshot(order), draftId = orderDraftId(order, expected);
     field.dataset.mediaViewer = order.authorUid || "";
     window.LLWallDraft.bind(field, "verdict", draftId);
-    if (!field.value && expected.verdict) field.value = expected.verdict;
-    openEditor(field, async function (value) {
-      var decision = document.getElementById("verdict-decision").value;
+    if (!field.value) {
+      field.value = expected.verdict || "";
+      field.dataset.verdictDecision = verdictDecision(expected.status);
+    }
+    openEditor(field, async function (value, decision) {
       await auth.decideOrder(id, decision, value, expected);
-      window.LLWallDraft.clear("verdict", draftId);
-      if (typeof renderCloudVerdicts === "function") renderCloudVerdicts();
-      renderCloudWall(); toast("Вердикт опубликован.", "ok");
+      return function () {
+        if (typeof renderCloudVerdicts === "function") renderCloudVerdicts();
+        renderCloudWall(); toast("Вердикт опубликован.", "ok");
+      };
     }, false, true);
-    if (["Принято", "Отклонено"].includes(expected.status)) document.getElementById("verdict-decision").value = expected.status;
   });
   window.LLArticles = { render: render, mount: mount, edit: edit, parse: parse, open: openEditor };
 }());

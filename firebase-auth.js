@@ -863,13 +863,14 @@ const api = {
       throw new Error("Выберите фотографию, GIF, видео MP4/WebM или аудиофайл.");
     }
     if (!file.size || file.size > 12 * 1024 * 1024) throw new Error("Размер одного вложения — до 12 МБ.");
+    const ownerUid = state.user.uid;
     const data = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(",")[1]);
       reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
       reader.readAsDataURL(file);
     });
-    const ownerUid = state.user.uid;
+    if (state.user?.uid !== ownerUid) throw new Error("Аккаунт изменился. Откройте редактор заново.");
     if (readerUid && !["master", "owner"].includes(state.profile?.role)) throw new Error("Назначать получателя вложения может только мастер.");
     const ref = doc(collection(db, "orderMedia"));
     const count = Math.ceil(data.length / 400000);
@@ -969,6 +970,7 @@ const api = {
     const expected = api.orderSnapshot(expectedSnapshot);
     await runTransaction(db, async tx => {
       const snap = await tx.get(ref);
+      if (state.user?.uid !== user.uid || (isMaster && !["master", "owner"].includes(state.profile?.role))) throw new Error("Аккаунт изменился. Откройте приказ заново.");
       if (!snap.exists()) throw new Error("Этот приказ больше недоступен.");
       const current = snap.data();
       if (!isMaster && (state.profile?.role !== "player" || current.authorUid !== user.uid)) {
@@ -1063,6 +1065,7 @@ const api = {
     const ref = doc(db, "orders", id), reviewer = state.user.uid;
     await runTransaction(db, async tx => {
       const snap = await tx.get(ref);
+      if (state.user?.uid !== reviewer || !["master", "owner"].includes(state.profile?.role)) throw new Error("Аккаунт мастера изменился. Откройте приказ заново.");
       if (!snap.exists()) throw new Error("Этот приказ больше недоступен.");
       const actual = api.orderSnapshot(snap.data());
       if (Object.keys(expected).some(key => actual[key] !== expected[key])) {
