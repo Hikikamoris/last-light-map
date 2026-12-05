@@ -235,7 +235,7 @@ function scheduleSignInSuccess(user){var uid=user&&user.uid||'';if(signInSuccess
 function setupSignInSuccess(){var box=$('signin-success'),close=$('signin-success-close'),next=$('signin-success-continue');if(close)close.onclick=hideSignInSuccess;if(next)next.onclick=hideSignInSuccess;if(box)box.onclick=function(e){if(e.target===box)hideSignInSuccess()};document.addEventListener('keydown',function(e){if(e.key==='Escape'&&box&&box.classList.contains('on'))hideSignInSuccess()})}
 function refreshAuthUi(){go();if(location.hash==='#state')rState();if(location.hash==='#wall')rWall();if(location.hash==='#admin'&&isMaster())rAdm()}
 setupSignInSuccess();window.addEventListener('ll:auth-state',function(e){LLAuthState=e.detail||LLAuthState;var user=LLAuthState.user,uid=user?user.uid:'';if(uid!==LLAuthUID){RD=null;LLAuthUID=uid}if(user&&takeSignInPending())scheduleSignInSuccess(user);refreshAuthUi()});
-var MAP_KEYS=['lines','zones','labels','pts','zoneTypes'],MAP_DRAFT_KEY='lastlight_map_draft',mapDraftActive=false,mapDraftDirty=false,mapPublishedSnapshot=null,mapDraftSnapshot=null,currentView='',worldSyncReady=false,worldCloudExists=false,worldLocalBackupAvailable=false,pendingCloudWorldData=null;try{worldLocalBackupAvailable=!!localStorage.getItem('lastlight_before_shared_world')}catch(e){}
+var MAP_KEYS=['lines','zones','labels','pts','zoneTypes'],MAP_DRAFT_KEY='lastlight_map_draft',mapDraftActive=false,mapDraftDirty=false,mapDraftSession=0,mapPublishInFlight=false,mapPublishedSnapshot=null,mapDraftSnapshot=null,currentView='',worldSyncReady=false,worldCloudExists=false,worldLocalBackupAvailable=false,pendingCloudWorldData=null;try{worldLocalBackupAvailable=!!localStorage.getItem('lastlight_before_shared_world')}catch(e){}
 function copyMapState(o){var r={};MAP_KEYS.forEach(function(k){r[k]=JSON.parse(JSON.stringify(Array.isArray(o&&o[k])?o[k]:[]));if(k==='lines')r[k]=r[k].filter(function(l){return l&&['river','road','route'].indexOf(l.t)!==-1})});return r}
 function applyMapState(o){MAP_KEYS.forEach(function(k){D[k]=JSON.parse(JSON.stringify(o[k]||[]))});D.lines=D.lines.filter(function(l){return l&&['river','road','route'].indexOf(l.t)!==-1})}
 function sharedWorldSnapshot(){return{squads:JSON.parse(JSON.stringify(Array.isArray(D.squads)?D.squads:[])),map:copyMapState(D)}}
@@ -277,10 +277,10 @@ async function publishCurrentWorld(){if(!worldSyncReady){toast('Общая ба�
 function saveSharedWorldAfterAdmin(){if(!worldCloudExists){toast('Изменение сохранено у вас. Чтобы оно стало общим, создатель проекта должен один раз нажать «Опубликовать текущие отряды и карту».','error',10000);return}if(!window.LLAuth){toast('Не удалось подключиться к общей базе. Изменение пока есть только в этом браузере.','error',9000);return}window.LLAuth.saveWorld(sharedWorldSnapshot()).then(function(){worldCloudExists=true;toast('Изменения отряда опубликованы для всех игроков.','ok')}).catch(function(e){authMessage(e)})}
 function toast(msg,type,ms){var el=$('save-toast');if(!el)return;el.textContent=msg;el.className='on '+(type||'');clearTimeout(window._llToastTimer);window._llToastTimer=setTimeout(function(){el.className=''},ms||6500)}
 function storageError(e){var quota=e&&(e.name==='QuotaExceededError'||e.code===22||e.code===1014);toast(quota?'Хранилище браузера заполнено. Скачайте резервную копию, затем сбросьте сохранение и восстановите копию из профиля.':'Не удалось сохранить данные в этом браузере. Проверьте доступ к хранилищу и скачайте резервную копию.','error',10000)}
-function updateDraftUi(){var status=$('ed-save-status'),publish=$('ed-publish'),discard=$('ed-discard');if(status)status.textContent=pendingCloudWorldData?'Общая карта обновилась · черновик сохранён':mapDraftDirty?'Черновик сохранён отдельно · карта ещё не обновлена':'Нет несохранённых изменений';if(publish)publish.disabled=!mapDraftDirty;if(discard)discard.disabled=!mapDraftDirty}
+function updateDraftUi(){var status=$('ed-save-status'),publish=$('ed-publish'),discard=$('ed-discard');if(status)status.textContent=pendingCloudWorldData?'Общая карта обновилась · черновик сохранён':mapDraftDirty?'Черновик сохранён отдельно · карта ещё не обновлена':'Нет несохранённых изменений';if(publish)publish.disabled=!mapDraftDirty||mapPublishInFlight;if(discard)discard.disabled=!mapDraftDirty}
 function validMapDraft(o){return !!o&&['lines','zones','labels','pts'].every(function(k){return Array.isArray(o[k])})}
 function beginMapDraft(){
- if(mapDraftActive)return;mapPublishedSnapshot=copyMapState(D);
+ if(mapDraftActive)return;mapDraftSession++;mapPublishedSnapshot=copyMapState(D);
  var stored=null;try{stored=JSON.parse(localStorage.getItem(MAP_DRAFT_KEY)||'null')}catch(e){toast('Черновик карты не удалось прочитать. Исходная карта сохранена.','error',9000)}
  var draft=mapPublishedSnapshot;mapDraftDirty=false;deferredLegacyMapDraft=null;
  if(stored&&validMapDraft(stored.data)){
@@ -296,7 +296,35 @@ function beginMapDraft(){
  applyMapState(draft);mapDraftSnapshot=copyMapState(draft);mapDraftDirty=JSON.stringify(draft)!==JSON.stringify(mapPublishedSnapshot);mapDraftActive=true;updateDraftUi();
 }
 function save(){try{if(mapDraftActive){var draft=copyMapState(D),changed=JSON.stringify(draft)!==JSON.stringify(mapPublishedSnapshot);if(changed){localStorage.setItem(MAP_DRAFT_KEY,JSON.stringify({v:2,updated:Date.now(),base:mapPublishedSnapshot,data:draft}));mapDraftSnapshot=draft;mapDraftDirty=true}else{mapDraftSnapshot=draft;mapDraftDirty=false;localStorage.removeItem(MAP_DRAFT_KEY)}var persisted=JSON.parse(JSON.stringify(D));MAP_KEYS.forEach(function(k){persisted[k]=mapPublishedSnapshot[k]});localStorage.setItem('lastlight',JSON.stringify(persisted));updateDraftUi();return true}localStorage.setItem('lastlight',JSON.stringify(D));return true}catch(e){storageError(e);return false}}
-async function publishMapDraft(){if(!mapDraftActive||!mapDraftDirty)return false;if(!worldSyncReady){toast('Общая база ещё подключается. Черновик сохранён, попробуйте через секунду.','error');return false}if(pendingCloudWorldData){var queued=normalizedCloudWorld(pendingCloudWorldData),candidate=sharedWorldSnapshot();candidate.map=copyMapState(D);if(cloudWorldFingerprint(candidate)!==JSON.stringify(queued)){toast('Пока открыт редактор, общая карта обновилась в другом окне. Выйдите из редактора, загрузите общие изменения и внесите черновик повторно.','error',10000);return false}pendingCloudWorldData=null}var draft=copyMapState(D),world=sharedWorldSnapshot();world.map=draft;try{if(worldCloudExists)await window.LLAuth.saveWorld(world);else await window.LLAuth.initializeWorld(world);worldCloudExists=true}catch(e){authMessage(e);return false}mapDraftActive=false;applyMapState(draft);if(!save()){mapDraftActive=true;applyMapState(draft);mapDraftSnapshot=draft;mapDraftDirty=true;updateDraftUi();return false}mapPublishedSnapshot=copyMapState(D);mapDraftSnapshot=copyMapState(D);mapDraftDirty=false;mapDraftActive=true;try{localStorage.removeItem(MAP_DRAFT_KEY)}catch(e){storageError(e)}updateDraftUi();if(typeof refresh==='function'){refresh()}toast('Карта, зоны и маршруты опубликованы для всех игроков.','ok',8500);return true}
+async function publishMapDraft(){
+ if(!mapDraftActive||!mapDraftDirty||mapPublishInFlight)return false;
+ if(!worldSyncReady){toast('Общая база ещё подключается. Черновик сохранён, попробуйте через секунду.','error');return false}
+ var draft=copyMapState(D),base=copyMapState(mapPublishedSnapshot),session=mapDraftSession;
+ if(pendingCloudWorldData){
+  var queued=copyMapState(normalizedCloudWorld(pendingCloudWorldData).map);
+  if(JSON.stringify(draft)!==JSON.stringify(queued)){toast('Пока открыт редактор, общая карта обновилась в другом окне. Выйдите из редактора и проверьте сохранённый черновик перед повторной публикацией.','error',10000);return false}
+  base=queued;
+ }
+ mapPublishInFlight=true;updateDraftUi();
+ try{
+  if(worldCloudExists)await window.LLAuth.publishWorldMap(draft,base);
+  else await window.LLAuth.initializeWorld({squads:sharedWorldSnapshot().squads,map:draft});
+  worldCloudExists=true;
+ }catch(e){authMessage(e);return false}
+ finally{mapPublishInFlight=false;updateDraftUi()}
+ // A retry/snapshot may already have rebased the draft, or this editor may have closed.
+ // Keep any changes made after pressing Publish instead of clearing them with the submitted copy.
+ if(mapDraftActive&&mapDraftSession===session){
+  var visibleBase=JSON.stringify(mapPublishedSnapshot);
+  if(visibleBase===JSON.stringify(base)||visibleBase===JSON.stringify(draft)){
+   mapPublishedSnapshot=copyMapState(draft);
+   if(pendingCloudWorldData&&JSON.stringify(copyMapState(normalizedCloudWorld(pendingCloudWorldData).map))===JSON.stringify(draft))pendingCloudWorldData=null;
+   save();
+   if(typeof refresh==='function')refresh();
+  }
+ }
+ toast('Карта, зоны и маршруты опубликованы для всех игроков.','ok',8500);return true;
+}
 function discardMapDraft(){if(!mapDraftActive||!mapDraftDirty)return false;try{localStorage.removeItem(MAP_DRAFT_KEY)}catch(e){storageError(e);return false}if(pendingCloudWorldData){var latest=normalizedCloudWorld(pendingCloudWorldData);D.squads=latest.squads;mapPublishedSnapshot=copyMapState(latest.map);pendingCloudWorldData=null}applyMapState(mapPublishedSnapshot);mapDraftSnapshot=copyMapState(mapPublishedSnapshot);mapDraftDirty=false;save();UND=[];RED=[];SELO=null;if(typeof refresh==='function'){refresh()}updateDraftUi();toast('Черновик отменён. Сохранённая карта не изменена.','ok');return true}
 function endMapDraft(){if(!mapDraftActive)return;if(mapDraftDirty){try{localStorage.setItem(MAP_DRAFT_KEY,JSON.stringify({v:2,updated:Date.now(),base:mapPublishedSnapshot,data:copyMapState(D)}))}catch(e){storageError(e)}}applyMapState(mapPublishedSnapshot);mapDraftActive=false;if(pendingCloudWorldData){var pending=pendingCloudWorldData;pendingCloudWorldData=null;applyCloudWorld(pending)}if(typeof drawMap==='function'){drawMap();drawFeat();drawLeg()}}
 function me(){
@@ -309,12 +337,20 @@ function me(){
 function updateSeasonMapVisuals(month){var m=Math.min(12,Math.max(1,Number(month)||3)),s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3,key=['spring','summer','autumn','winter'][s];['map','emap'].forEach(function(id){var el=$(id);if(!el)return;el.classList.remove('season-spring','season-summer','season-autumn','season-winter');el.classList.add('season-'+key);el.setAttribute('data-season',key)})}
 function clock(){var g=GAME_CLOCK||legacyGameClock(),m=g.month,s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3;updateSeasonMapVisuals(m);$('clock').textContent='Ход '+g.turn+' · Год '+g.year+' · '+g.day+' '+MONTHS[m-1]+' · '+SEASONS[s]}
 // навигация
-var V=['map','wall','state','rules','admin','editor','marker-studio'];var mapViewInitialized=false;
-function go(){var h=(location.hash||'#map').slice(1);if(V.indexOf(h)<0||((h==='admin'||h==='editor'||h==='marker-studio')&&!isMaster()))h='map';if(h==='editor'&&currentView!=='editor')beginMapDraft();if(currentView==='editor'&&h!=='editor')endMapDraft();currentView=h;$('admlink').style.display=isMaster()?'inline-block':'none';$('edlink').style.display=isMaster()?'inline-block':'none';$('markerlink').style.display=isMaster()?'inline-block':'none';$('pop').classList.remove('on');
+var V=['map','wall','state','rules','admin','editor','marker-studio'];var mapViewInitialized=false,editorLayoutTimer=0;
+function go(){var h=(location.hash||'#map').slice(1);if(V.indexOf(h)<0||((h==='admin'||h==='editor'||h==='marker-studio')&&!isMaster()))h='map';if(h==='editor'&&currentView!=='editor')beginMapDraft();if(currentView==='editor'&&h!=='editor'){clearTimeout(editorLayoutTimer);editorLayoutTimer=0;endMapDraft()}currentView=h;$('admlink').style.display=isMaster()?'inline-block':'none';$('edlink').style.display=isMaster()?'inline-block':'none';$('markerlink').style.display=isMaster()?'inline-block':'none';$('pop').classList.remove('on');
  V.forEach(function(v){$('v-'+v).classList.toggle('on',v===h)});
  Array.prototype.forEach.call($('nav').children,function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+h)});
  if(h==='map')setTimeout(function(){map.invalidateSize({pan:false});if(!mapViewInitialized){map.fitBounds(LLFrontier.bounds);if(window.matchMedia&&window.matchMedia('(max-width:700px)').matches)map.setZoom(Math.min(map.getZoom()+1,map.getMaxZoom()),{animate:false});mapViewInitialized=true}},50);
- if(h==='wall')rWall();if(h==='state')rState();if(h==='rules')rRules();if(h==='admin')rAdm();if(h==='editor')initEd();if(h==='marker-studio'&&window.renderMarkerStudio)window.renderMarkerStudio()}
+ if(h==='wall')rWall();if(h==='state')rState();if(h==='rules')rRules();if(h==='admin')rAdm();if(h==='editor')queueEditorLayout();if(h==='marker-studio'&&window.renderMarkerStudio)window.renderMarkerStudio()}
+function queueEditorLayout(){
+ clearTimeout(editorLayoutTimer);
+ editorLayoutTimer=setTimeout(function(){
+  editorLayoutTimer=0;
+  // Create and lay out the map together, only while the editor is visible.
+  if(currentView==='editor')initEd();
+ },40);
+}
 window.addEventListener('hashchange',go);
 // карта
 var map=L.map('map',{zoomControl:false,crs:L.CRS.Simple,minZoom:-1.5,maxZoom:3,zoomSnap:.25,attributionControl:false});
@@ -982,7 +1018,10 @@ function initEd(){var first=!EM;
   EG=L.layerGroup().addTo(EM);EPG=L.layerGroup().addTo(EM);EHG=L.layerGroup().addTo(EM);ETMP=L.polyline([],{pane:'editorFeatures',color:'#ffe08a',weight:3,dashArray:'6 6',interactive:false}).addTo(EM);updatePreviewStyle();
   EM.on('click',emClick);EM.getContainer().addEventListener('click',function(e){if(TOOL!=='pt')return;if(e.target.closest&&e.target.closest('.leaflet-control,.leaflet-marker-icon,#emod,#ehint,#est,button,a,input,textarea,select'))return;e.preventDefault();e.stopImmediatePropagation();try{var ll;if(typeof EM.mouseEventToLatLng==='function')ll=EM.mouseEventToLatLng(e);else ll=EM.containerPointToLatLng(EM.mouseEventToContainerPoint(e));placePointAt(ll)}catch(err){console.error('Не удалось добавить значок',err);toast('Ошибка установки значка: '+(err.message||err),'error',10000)}},true);EM.on('dblclick',function(){if(TOOL==='line'||TOOL==='zone'&&ZSH==='poly'){dpts.pop();fin()}});
   EM.on('mousemove',function(e){$('est').textContent='X '+Math.round(e.latlng.lng)+' · Y '+Math.round(H-e.latlng.lat)+' · зум '+EM.getZoom().toFixed(1)});drawTop();drawTools();$('ehint').textContent=HN[TOOL]}
- setTimeout(function(){EM.invalidateSize();if(first)EM.fitBounds(LLFrontier.bounds);refresh()},40)}
+ EM.invalidateSize();
+ if(first)EM.fitBounds(LLFrontier.bounds);
+ refresh();
+}
 $('ed2').addEventListener('click',function(e){var t=e.target.closest('button,a'),x;if(!t)return;
  if((x=t.getAttribute('data-t')))setT(x);
  else if((x=t.getAttribute('data-ib'))){if(x==='undo')undo();else if(x==='redo')redo();else if(x==='fit')EM.fitBounds(LLFrontier.bounds);else if(x==='recon')LLFrontier.open();else if(x==='territories'){SELO=null;setT('sel');VIS.zones=true;TERRITORY_PANEL=true;drawFeat();drawTop();insp();$('ehint').textContent='Выберите отряд справа или нажмите на его контур на карте.'}else if(x==='publish')publishMapDraft();else if(x==='discard')discardMapDraft();else if(x==='route'){VIS.route=true;setT('line');LT='route';updatePreviewStyle();drawTop();insp();$('ehint').textContent='Маршрут: ставьте точки на карте, Enter — закончить, Esc — отменить.'}else if(x==='point'){VIS.pts=true;setT('pt');PT='post';drawTop();insp();$('ehint').textContent='Значок: выберите тип справа, затем кликните на карте.'}}
@@ -1008,6 +1047,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261120-map-detail1"></script><script src="./order-articles.js?v=20261125-expenses1"></script><script src="./rp-social.js?v=20261125-brand-clean1"></script><script src="./squad-orders.js?v=20261120-map-detail1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261125-brand-clean1"></script><script src="./squad-dossier.js?v=20261201-economy1"></script><script src="./squad-settings.js?v=20261125-brand-clean1"></script><script src="./squad-development.js?v=20261205-settlements1"></script>
+</script><script src="./order-tables.js?v=20261120-map-detail1"></script><script src="./order-articles.js?v=20261205-concurrency1"></script><script src="./rp-social.js?v=20261205-concurrency1"></script><script src="./squad-orders.js?v=20261205-concurrency1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261125-brand-clean1"></script><script src="./squad-dossier.js?v=20261201-economy1"></script><script src="./squad-settings.js?v=20261125-brand-clean1"></script><script src="./squad-development.js?v=20261205-settlements1"></script>
 <script src="./squad-combat.js?v=20261205-settlements1"></script><script src="./order-reference.js?v=20261125-order-dossier3"></script><script src="./squad-economy.js?v=20261205-settlements1"></script><script src="./rules-editor.js?v=20261205-recovery1"></script>
-<script src="./turn-saves.js?v=20261204-first-turn1"></script><script type="module" src="./firebase-auth.js?v=20261205-recovery1"></script><script src="./mobile-navigation.js?v=20261125-brand-clean1"></script></body></html>
+<script src="./turn-saves.js?v=20261204-first-turn1"></script><script type="module" src="./firebase-auth.js?v=20261205-concurrency1"></script><script src="./mobile-navigation.js?v=20261125-brand-clean1"></script></body></html>

@@ -701,11 +701,17 @@
       var html = '<div class="card post"><div class="broadcast-head"><b>' + esc(name) + '</b>' + (broadcast ? '<span class="broadcast-channel">' + esc(p.channel || "События") + "</span>" : "") + '<span style="color:var(--mu)">' + esc(created) + '</span><span class="sp"></span>' + audience + '<span class="st ' + statusClass + '">' + esc(status) + "</span></div>" + (p.imageUrl ? '<img class="pim" src="' + esc(p.imageUrl) + '" alt="">' : "") + (window.LLArticles ? window.LLArticles.render(p.text || "") : '<div class="pt">' + esc(p.text || "") + "</div>");
       var wallUid = window.LLAuthState && window.LLAuthState.user && window.LLAuthState.user.uid;
       var canManagePost = isMasterNow() || (p.kind === "order" && wallUid && p.authorUid === wallUid);
-      if (canManagePost) html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><button data-wall-edit="' + esc(p.id) + '">Изменить</button><button data-wall-delete="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Удалить</button><div id="wall-edit-form-' + esc(p.id) + '" hidden style="width:100%;margin-top:6px"><textarea data-wall-text="' + esc(p.id) + '" rows="4" maxlength="' + (p.kind === "order" ? 24000 : 12000) + '" style="width:100%">' + esc(p.text || "") + '</textarea><div style="display:flex;gap:6px;margin-top:6px"><button class="pr" data-wall-save="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Сохранить</button><button data-wall-cancel="' + esc(p.id) + '">Отмена</button></div></div></div>';
+      var canEdit = canManagePost && (p.kind !== "order" || isMasterNow() || authApi().isOrderPending(p));
+      if (canManagePost) {
+        html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
+          (canEdit ? '<button data-wall-edit="' + esc(p.id) + '">Изменить</button>' : "") +
+          '<button data-wall-delete="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Удалить</button>' +
+          (p.kind === "order" ? "" : '<div id="wall-edit-form-' + esc(p.id) + '" hidden style="width:100%;margin-top:6px"><textarea data-wall-text="' + esc(p.id) + '" rows="4" maxlength="12000" style="width:100%">' + esc(p.text || "") + '</textarea><div style="display:flex;gap:6px;margin-top:6px"><button class="pr" data-wall-save="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Сохранить</button><button data-wall-cancel="' + esc(p.id) + '">Отмена</button></div></div>') + '</div>';
+      }
       if (broadcast || p.kind === "post") {
         html += '<div class="rx">' + '<button data-cloud-comments="' + esc(p.id) + '" data-collection="' + (broadcast ? "broadcasts" : "posts") + '" style="color:var(--mu)">Комментарий</button></div><div id="comments-' + esc(p.id) + '"></div>';
       }
-      if (isMasterNow() && p.kind === "order" && status === "Ожидает вердикта") html += '<div style="margin-top:10px"><button class="pr" data-article-verdict="' + esc(p.id) + '">Написать вердикт</button></div>';
+      if (isMasterNow() && p.kind === "order" && authApi().isOrderPending(p)) html += '<div style="margin-top:10px"><button class="pr" data-article-verdict="' + esc(p.id) + '">Написать вердикт</button></div>';
       if (p.verdict) html += '<div class="vd">' + (window.LLArticles ? window.LLArticles.render(p.verdict) : esc(p.verdict)) + '</div>';
       return html + "</div>";
     }).join("");

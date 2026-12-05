@@ -186,8 +186,18 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           'authorUid', 'authorName', 'squadId', 'squadName', 'text', 'imageUrl', 'status', 'createdAt', 'updatedAt'
         ]);
-      allow update: if isMaster() ||
+      function awaitingVerdict(data) {
+        return data.get('status', 'Ожидает вердикта') in ['Ожидает вердикта', '', null] &&
+          data.get('verdict', '') in ['', null];
+      }
+      allow update: if (isMaster() &&
+          (resource.data.get('text', '') == request.resource.data.get('text', '') ||
+            awaitingVerdict(resource.data) ||
+            (request.resource.data.get('status', '') == 'Ожидает вердикта' &&
+              request.resource.data.get('verdict', '') in ['', null] &&
+              request.resource.data.get('reviewedBy', '') in ['', null]))) ||
         (hasProfile() && role() == 'player' && resource.data.authorUid == request.auth.uid &&
+          awaitingVerdict(resource.data) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt']) &&
           request.resource.data.text is string && request.resource.data.text.size() > 0 &&
           request.resource.data.text.size() <= 24000);
