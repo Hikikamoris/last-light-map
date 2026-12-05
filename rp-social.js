@@ -66,33 +66,6 @@
     return JSON.stringify({ v: 1, shapes: clean });
   }
 
-  function packStudioShapes(shapes) {
-    if (!Array.isArray(shapes) || shapes.length > 20) return null;
-    function c2(value) { return Math.max(0, Math.min(100, Math.round(Number(value) || 0))).toString(36).padStart(2, "0"); }
-    function c1(value) { return Math.max(1, Math.min(18, Math.round(Number(value) || 4))).toString(36); }
-    var paths = shapes.filter(function (shape) { return shape.t === "p" || shape.t === "e"; });
-    var pathBudget = 80, output = "";
-    shapes.forEach(function (shape) {
-      if (shape.t === "p" || shape.t === "e") {
-        var remainingPaths = paths.length;
-        var maxPoints = Math.max(2, Math.floor(pathBudget / remainingPaths));
-        var points = shape.points;
-        if (points.length > maxPoints) {
-          var reduced = [];
-          for (var i = 0; i < maxPoints; i++) reduced.push(points[Math.round(i * (points.length - 1) / (maxPoints - 1))]);
-          points = reduced;
-        }
-        pathBudget -= points.length; paths.shift();
-        output += shape.t + c1(shape.s) + points.length.toString(36).padStart(2, "0") + points.map(function (point) { return c2(point.x) + c2(point.y); }).join("");
-        return;
-      }
-      if (shape.t === "L") { output += "L" + c2(shape.x1) + c2(shape.y1) + c2(shape.x2) + c2(shape.y2) + c1(shape.s); return; }
-      var flags = (shape.r || 0) + (shape.fill ? 8 : 0);
-      output += shape.t + c2(shape.x) + c2(shape.y) + c1(shape.s) + flags.toString(36);
-    });
-    return output;
-  }
-
   function unpackStudioShapes(source) {
     var output = [], i = 0;
     function read2() { var value = parseInt(source.slice(i, i + 2), 36); i += 2; return value; }
@@ -117,19 +90,11 @@
     return i === source.length && output.length <= 20 ? output : null;
   }
 
-  function packMarkerDescription(description, design) {
-    var shapes = parseStudioDesign(design);
-    if (!shapes || !shapes.length) return String(description || "").slice(0, 1000);
-    var packed = packStudioShapes(shapes);
-    if (packed === null) throw new Error("В рисунке слишком много точек. Упростите несколько линий и попробуйте ещё раз.");
-    var prefix = "LLD1:" + "00" + ":";
-    var maxDescription = Math.max(0, Math.min(450, 1000 - prefix.length - packed.length));
-    var text = String(description || "").trim().slice(0, maxDescription);
-    if (window.TextEncoder) {
-      var encoder = new TextEncoder(), byteLimit = Math.max(0, 1000 - packed.length - prefix.length);
-      while (text && encoder.encode(text).length > byteLimit) text = Array.from(text).slice(0, -1).join("");
-    }
-    return "LLD1:" + text.length.toString(36).padStart(2, "0") + ":" + text + packed;
+  function privateMarkerDesign(value) {
+    if (!value) return "";
+    var shapes = parseStudioDesign(value);
+    if (!shapes) throw new Error("Не удалось прочитать рисунок метки. Выберите шаблон ещё раз.");
+    return shapes.length ? serializeStudioDesign(shapes) : "";
   }
 
   function unpackMarkerDescription(value) {
@@ -139,6 +104,13 @@
     if (!Number.isFinite(length) || length < 0 || length > 1000 || 8 + length > raw.length) return { description: raw, shapes: null };
     var description = raw.slice(8, 8 + length), shapes = unpackStudioShapes(raw.slice(8 + length));
     return shapes ? { description: description, shapes: shapes } : { description: raw, shapes: null };
+  }
+
+  function privateMarkerContent(marker) {
+    if (typeof marker.design === "string") {
+      return { description: String(marker.description ?? ""), shapes: parseStudioDesign(marker.design) };
+    }
+    return unpackMarkerDescription(marker.description);
   }
 
   function studioSnapshot() {
@@ -276,6 +248,8 @@
   var masterDirectoryReady = false;
   var masterDirectoryBusy = false;
   var masterDirectoryUpdatedAt = 0;
+  var masterDirectoryOwner = "", masterDirectoryGeneration = 0;
+  var pendingPrivateMarkers = new Set();
   var privateMarkers = [];
   var wallChannel = "all";
   var commentStops = [];
@@ -407,17 +381,39 @@
     }).join("") : "Игроки пока не вошли через Google.";
   }
 
+  function privateMarkerOwnerUid() {
+    return isMasterNow() && window.LLAuthState && window.LLAuthState.user && window.LLAuthState.user.uid || "";
+  }
+  function syncPrivateMarkerAccount() {
+    var owner = privateMarkerOwnerUid();
+    if (owner === masterDirectoryOwner) return owner;
+    masterDirectoryOwner = owner;
+    masterDirectoryGeneration++;
+    masterDirectoryReady = masterDirectoryBusy = false;
+    masterDirectoryUpdatedAt = 0;
+    masterUsers = [];
+    masterAliases = Object.create(null);
+    privateForm.visibleTo = [];
+    if (typeof TOOL !== "undefined" && TOOL === "priv") drawPrivateEditorForm();
+    return owner;
+  }
+
   function loadMasterDirectory(force) {
-    var api = authApi();
-    if (!isMasterNow() || !api || !api.listUsers || !api.listMasterNotes) return Promise.resolve();
+    var api = authApi(), owner = syncPrivateMarkerAccount();
+    if (!owner || !api || !api.listUsers || !api.listMasterNotes) return Promise.resolve();
     if (masterDirectoryBusy) return Promise.resolve();
     if (!force && masterDirectoryReady && Date.now() - masterDirectoryUpdatedAt < 30000) {
       populatePlayerPickers(); renderMasterPlayers();
       return Promise.resolve();
     }
     masterDirectoryBusy = true;
+    var generation = masterDirectoryGeneration;
+    function isCurrentDirectory() { return owner === privateMarkerOwnerUid() && generation === masterDirectoryGeneration; }
     return Promise.all([api.listUsers(), api.listMasterNotes()]).then(function (result) {
+      if (!isCurrentDirectory()) return;
       masterUsers = result[0].filter(function (u) { return u.role === "player"; });
+      var available = new Set(masterUsers.map(function (user) { return user.id; }));
+      privateForm.visibleTo = privateForm.visibleTo.filter(function (uid) { return available.has(uid); });
       masterAliases = Object.create(null);
       result[1].forEach(function (note) { if (note.uid && note.alias) masterAliases[note.uid] = note.alias; });
       masterDirectoryReady = true;
@@ -425,10 +421,11 @@
       populatePlayerPickers(); renderMasterPlayers();
       if (typeof EM !== "undefined" && EM && TOOL === "priv") drawPrivateEditorForm();
     }).catch(function (error) {
+      if (!isCurrentDirectory()) return;
       var playersBox = document.getElementById("master-players");
       if (playersBox) playersBox.textContent = error.message || "Не удалось загрузить список аккаунтов.";
       document.querySelectorAll("[data-player-picker]").forEach(function (box) { box.textContent = error.message || "Не удалось загрузить игроков."; });
-    }).finally(function () { masterDirectoryBusy = false; });
+    }).finally(function () { if (isCurrentDirectory()) masterDirectoryBusy = false; });
   }
 
   function renderChannelFilter() {
@@ -480,8 +477,8 @@
   });
 
   function privateIcon(marker) {
-    var color = validPrivateColor(marker.color), packed = unpackMarkerDescription(marker.description);
-    var custom = markerDesignShapesSvg(packed.shapes || parseStudioDesign(marker.design), color, 17) || markerDesignSvg(marker.symbol, 17);
+    var color = validPrivateColor(marker.color), packed = privateMarkerContent(marker);
+    var custom = markerDesignShapesSvg(packed.shapes, color, 17) || markerDesignSvg(marker.symbol, 17);
     if (custom) {
       var caption = String(marker.caption || "").trim().slice(0, 48);
       return L.divIcon({ className: "", html: '<div class="pin-wrap"><div class="pin" style="--pin-color:' + color + '">' + custom + '</div>' + (caption ? '<span class="pin-caption">' + esc(caption) + '</span>' : "") + '</div>', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] });
@@ -491,8 +488,8 @@
   }
 
   function privatePopup(marker) {
-    var packed = unpackMarkerDescription(marker.description);
-    var custom = markerDesignShapesSvg(packed.shapes || parseStudioDesign(marker.design), validPrivateColor(marker.color), 18) || markerDesignSvg(marker.symbol, 18);
+    var packed = privateMarkerContent(marker);
+    var custom = markerDesignShapesSvg(packed.shapes, validPrivateColor(marker.color), 18) || markerDesignSvg(marker.symbol, 18);
     var glyph = custom || ico(TYPES[marker.symbol] ? marker.symbol : "post", 15);
     var html = '<div class="pp"><div class="ph2"><span class="li" style="color:' + validPrivateColor(marker.color) + '">' + glyph + '</span><div><b>' + esc(marker.title || "Личная метка") + '</b><small>Видно выбранным игрокам</small></div></div>' + (packed.description ? '<p>' + esc(packed.description) + "</p>" : "");
     if (isMasterNow()) html += '<small style="color:var(--mu)">Получателей: ' + (marker.visibleTo || []).length + '</small><br><button class="private-marker-delete" data-private-delete="' + esc(marker.id) + '">Удалить метку</button>';
@@ -526,17 +523,36 @@
 
   function privateTemplates() { return privatePresets.concat(loadCustomMarkerTemplates()); }
 
-  function loadCustomMarkerTemplates() {
+  var studioTemplateBase = null, studioTemplateBusy = false, studioTemplateNotice = "";
+  var studioRenderedTemplates = new Map();
+  function templateStudioVersion(item) { return item ? JSON.stringify(item) : null; }
+  function studioTemplateToken() {
+    return window.crypto && typeof window.crypto.randomUUID === "function"
+      ? window.crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+  }
+  function withStudioTemplateLock(operation) {
+    if (navigator.locks && typeof navigator.locks.request === "function") {
+      return navigator.locks.request(PRIVATE_DESIGNS_KEY, operation);
+    }
+    // Fall back to an immediate read/compare/write for older browsers.
+    return Promise.resolve().then(operation);
+  }
+  function notifyStudioTemplate(message) {
+    studioTemplateNotice = message;
+    var status = document.querySelector("[data-studio-template-status]");
+    if (status) status.textContent = message;
+  }
+  function loadCustomMarkerTemplates(strict) {
     try {
       var saved = JSON.parse(localStorage.getItem(PRIVATE_DESIGNS_KEY) || "[]");
-      if (!Array.isArray(saved)) return [];
+      if (!Array.isArray(saved)) throw new Error("Неверный формат хранилища шаблонов.");
       return saved.slice(0, 30).filter(function (item) {
         return item && /^custom-[a-z0-9-]{1,40}$/i.test(String(item.id || "")) && (parseStudioDesign(item.design) || decodeMarkerDesign(item.symbol)) && /^#[0-9a-f]{6}$/i.test(String(item.color || ""));
       }).map(function (item) {
         var shapes = parseStudioDesign(item.design) || decodeMarkerDesign(item.symbol) || [];
-        return { id: String(item.id), name: String(item.name || "Свой шаблон").slice(0, 48), title: String(item.title || "Личная метка").slice(0, 100), description: String(item.description || "").slice(0, 1000), symbol: String(item.symbol || "post"), design: serializeStudioDesign(shapes), color: validPrivateColor(item.color), caption: String(item.caption || "").slice(0, 48) };
+        return { id: String(item.id), name: String(item.name || "Свой шаблон").slice(0, 48), title: String(item.title || "Личная метка").slice(0, 100), description: String(item.description || "").slice(0, 1000), symbol: String(item.symbol || "post"), design: serializeStudioDesign(shapes), color: validPrivateColor(item.color), caption: String(item.caption || "").slice(0, 48), revision: typeof item.revision === "string" ? item.revision : "" };
       });
-    } catch (error) { return []; }
+    } catch (error) { if (strict) throw error; return []; }
   }
 
   function applyPrivateTemplate(template) {
@@ -556,16 +572,17 @@
   }
 
   function studioMarkup() {
-    var templates = privatePresets.concat(loadCustomMarkerTemplates());
+    var saved = loadCustomMarkerTemplates();
+    studioRenderedTemplates = new Map(saved.map(function (item) { return [item.id, templateStudioVersion(item)]; }));
+    var templates = privatePresets.concat(saved);
     var presetCards = templates.map(function (item) {
       return '<button type="button" class="marker-studio-preset ' + (studioState.id === item.id ? "on" : "") + '" data-studio-preset="' + esc(item.id) + '"><span class="marker-studio-preset__icon">' + privateIcon(item).options.html + '</span><span>' + esc(item.name) + '</span></button>';
     }).join("");
-    var saved = loadCustomMarkerTemplates();
     var savedHtml = saved.length ? saved.map(function (item) { return '<div class="marker-studio-saved-row"><button type="button" data-studio-load="' + esc(item.id) + '">' + esc(item.name) + '</button><button type="button" data-studio-remove="' + esc(item.id) + '" aria-label="Удалить шаблон">×</button></div>'; }).join("") : '<div class="marker-studio-note">Сохранённые шаблоны появятся здесь.</div>';
     var selected = studioState.selected >= 0 ? studioState.shapes[studioState.selected] : null;
     var design = serializeStudioDesign(studioState.shapes);
     var legacy = encodeMarkerDesign(studioState.shapes);
-    return '<div class="marker-studio"><div class="eb">МАСТЕРСКАЯ · Divide et Impera Последний рассвет</div><h1>Редактор значков</h1><p>Соберите значок из фигур или рисуйте мышью и пальцем. Кисть рисует, ластик стирает части рисунка, а выбранные фигуры можно поворачивать. Шаблоны сохраняются в этом браузере.</p><div class="marker-studio-grid"><div class="card marker-studio-controls"><h3>Готовые шаблоны</h3><div class="marker-studio-preset-grid">' + presetCards + '</div><label class="fi">Название шаблона<input data-studio-field="name" maxlength="48" value="' + esc(studioState.name) + '"></label><label class="fi">Заголовок метки<input data-studio-field="title" maxlength="100" value="' + esc(studioState.title) + '"></label><label class="fi">Цвет<input type="color" data-studio-field="color" value="' + esc(validPrivateColor(studioState.color)) + '"></label><label class="fi">Короткая надпись на карте<input data-studio-field="caption" maxlength="48" value="' + esc(studioState.caption) + '" placeholder="Например: РАДИО"></label><label class="fi">Описание<textarea data-studio-field="description" rows="3" maxlength="1000">' + esc(studioState.description) + '</textarea></label><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="pr" type="button" data-studio-save>Сохранить шаблон</button><button type="button" data-studio-use>Сохранить и выбрать</button></div><div class="marker-studio-note">После выбора шаблона редактор карты откроется на личной метке, где можно указать получателей. Сам значок синхронизируется вместе с меткой.</div><h3 style="margin-top:18px">Мои шаблоны</h3><div class="marker-studio-saved">' + savedHtml + '</div></div><div class="card marker-studio-work"><h3>Рабочая область</h3><div class="marker-studio-tools"><button type="button" data-studio-tool="c" class="' + (studioTool === "c" ? "on" : "") + '">Круг</button><button type="button" data-studio-tool="s" class="' + (studioTool === "s" ? "on" : "") + '">Квадрат</button><button type="button" data-studio-tool="l" class="' + (studioTool === "l" ? "on" : "") + '">Палочка</button><button type="button" data-studio-tool="t" class="' + (studioTool === "t" ? "on" : "") + '">Треугольник</button><button type="button" data-studio-tool="d" class="' + (studioTool === "d" ? "on" : "") + '">Ромб</button><button type="button" data-studio-tool="x" class="' + (studioTool === "x" ? "on" : "") + '">Крест</button><button type="button" data-studio-tool="L" class="' + (studioTool === "L" ? "on" : "") + '">Прямая линия</button><button type="button" data-studio-tool="p" class="' + (studioTool === "p" ? "on" : "") + '">Кисть</button><button type="button" data-studio-tool="e" class="' + (studioTool === "e" ? "on" : "") + '">Ластик</button></div><div class="marker-studio-canvas-wrap"><svg id="marker-design-canvas" class="marker-studio-canvas" viewBox="0 0 100 100" role="img" aria-label="Поле сборки значка"></svg></div><div class="marker-studio-selection"><button type="button" data-studio-history="undo" ' + (!studioUndo.length ? "disabled" : "") + ' title="Отменить последнее изменение">↶ Назад</button><button type="button" data-studio-history="redo" ' + (!studioRedo.length ? "disabled" : "") + ' title="Повторить отменённое изменение">↷ Вперёд</button><span data-studio-selection style="flex:1">Выберите фигуру или инструмент.</span><button type="button" data-studio-rotate="-1" title="Повернуть против часовой стрелки">↶ Повернуть влево</button><button type="button" data-studio-rotate="1" title="Повернуть по часовой стрелке">↷ Повернуть вправо</button></div><div class="marker-studio-selection"><label>Кисть <input type="range" id="studio-brush-size" min="1" max="18" value="' + studioBrushSize + '" aria-label="Толщина кисти"></label><span data-studio-brush-value>' + studioBrushSize + '</span><label>Ластик <input type="range" id="studio-eraser-size" min="1" max="18" value="' + studioEraserSize + '" aria-label="Размер ластика"></label><span data-studio-eraser-value>' + studioEraserSize + '</span><label><input type="checkbox" data-studio-fill ' + (studioFill ? "checked" : "") + ' style="width:auto"> Заливка новых фигур</label></div><div class="marker-studio-selection"><label>Размер фигуры <input type="range" id="studio-shape-size" min="3" max="18" value="' + (selected ? selected.s : 10) + '" ' + (!selected ? "disabled" : "") + '></label><button type="button" data-studio-fill-selected ' + (!selected || selected.t === "p" || selected.t === "L" ? "disabled" : "") + '>' + (selected && selected.fill ? "Убрать заливку" : "Залить фигуру") + '</button><button type="button" data-studio-delete ' + (!selected ? "disabled" : "") + '>Удалить фигуру</button></div><div class="marker-studio-preview" style="margin-top:14px">' + privateIcon({ design: design, symbol: legacy, color: studioState.color, caption: studioState.caption }).options.html + '<span><b data-studio-preview-title>' + esc(studioState.title || "Личная метка") + '</b><small data-studio-preview-caption>' + esc(studioState.caption || "Без подписи на карте") + '</small></span></div></div></div></div>';
+    return '<div class="marker-studio"><div class="eb">МАСТЕРСКАЯ · Divide et Impera Последний рассвет</div><h1>Редактор значков</h1><p>Соберите значок из фигур или рисуйте мышью и пальцем. Кисть рисует, ластик стирает части рисунка, а выбранные фигуры можно поворачивать. Шаблоны сохраняются в этом браузере.</p><div class="marker-studio-grid"><div class="card marker-studio-controls"><h3>Готовые шаблоны</h3><div class="marker-studio-preset-grid">' + presetCards + '</div><label class="fi">Название шаблона<input data-studio-field="name" maxlength="48" value="' + esc(studioState.name) + '"></label><label class="fi">Заголовок метки<input data-studio-field="title" maxlength="100" value="' + esc(studioState.title) + '"></label><label class="fi">Цвет<input type="color" data-studio-field="color" value="' + esc(validPrivateColor(studioState.color)) + '"></label><label class="fi">Короткая надпись на карте<input data-studio-field="caption" maxlength="48" value="' + esc(studioState.caption) + '" placeholder="Например: РАДИО"></label><label class="fi">Описание<textarea data-studio-field="description" rows="3" maxlength="1000">' + esc(studioState.description) + '</textarea></label><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="pr" type="button" data-studio-save>Сохранить шаблон</button><button type="button" data-studio-use>Сохранить и выбрать</button>' + (studioTemplateBase ? '<button type="button" data-studio-save-copy>Сохранить как копию</button>' : '') + '</div><p class="marker-studio-note" data-studio-template-status role="status">' + esc(studioTemplateNotice) + '</p><div class="marker-studio-note">После выбора шаблона редактор карты откроется на личной метке, где можно указать получателей. Сам значок синхронизируется вместе с меткой.</div><h3 style="margin-top:18px">Мои шаблоны</h3><div class="marker-studio-saved">' + savedHtml + '</div></div><div class="card marker-studio-work"><h3>Рабочая область</h3><div class="marker-studio-tools"><button type="button" data-studio-tool="c" class="' + (studioTool === "c" ? "on" : "") + '">Круг</button><button type="button" data-studio-tool="s" class="' + (studioTool === "s" ? "on" : "") + '">Квадрат</button><button type="button" data-studio-tool="l" class="' + (studioTool === "l" ? "on" : "") + '">Палочка</button><button type="button" data-studio-tool="t" class="' + (studioTool === "t" ? "on" : "") + '">Треугольник</button><button type="button" data-studio-tool="d" class="' + (studioTool === "d" ? "on" : "") + '">Ромб</button><button type="button" data-studio-tool="x" class="' + (studioTool === "x" ? "on" : "") + '">Крест</button><button type="button" data-studio-tool="L" class="' + (studioTool === "L" ? "on" : "") + '">Прямая линия</button><button type="button" data-studio-tool="p" class="' + (studioTool === "p" ? "on" : "") + '">Кисть</button><button type="button" data-studio-tool="e" class="' + (studioTool === "e" ? "on" : "") + '">Ластик</button></div><div class="marker-studio-canvas-wrap"><svg id="marker-design-canvas" class="marker-studio-canvas" viewBox="0 0 100 100" role="img" aria-label="Поле сборки значка"></svg></div><div class="marker-studio-selection"><button type="button" data-studio-history="undo" ' + (!studioUndo.length ? "disabled" : "") + ' title="Отменить последнее изменение">↶ Назад</button><button type="button" data-studio-history="redo" ' + (!studioRedo.length ? "disabled" : "") + ' title="Повторить отменённое изменение">↷ Вперёд</button><span data-studio-selection style="flex:1">Выберите фигуру или инструмент.</span><button type="button" data-studio-rotate="-1" title="Повернуть против часовой стрелки">↶ Повернуть влево</button><button type="button" data-studio-rotate="1" title="Повернуть по часовой стрелке">↷ Повернуть вправо</button></div><div class="marker-studio-selection"><label>Кисть <input type="range" id="studio-brush-size" min="1" max="18" value="' + studioBrushSize + '" aria-label="Толщина кисти"></label><span data-studio-brush-value>' + studioBrushSize + '</span><label>Ластик <input type="range" id="studio-eraser-size" min="1" max="18" value="' + studioEraserSize + '" aria-label="Размер ластика"></label><span data-studio-eraser-value>' + studioEraserSize + '</span><label><input type="checkbox" data-studio-fill ' + (studioFill ? "checked" : "") + ' style="width:auto"> Заливка новых фигур</label></div><div class="marker-studio-selection"><label>Размер фигуры <input type="range" id="studio-shape-size" min="3" max="18" value="' + (selected ? selected.s : 10) + '" ' + (!selected ? "disabled" : "") + '></label><button type="button" data-studio-fill-selected ' + (!selected || selected.t === "p" || selected.t === "L" ? "disabled" : "") + '>' + (selected && selected.fill ? "Убрать заливку" : "Залить фигуру") + '</button><button type="button" data-studio-delete ' + (!selected ? "disabled" : "") + '>Удалить фигуру</button></div><div class="marker-studio-preview" style="margin-top:14px">' + privateIcon({ design: design, symbol: legacy, color: studioState.color, caption: studioState.caption }).options.html + '<span><b data-studio-preview-title>' + esc(studioState.title || "Личная метка") + '</b><small data-studio-preview-caption>' + esc(studioState.caption || "Без подписи на карте") + '</small></span></div></div></div></div>';
   }
 
   function renderStudioCanvas() {
@@ -611,12 +628,14 @@
     var shapes = parseStudioDesign(template.design) || decodeMarkerDesign(template.symbol);
     if (!shapes) return;
     studioState = { id: template.id, name: template.name || "Свой шаблон", title: template.title || template.name || "Личная метка", description: template.description || "", symbol: template.symbol || "post", color: validPrivateColor(template.color), caption: template.caption || "", shapes: shapes, selected: -1 };
+    studioTemplateBase = /^custom-/.test(template.id) ? templateStudioVersion(template) : null;
+    studioTemplateNotice = "";
     studioTool = "";
     studioUndo = []; studioRedo = []; studioHistoryBaseline = studioSnapshot();
     renderMarkerStudio();
   }
 
-  function saveStudioTemplate() {
+  async function saveStudioTemplate(asCopy) {
     if (!studioState.shapes.length) { toast("Сначала добавьте на эмблему хотя бы одну фигуру.", "error"); return null; }
     var name = String(studioState.name || "").trim().slice(0, 48);
     if (!name) { toast("Введите название шаблона.", "error"); return null; }
@@ -624,14 +643,44 @@
     if (!design) { toast("Не удалось сохранить рисунок. Удалите несколько фигур или точек и попробуйте снова.", "error"); return null; }
     var symbol = encodeMarkerDesign(studioState.shapes);
     if (symbol.length > 32 || !decodeMarkerDesign(symbol)) symbol = "post";
-    var saved = loadCustomMarkerTemplates(), id = /^custom-/.test(studioState.id) ? studioState.id : "custom-" + Date.now().toString(36);
-    var item = { id: id, name: name, title: String(studioState.title || name).trim().slice(0, 100) || name, description: String(studioState.description || "").trim().slice(0, 1000), symbol: symbol, design: design, color: validPrivateColor(studioState.color), caption: String(studioState.caption || "").trim().slice(0, 48) };
-    saved = saved.filter(function (old) { return old.id !== id; }); saved.unshift(item); saved = saved.slice(0, 30);
-    try { localStorage.setItem(PRIVATE_DESIGNS_KEY, JSON.stringify(saved)); }
-    catch (error) { toast("Шаблон не сохранился. Проверьте, что в браузере разрешено хранилище сайта.", "error", 8000); return null; }
-    studioState.id = id;
-    studioHistoryBaseline = studioSnapshot();
+    var active = studioState, openingBase = studioTemplateBase, submitted = studioSnapshot();
+    var replace = !asCopy && /^custom-/.test(active.id), id = replace ? active.id : "custom-" + studioTemplateToken();
+    var item = { id: id, name: name, title: String(active.title || name).trim().slice(0, 100) || name, description: String(active.description || "").trim().slice(0, 1000), symbol: symbol, design: design, color: validPrivateColor(active.color), caption: String(active.caption || "").trim().slice(0, 48), revision: studioTemplateToken() };
+    try {
+      await withStudioTemplateLock(function () {
+        var saved = loadCustomMarkerTemplates(true);
+        var current = saved.find(function (template) { return template.id === id; });
+        if (replace && (!current || templateStudioVersion(current) !== openingBase)) {
+          throw new Error(current
+            ? "Шаблон изменён в другой вкладке. Текущий черновик не изменён. Сохраните его как копию или откройте свежую версию."
+            : "Шаблон удалён в другой вкладке. Текущий черновик не изменён. Можно сохранить его как копию.");
+        }
+        if (!replace && current) throw new Error("Не удалось создать отдельный шаблон. Попробуйте ещё раз.");
+        if (!replace && saved.length >= 30) throw new Error("Уже сохранено 30 шаблонов. Удалите ненужный шаблон, чтобы сохранить новый.");
+        saved = saved.filter(function (old) { return old.id !== id; }); saved.unshift(item);
+        localStorage.setItem(PRIVATE_DESIGNS_KEY, JSON.stringify(saved));
+      });
+    } catch (error) {
+      notifyStudioTemplate(error.message || "Не удалось сохранить шаблон. Черновик не изменён.");
+      toast(studioTemplateNotice, "error", 8000); return null;
+    }
+    if (studioState === active) {
+      studioState.id = id;
+      studioTemplateBase = templateStudioVersion(item);
+      if (submitted === studioSnapshot()) studioHistoryBaseline = submitted;
+    }
+    notifyStudioTemplate("");
     return item;
+  }
+  function removeStudioTemplate(id, expected) {
+    return withStudioTemplateLock(function () {
+      var saved = loadCustomMarkerTemplates(true);
+      var current = saved.find(function (item) { return item.id === id; });
+      if (!current || !expected || templateStudioVersion(current) !== expected) {
+        throw new Error("Шаблон изменён или удалён в другой вкладке. Проверьте обновлённый список перед удалением.");
+      }
+      localStorage.setItem(PRIVATE_DESIGNS_KEY, JSON.stringify(saved.filter(function (item) { return item.id !== id; })));
+    });
   }
   function studioPoint(event, svg) {
     var point = svg.createSVGPoint(); point.x = event.clientX; point.y = event.clientY;
@@ -644,6 +693,8 @@
     if (!panel || TOOL !== "priv") return;
     var oldForm = panel.querySelector("[data-private-editor-section]");
     if (oldForm) oldForm.remove();
+    var owner = privateMarkerOwnerUid();
+    if (!owner) return;
     var templates = privateTemplates();
     if (!templates.some(function (item) { return item.id === privateForm.preset; })) applyPrivateTemplate(privatePresets[0]);
     var selected = templates.filter(function (item) { return item.id === privateForm.preset; })[0] || privatePresets[0];
@@ -651,7 +702,7 @@
     var marks = privateMarkers.length ? privateMarkers.map(function (m) {
       return '<div class="private-marker-row"><span>' + esc(m.title || "Личная метка") + '<small style="display:block;color:var(--mu)">' + (m.visibleTo || []).length + ' получ.</small></span><button data-private-delete="' + esc(m.id) + '">Удалить</button></div>';
     }).join("") : '<div style="color:var(--mu)">Пока нет личных меток.</div>';
-    panel.insertAdjacentHTML("beforeend", '<div data-private-editor-section><h3>Личная метка игрокам</h3><div class="private-form-note">Выберите оформление и игроков, которым оно будет видно. Затем щёлкните по карте, чтобы поставить метку.</div><label class="fi">Шаблон оформления<select data-private-template>' + options + '</select></label>' + privateTemplatePreview(selected) + '<a href="#marker-studio" style="font-size:12px;color:var(--gd)">Создать или изменить шаблон → Редактор значков</a><div style="margin-top:14px"><b>Кому показывать</b><div class="audience-list" data-player-picker="private">' + playerRowsHtml("private", privateForm.visibleTo) + '</div></div><h3>Ваши личные метки</h3><div>' + marks + '</div></div>');
+    panel.insertAdjacentHTML("beforeend", '<div data-private-editor-section data-private-editor-owner="' + esc(owner) + '"><h3>Личная метка игрокам</h3><div class="private-form-note">Выберите оформление и игроков, которым оно будет видно. Затем щёлкните по карте, чтобы поставить метку.</div><label class="fi">Шаблон оформления<select data-private-template>' + options + '</select></label>' + privateTemplatePreview(selected) + '<a href="#marker-studio" style="font-size:12px;color:var(--gd)">Создать или изменить шаблон → Редактор значков</a><div style="margin-top:14px"><b>Кому показывать</b><div class="audience-list" data-player-picker="private">' + playerRowsHtml("private", privateForm.visibleTo) + '</div></div><h3>Ваши личные метки</h3><div>' + marks + '</div></div>');
   }
 
   window.renderMarkerStudio = renderMarkerStudio;
@@ -898,6 +949,47 @@
     if (TOOL === "priv") drawPrivateEditorForm();
   };
   setT = function (tool) { baseSetT(tool); if (tool === "priv") loadMasterDirectory(false); };
+  function privateMarkerMapPoint(point) {
+    if (!point || !Number.isFinite(point.lng) || !Number.isFinite(point.lat)) throw new Error("Не удалось определить место на карте.");
+    var y = H - point.lat;
+    if (point.lng < 0 || point.lng > W || y < 0 || y > H) {
+      throw new Error("На новых землях добавляйте метки через «Разведку».");
+    }
+    return { x: Math.round(point.lng), y: Math.round(y) };
+  }
+  async function placePrivateMarker(point) {
+    var owner = syncPrivateMarkerAccount(), api = authApi();
+    if (!owner || !api || !api.createPrivateMarker) return;
+    var generation = masterDirectoryGeneration;
+    var key = null;
+    try {
+      if (!masterDirectoryReady) throw new Error("Дождитесь загрузки списка игроков.");
+      var available = new Set(masterUsers.map(function (player) { return player.id; }));
+      var recipients = Array.from(new Set(privateForm.visibleTo)).filter(function (uid) { return available.has(uid); });
+      if (!recipients.length || recipients.length !== privateForm.visibleTo.length) {
+        throw new Error("Сначала выберите хотя бы одного игрока справа.");
+      }
+      if (recipients.length > 100) throw new Error("Для одной метки можно выбрать не больше 100 игроков.");
+      var coords = privateMarkerMapPoint(point);
+      var requestKey = JSON.stringify([owner, coords.x, coords.y]);
+      if (pendingPrivateMarkers.has(requestKey)) return;
+      pendingPrivateMarkers.add(requestKey);
+      key = requestKey;
+      await api.createPrivateMarker({
+        x: coords.x, y: coords.y, title: privateForm.title, description: privateForm.description, design: privateMarkerDesign(privateForm.design),
+        symbol: privateForm.symbol || "post", color: privateForm.color, caption: privateForm.caption, visibleTo: recipients
+      });
+      if (owner === privateMarkerOwnerUid() && generation === masterDirectoryGeneration) {
+        toast("Личная метка сохранена и видна только выбранным игрокам.", "ok");
+      }
+    } catch (error) {
+      if (owner === privateMarkerOwnerUid() && generation === masterDirectoryGeneration) {
+        toast(error.message || "Не удалось сохранить личную метку.", "error", 9000);
+      }
+    } finally {
+      if (key !== null) pendingPrivateMarkers.delete(key);
+    }
+  }
   initEd = function () {
     baseInitEd();
     if (!privateEditorLayer) privateEditorLayer = L.layerGroup().addTo(EM);
@@ -907,16 +999,10 @@
         if (TOOL !== "priv") return;
         if (event.target.closest && event.target.closest(".leaflet-control,.leaflet-marker-icon,#emod,#ehint,#est,button,a,input,textarea,select")) return;
         event.preventDefault(); event.stopImmediatePropagation();
+        if (event.detail > 1) return;
         try {
           var point = typeof EM.mouseEventToLatLng === "function" ? EM.mouseEventToLatLng(event) : EM.containerPointToLatLng(EM.mouseEventToContainerPoint(event));
-          var recipients = privateForm.visibleTo.slice();
-          if (!recipients.length) { toast("Сначала выберите хотя бы одного игрока справа.", "error"); return; }
-          var packedDescription = packMarkerDescription(privateForm.description, privateForm.design);
-          authApi().createPrivateMarker({
-            x: sn(point.lng), y: sn(H - point.lat), title: privateForm.title, description: packedDescription,
-            symbol: privateForm.symbol || "post", color: privateForm.color, caption: privateForm.caption, visibleTo: recipients
-          }).then(function () { toast("Личная метка сохранена и видна только выбранным игрокам.", "ok"); })
-            .catch(function (error) { toast(error.message || "Не удалось сохранить личную метку.", "error", 9000); });
+          placePrivateMarker(point);
         } catch (error) { toast(error.message || "Не удалось определить место на карте.", "error"); }
       }, true);
     }
@@ -1210,7 +1296,7 @@
     if (button && button.getAttribute("data-at") === "Игроки") setTimeout(function () { loadMasterDirectory(false); }, 0);
   });
 
-  document.getElementById("marker-studio-app").addEventListener("click", function (event) {
+  document.getElementById("marker-studio-app").addEventListener("click", async function (event) {
     var button = event.target.closest && event.target.closest("button");
     if (!button) return;
     var presetId = button.getAttribute("data-studio-preset");
@@ -1221,18 +1307,21 @@
     }
     var tool = button.getAttribute("data-studio-tool");
     if (tool) { studioTool = studioTool === tool ? "" : tool; renderMarkerStudio(); return; }
-    if (button.hasAttribute("data-studio-save")) {
-      var saved = saveStudioTemplate();
-      if (saved) { renderMarkerStudio(); toast("Шаблон сохранён в этом браузере.", "ok"); }
-      return;
-    }
-    if (button.hasAttribute("data-studio-use")) {
-      var chosen = saveStudioTemplate();
-      if (!chosen) return;
-      applyPrivateTemplate(chosen);
-      toast("Шаблон сохранён. Выберите игроков, затем поставьте метку на карте.", "ok", 7000);
-      location.hash = "#editor";
-      setTimeout(function () { if (typeof setT === "function") setT("priv"); }, 180);
+    if (button.hasAttribute("data-studio-save") || button.hasAttribute("data-studio-save-copy") || button.hasAttribute("data-studio-use")) {
+      if (studioTemplateBusy) return;
+      studioTemplateBusy = true;
+      var use = button.hasAttribute("data-studio-use"), original = studioState, saved;
+      try { saved = await saveStudioTemplate(button.hasAttribute("data-studio-save-copy")); }
+      finally { studioTemplateBusy = false; }
+      if (!saved) return;
+      if (use && studioState === original && location.hash === "#marker-studio") {
+        applyPrivateTemplate(saved);
+        toast("Шаблон сохранён. Выберите игроков, затем поставьте метку на карте.", "ok", 7000);
+        location.hash = "#editor";
+        setTimeout(function () { if (typeof setT === "function") setT("priv"); }, 180);
+      } else {
+        renderMarkerStudio(); toast("Шаблон сохранён в этом браузере.", "ok");
+      }
       return;
     }
     var loadId = button.getAttribute("data-studio-load");
@@ -1243,10 +1332,19 @@
     }
     var removeId = button.getAttribute("data-studio-remove");
     if (removeId) {
-      var remaining = loadCustomMarkerTemplates().filter(function (item) { return item.id !== removeId; });
-      try { localStorage.setItem(PRIVATE_DESIGNS_KEY, JSON.stringify(remaining)); }
-      catch (error) { toast("Не удалось удалить шаблон из хранилища браузера.", "error"); return; }
-      if (studioState.id === removeId) loadStudioTemplate(privatePresets[0]); else renderMarkerStudio();
+      if (studioTemplateBusy) return;
+      var expected = studioRenderedTemplates.get(removeId);
+      studioTemplateBusy = true;
+      try {
+        await removeStudioTemplate(removeId, expected);
+      } catch (error) {
+        notifyStudioTemplate(error.message || "Не удалось удалить шаблон из хранилища браузера.");
+        toast(studioTemplateNotice, "error");
+        renderMarkerStudio();
+        return;
+      } finally { studioTemplateBusy = false; }
+      if (studioState.id === removeId) loadStudioTemplate(privatePresets[0]);
+      else { notifyStudioTemplate(""); renderMarkerStudio(); }
       return;
     }
     var historyAction = button.getAttribute("data-studio-history");
@@ -1363,7 +1461,11 @@
       if (selectedTemplate) { applyPrivateTemplate(selectedTemplate); drawPrivateEditorForm(); }
     }
     if (target.matches("[data-player-recipient=private]")) {
-      privateForm.visibleTo = Array.from(document.querySelectorAll('[data-player-recipient="private"]:checked')).map(function (input) { return input.value; });
+      var owner = syncPrivateMarkerAccount(), form = target.closest("[data-private-editor-section]");
+      if (!owner || !masterDirectoryReady || !form || form.dataset.privateEditorOwner !== owner || !form.isConnected) return;
+      var available = new Set(masterUsers.map(function (player) { return player.id; }));
+      privateForm.visibleTo = Array.from(form.querySelectorAll('[data-player-recipient="private"]:checked'), function (input) { return input.value; })
+        .filter(function (uid) { return available.has(uid); });
     }
   });
 
@@ -1383,6 +1485,7 @@
   window.addEventListener("ll:private-markers", function (event) { privateMarkers = event.detail || []; drawPrivateMarkers(); if (TOOL === "priv") drawPrivateEditorForm(); });
   window.addEventListener("ll:wall-data", renderWall);
   window.addEventListener("ll:auth-state", function () {
+    syncPrivateMarkerAccount();
     var editOwner = wallEditOwner();
     wallEditDrafts.forEach(function (draft, key) { if (draft.owner !== editOwner) wallEditDrafts.delete(key); });
     if (isMasterNow()) loadMasterDirectory(false);

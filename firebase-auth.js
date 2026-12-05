@@ -955,11 +955,23 @@ const api = {
     const color = /^#[0-9a-f]{6}$/i.test(String(marker?.color || "")) ? marker.color : "#e2b94a";
     if (!inPublicMap(x,y)) throw new Error("На новых землях добавляйте метки через «Разведку». Тогда метка откроется вместе с сектором.");
     if (!visibleTo.length) throw new Error("Выберите игроков, которым будет видна метка.");
+    const description = String(marker?.description ?? "");
+    if (description.length > 1000) throw new Error("Описание метки должно содержать не больше 1000 знаков.");
+    const design = marker?.design;
+    // Studio v1 generates at most 87,238 ASCII characters (20 paths with 240 points each).
+    if (design !== undefined) {
+      if (typeof design !== "string" || design.length > 90000) throw new Error("Рисунок метки слишком большой или повреждён.");
+      if (design) {
+        let data;
+        try { data = JSON.parse(design); } catch (error) {}
+        if (data?.v !== 1 || !Array.isArray(data.shapes) || data.shapes.length > 20) throw new Error("Не удалось прочитать рисунок метки.");
+      }
+    }
     await setDoc(doc(collection(db, "privateMapMarkers")), {
       x, y, symbol: String(marker?.symbol || "post").slice(0, 32),
       title: String(marker?.title || "Личная метка").trim().slice(0, 100),
       caption: String(marker?.caption || "").trim().slice(0, 48),
-      description: String(marker?.description || "").trim().slice(0, 1000),
+      description, ...(design === undefined ? {} : { design }),
       color, visibleTo, createdBy: state.user.uid,
       createdAt: serverTimestamp(), updatedAt: serverTimestamp()
     });
