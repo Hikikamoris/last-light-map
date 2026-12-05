@@ -68,7 +68,7 @@ function economy(squad) {
     body: { append() {} }
   };
   new Function('window', 'document', 'esc', 'LLDevelopment', read('squad-economy.js'))(
-    window, document, String, { render() {}, settlements: () => [] }
+    window, document, String, { render() {}, settlements: () => [], buildings: () => [] }
   );
   return window.LLEconomy.rows(squad);
 }

@@ -1,13 +1,67 @@
 (function(){
  'use strict';
  var kinds={food:'Еда',water:'Вода',mats:'Материалы',ammo:'Патроны',meds:'Медикаменты',fuel:'Топливо',equipment:'Снаряжение'},A=function(v){return Array.isArray(v)?v:[]},E=esc;
- function rows(s){var d=s.dossier||{},n=A(s.mem).length;if(!n&&!d.rosterManaged)n=Math.max(0,Number((s.r||{}).f)||0);var settlements=LLDevelopment.settlements(s),residents=settlements.reduce(function(sum,p){return sum+Math.max(0,Number(p.population)||0)},0),consumers=Math.max(n,residents);var out=Object.keys(kinds).map(function(k){var stock=['fuel','equipment'].includes(k)?(d.stock||{})[k]:(s.r||{})[k],production=0;if(Array.isArray(d.buildings))d.buildings.forEach(function(b){production+=(Number(b[k])||0)*Math.max(1,Number(b.quantity)||1)});else production=k==='food'?((s.b||{}).farm||0)*4:k==='water'?((s.b||{}).well||0)*4:k==='mats'?((s.b||{}).shop||0)*3:0;var local=settlements.reduce(function(sum,p){return sum+(Number((p.economy||{})[k])||0)},0);return{key:k,name:kinds[k],stock:Number(stock)||0,production:production,consumption:k==='food'||k==='water'?consumers:0,adjustment:(Number((d.economy||{})[k])||0)+local}});A(d.resources).forEach(function(r,i){out.push({key:'custom:'+i,name:r.name,unit:r.unit,stock:Number(r.stock)||0,production:Number(r.production)||0,consumption:Number(r.consumption)||0,adjustment:Number(r.adjustment)||0})});out.forEach(function(r){r.balance=r.production-r.consumption+r.adjustment});return out}
- function settlementRows(s,p){var d=s.dossier||{},settlements=LLDevelopment.settlements(s),buildings=LLDevelopment.buildings(s).filter(function(b){var owner=LLDevelopment.buildingSettlement(b,settlements);return owner&&String(owner.id)===String(p.id)});return Object.keys(kinds).map(function(k){var production=buildings.reduce(function(sum,b){return sum+(Number(b[k])||0)*Math.max(1,Number(b.quantity)||1)},0),consumption=k==='food'||k==='water'?Math.max(0,Number(p.population)||0):0,adjustment=Number((p.economy||{})[k])||0;return{key:k,name:kinds[k],production:production,consumption:consumption,adjustment:adjustment,balance:production-consumption+adjustment}}).concat(A(d.resources).filter(function(r){return String(r.settlementId||'')===String(p.id)}).map(function(r){var production=Number(r.production)||0,consumption=Number(r.consumption)||0,adjustment=Number(r.adjustment)||0;return{key:'custom:'+r.name,name:r.name,production:production,consumption:consumption,adjustment:adjustment,balance:production-consumption+adjustment}}))}
+ function numeric(value){var number=Number(value);return Number.isFinite(number)?number:0}
+ // Costs are entered as decimals. Accumulate their decimal digits, not binary-float residuals.
+ function decimal(value){
+  var notation=String(numeric(value)).split('e'),parts=notation[0].split('.'),fraction=parts[1]||'';
+  return {digits:BigInt(parts[0]+fraction),scale:fraction.length-(Number(notation[1])||0)};
+ }
+ function asNumber(digits,scale){return Number(String(digits)+'e'+(-scale))}
+ function total(values){
+  if(!values.length)return 0;
+  var terms=values.map(decimal),scale=terms.reduce(function(max,t){return Math.max(max,t.scale)},terms[0].scale);
+  var sum=terms.reduce(function(acc,t){return acc+t.digits*10n**BigInt(scale-t.scale)},0n);
+  return asNumber(sum,scale);
+ }
+ function multiply(left,right){
+  var a=decimal(left),b=decimal(right);
+  return asNumber(a.digits*b.digits,a.scale+b.scale);
+ }
+ function resourceRow(row,runs){
+  row.balance=total([row.production,-row.consumption,row.adjustment]);
+  if(runs!==undefined)row.nextStock=runs?total([row.stock,row.balance]):row.stock;
+  return row;
+ }
+ function population(settlements){return total(settlements.map(function(p){return Math.max(0,numeric(p.population))}))}
+ function rosterSize(s){
+  var d=s.dossier||{},n=A(s.mem).filter(function(member){return member&&typeof member==='object'&&!Array.isArray(member)}).length;
+  return n||d.rosterManaged?n:Math.max(0,numeric((s.r||{}).f));
+ }
+ function buildingProduction(buildings,key){
+  return total(buildings.map(function(b){return multiply(b[key],Math.max(1,numeric(b.quantity)||1))}));
+ }
+ function customRow(r,i){
+  return {key:'custom:'+i,name:r.name,unit:r.unit,stock:numeric(r.stock),production:numeric(r.production),
+   consumption:numeric(r.consumption),adjustment:numeric(r.adjustment)};
+ }
+ function rows(s){
+  var d=s.dossier||{},settlements=LLDevelopment.settlements(s),buildings=LLDevelopment.buildings(s).filter(Boolean);
+  var consumers=Math.max(rosterSize(s),population(settlements)),runs=!s.npc;
+  var out=Object.keys(kinds).map(function(key){
+   var stock=['fuel','equipment'].includes(key)?(d.stock||{})[key]:(s.r||{})[key];
+   return resourceRow({key:key,name:kinds[key],stock:numeric(stock),production:buildingProduction(buildings,key),
+    consumption:key==='food'||key==='water'?consumers:0,
+    adjustment:total([numeric((d.economy||{})[key])].concat(settlements.map(function(p){return numeric((p.economy||{})[key])})))},runs);
+  });
+  A(d.resources).forEach(function(r,i){if(r)out.push(resourceRow(customRow(r,i),runs))});
+  return out;
+ }
+ function settlementRows(s,p){
+  var d=s.dossier||{},settlements=LLDevelopment.settlements(s);
+  var buildings=LLDevelopment.buildings(s).filter(function(b){var owner=b&&LLDevelopment.buildingSettlement(b,settlements);return owner&&String(owner.id)===String(p.id)});
+  var out=Object.keys(kinds).map(function(k){
+   return resourceRow({key:k,name:kinds[k],production:buildingProduction(buildings,k),
+    consumption:k==='food'||k==='water'?Math.max(0,numeric(p.population)):0,adjustment:numeric((p.economy||{})[k])});
+  });
+  A(d.resources).forEach(function(r,i){if(r&&r.settlementId!=null&&String(r.settlementId)===String(p.id))out.push(resourceRow(customRow(r,i)))});
+  return out;
+ }
  var economySelection='overall';
- function cards(values,overall){return '<div class="dev-grid">'+values.map(function(r){return '<article class="dev-entry"><h3>'+E(r.name)+'</h3><strong class="dev-balance '+(r.balance<0?'negative':'')+'">'+(r.balance>0?'+':'')+E(r.balance)+'</strong>'+(overall?'<p class="ds-caption">Общий запас: '+E(r.stock)+' '+E(r.unit||'ед.')+'</p>':'')+'<p class="ds-caption">Производство: '+r.production+' · Потребление: '+r.consumption+' · Поправка: '+r.adjustment+'</p></article>'}).join('')+'</div>'}
- function renderEconomy(s){var d=s.dossier||{},settlements=LLDevelopment.settlements(s);if(economySelection!=='overall'&&!settlements.some(function(p){return String(p.id)===economySelection}))economySelection='overall';var current=settlements.find(function(p){return String(p.id)===economySelection}),all=rows(s),local=current?settlementRows(s,current):[];return '<section class="ds-box"><div class="ds-titlebar"><h2>Баланс за ход</h2>'+(isMaster()?'<button data-economy-edit>Редактировать общую экономику</button>':'')+'</div><p class="ds-caption">Общий баланс учитывает все поселения, постройки и бойцов. Запасы общие; баланс поселения показывает его вклад за ход.</p><div class="dev-settlement-picker" role="group" aria-label="Экономика поселений"><button type="button" data-economy-view="overall" class="'+(economySelection==='overall'?'on':'')+'">Вся экономика</button>'+settlements.map(function(p){return '<button type="button" data-economy-view="'+E(p.id)+'" class="'+(current&&String(current.id)===String(p.id)?'on':'')+'">'+E(p.name)+'</button>'}).join('')+'</div>'+(current?'<h3>'+E(current.name)+'</h3><p class="ds-caption">Население: '+E(current.population==null?'не указано':current.population)+' · построек: '+LLDevelopment.buildings(s).filter(function(b){var owner=LLDevelopment.buildingSettlement(b,settlements);return owner&&String(owner.id)===String(current.id)}).length+'. Поправки поселения задаёт мастер в его карточке.</p>'+cards(local,false):((d.economyNote?'<p class="ds-detail-text">'+E(d.economyNote)+'</p>':'')+cards(all,true)+((settlements.length&&Math.max(A(s.mem).length,settlements.reduce(function(sum,p){return sum+Math.max(0,Number(p.population)||0)},0))>settlements.reduce(function(sum,p){return sum+Math.max(0,Number(p.population)||0)},0))?'<p class="ds-caption">Бойцы вне учтённого населения также потребляют еду и воду; их расход включён только в общий баланс.</p>':'')))+'</section>'}
+ function cards(values,overall){return '<div class="dev-grid">'+values.map(function(r){return '<article class="dev-entry"><h3>'+E(r.name)+'</h3><strong class="dev-balance '+(r.balance<0?'negative':'')+'">'+(r.balance>0?'+':'')+E(r.balance)+'</strong>'+(overall?'<p class="ds-caption">Общий запас: '+E(r.stock)+' '+E(r.unit||'ед.')+' · После хода: '+E(r.nextStock)+' '+E(r.unit||'ед.')+'</p>':'')+'<p class="ds-caption">Производство: '+r.production+' · Потребление: '+r.consumption+' · Поправка: '+r.adjustment+'</p></article>'}).join('')+'</div>'}
+ function renderEconomy(s){var d=s.dossier||{},settlements=LLDevelopment.settlements(s);if(economySelection!=='overall'&&!settlements.some(function(p){return String(p.id)===economySelection}))economySelection='overall';var current=settlements.find(function(p){return String(p.id)===economySelection}),all=rows(s),local=current?settlementRows(s,current):[];return '<section class="ds-box"><div class="ds-titlebar"><h2>Баланс за ход</h2>'+(isMaster()?'<button data-economy-edit>Редактировать общую экономику</button>':'')+'</div><p class="ds-caption">Общий баланс учитывает все поселения, постройки и бойцов. Запасы общие; баланс поселения показывает его вклад за ход.</p>'+(s.npc?'<p class="ds-caption">Запасы этого отряда не меняются автоматически. Приведён расчётный баланс.</p>':'')+'<div class="dev-settlement-picker" role="group" aria-label="Экономика поселений"><button type="button" data-economy-view="overall" class="'+(economySelection==='overall'?'on':'')+'">Вся экономика</button>'+settlements.map(function(p){return '<button type="button" data-economy-view="'+E(p.id)+'" class="'+(current&&String(current.id)===String(p.id)?'on':'')+'">'+E(p.name)+'</button>'}).join('')+'</div>'+(current?'<h3>'+E(current.name)+'</h3><p class="ds-caption">Население: '+E(current.population==null?'не указано':current.population)+' · построек: '+LLDevelopment.buildings(s).filter(function(b){var owner=LLDevelopment.buildingSettlement(b,settlements);return owner&&String(owner.id)===String(current.id)}).length+'. Поправки поселения задаёт мастер в его карточке.</p>'+cards(local,false):((d.economyNote?'<p class="ds-detail-text">'+E(d.economyNote)+'</p>':'')+cards(all,true)+(settlements.length&&rosterSize(s)>population(settlements)?'<p class="ds-caption">Вне учтённого населения: '+E(total([rosterSize(s),-population(settlements)]))+'. Их расход включён только в общий баланс.</p>':'')))+'</section>'}
 
- function advance(squads){return JSON.parse(JSON.stringify(squads)).map(function(s){if(s.npc)return s;s.r=s.r||{};s.dossier=s.dossier||{};rows(s).forEach(function(r){var value=r.stock+r.balance;if(r.key.startsWith('custom:'))s.dossier.resources[Number(r.key.slice(7))].stock=value;else if(['fuel','equipment'].includes(r.key)){s.dossier.stock=s.dossier.stock||{};s.dossier.stock[r.key]=value}else s.r[r.key]=value});if(s.r.food<=0||s.r.water<=0)s.mor=Math.max(0,(Number(s.mor)||0)-10);s.statsRevision=Number(s.statsRevision||0)+1;return s})}
+ function advance(squads){return JSON.parse(JSON.stringify(squads)).map(function(s){if(s.npc)return s;s.r=s.r||{};s.dossier=s.dossier||{};rows(s).forEach(function(r){var value=r.nextStock;if(r.key.startsWith('custom:'))s.dossier.resources[Number(r.key.slice(7))].stock=value;else if(['fuel','equipment'].includes(r.key)){s.dossier.stock=s.dossier.stock||{};s.dossier.stock[r.key]=value}else s.r[r.key]=value});if(s.r.food<=0||s.r.water<=0)s.mor=Math.max(0,(Number(s.mor)||0)-10);s.statsRevision=Number(s.statsRevision||0)+1;return s})}
  var base=LLDevelopment.render;LLDevelopment.render=function(s,tab){return tab==='Экономика'?renderEconomy(s):base(s,tab)};
  document.addEventListener('click',function(e){var button=e.target.closest('[data-economy-view]');if(!button)return;economySelection=button.dataset.economyView;rState()});
  window.inc=function(s){return Object.fromEntries(rows(s).map(function(r){return[r.key,r.balance]}))};
