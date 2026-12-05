@@ -652,6 +652,38 @@
 
   window.renderMarkerStudio = renderMarkerStudio;
 
+  var pendingBroadcasts = new Map();
+  function broadcastOwnerUid() {
+    return window.LLAuthState && window.LLAuthState.user && window.LLAuthState.user.uid || "";
+  }
+  function syncBroadcastPublishButton() {
+    var button = document.querySelector("[data-broadcast-composer] [data-broadcast-publish]");
+    if (!button) return;
+    var busy = pendingBroadcasts.has(broadcastOwnerUid());
+    button.disabled = busy;
+    button.textContent = busy ? "Публикую…" : "Опубликовать запись";
+    button.setAttribute("aria-busy", String(busy));
+  }
+  function clearPublishedBroadcastDraft(submission) {
+    var sameAccount = broadcastOwnerUid() === submission.owner;
+    var field = sameAccount ? document.getElementById("broadcast-text") : null;
+    var currentDraft = field && field.dataset.wallDraftKey === submission.draftKey;
+    // Do not erase edits made while the request was in flight. Use the saved
+    // key, not the account that happens to be active when the response arrives.
+    if (currentDraft && field.value !== submission.text) return;
+    if (submission.draftKey) {
+      try {
+        var raw = localStorage.getItem(submission.draftKey);
+        if (raw && JSON.parse(raw).text === submission.text) localStorage.removeItem(submission.draftKey);
+      } catch (ignore) {}
+    }
+    if (currentDraft) {
+      field.value = "";
+      var status = document.getElementById("broadcast-draft-status");
+      if (status) status.textContent = "Черновик очищен.";
+    }
+  }
+
   function renderMasterWallComposer() {
     if (!isMasterNow()) return;
     var form = document.getElementById("wall").querySelector("#wt");
@@ -659,8 +691,10 @@
     var card = form.closest(".card");
     if (!card) return;
     card.setAttribute("data-broadcast-composer", "true");
-    card.innerHTML = '<h3>Новая запись на Стену</h3><p style="color:var(--mu);margin:4px 0 10px">Выберите канал, автора и аудиторию. Игроки смогут отвечать в комментариях под записью.</p><div class="grid"><label class="fi">Канал<select id="broadcast-channel"><option>Радиопереговоры</option><option>События</option><option>Слухи</option><option>Объявления</option><option value="custom">Другое</option></select></label><label class="fi">От чьего лица<input id="broadcast-sender" maxlength="80" value="Диспетчер" placeholder="Например: Радио 7, очевидец"></label></div><label class="fi" id="broadcast-custom-channel-wrap" style="display:none">Название канала<input id="broadcast-custom-channel" maxlength="40" placeholder="Например: Связь отряда"></label><label class="fi">Кто увидит<select id="broadcast-audience"><option value="all">Все игроки</option><option value="selected">Только выбранные аккаунты</option></select></label><div id="broadcast-target-wrap" style="display:none"><b>Выберите игроков</b><div class="audience-list" data-player-picker="broadcast">Загружаю аккаунты…</div></div><textarea id="broadcast-text" rows="4" maxlength="12000" style="width:100%;margin:8px 0" placeholder="Текст радиопереговоров, события или объявления…"></textarea><div id="broadcast-draft-status" style="margin:-4px 0 8px;color:var(--mu);font-size:11px">Текст черновика сохраняется автоматически в этом браузере.</div><button class="pr" data-broadcast-publish>Опубликовать запись</button><label class="fi" style="margin-top:14px">Показать<select id="wf"><option value="all">Все записи</option><option value="Ожидает вердикта">Ожидают вердикта</option><option value="Принято">Принятые</option><option value="Отклонено">Отклонённые</option><option value="Событие">События и радиопереговоры</option></select></label>';
+    card.dataset.broadcastOwner = broadcastOwnerUid();
+    card.innerHTML = '<h3>Новая запись на Стену</h3><p style="color:var(--mu);margin:4px 0 10px">Выберите канал, автора и аудиторию. Игроки смогут отвечать в комментариях под записью.</p><div class="grid"><label class="fi">Канал<select id="broadcast-channel"><option>Радиопереговоры</option><option>События</option><option>Слухи</option><option>Объявления</option><option value="custom">Другое</option></select></label><label class="fi">От чьего лица<input id="broadcast-sender" maxlength="80" value="Диспетчер" placeholder="Например: Радио 7, очевидец"></label></div><label class="fi" id="broadcast-custom-channel-wrap" style="display:none">Название канала<input id="broadcast-custom-channel" maxlength="40" placeholder="Например: Связь отряда"></label><label class="fi">Кто увидит<select id="broadcast-audience"><option value="all">Все игроки</option><option value="selected">Только выбранные аккаунты</option></select></label><div id="broadcast-target-wrap" style="display:none"><b>Выберите игроков</b><div class="audience-list" data-player-picker="broadcast">Загружаю аккаунты…</div></div><textarea id="broadcast-text" rows="4" maxlength="12000" style="width:100%;margin:8px 0" placeholder="Текст радиопереговоров, события или объявления…"></textarea><div id="broadcast-draft-status" style="margin:-4px 0 8px;color:var(--mu);font-size:11px">Текст черновика сохраняется автоматически в этом браузере.</div><button type="button" class="pr" data-broadcast-publish>Опубликовать запись</button><label class="fi" style="margin-top:14px">Показать<select id="wf"><option value="all">Все записи</option><option value="Ожидает вердикта">Ожидают вердикта</option><option value="Принято">Принятые</option><option value="Отклонено">Отклонённые</option><option value="Событие">События и радиопереговоры</option></select></label>';
     if (window.LLWallDraft) window.LLWallDraft.bind(document.getElementById("broadcast-text"), "broadcast", "main", "broadcast-draft-status");
+    syncBroadcastPublishButton();
     var filter = document.getElementById("wf");
     if (filter) { filter.value = wf; filter.onchange = function () { wf = this.value; renderWall(); }; }
     ["broadcast-channel", "broadcast-audience", "wf"].forEach(function (id) {
@@ -778,19 +812,37 @@
       if (custom) custom.style.display = event.target.value === "custom" ? "block" : "none";
     }
   });
-  document.getElementById("wall").addEventListener("click", function (event) {
+  document.getElementById("wall").addEventListener("click", async function (event) {
     var button = event.target.closest && event.target.closest("[data-broadcast-publish]");
-    if (!button) return;
-    var selected = Array.from(document.querySelectorAll('[data-player-recipient="broadcast"]:checked')).map(function (input) { return input.value; });
-    var audience = document.getElementById("broadcast-audience").value;
-    authApi().createBroadcast({
-      channel: document.getElementById("broadcast-channel").value === "custom" ? document.getElementById("broadcast-custom-channel").value : document.getElementById("broadcast-channel").value,
-      senderName: document.getElementById("broadcast-sender").value,
+    if (!button || !isMasterNow()) return;
+    event.preventDefault();
+    var owner = broadcastOwnerUid(), card = button.closest("[data-broadcast-composer]");
+    if (!owner || !card || card.dataset.broadcastOwner !== owner || pendingBroadcasts.has(owner)) return;
+    var field = card.querySelector("#broadcast-text"), audience = card.querySelector("#broadcast-audience").value;
+    var channel = card.querySelector("#broadcast-channel").value;
+    var submission = { owner: owner, text: field.value, draftKey: field.dataset.wallDraftKey };
+    var payload = {
+      channel: channel === "custom" ? card.querySelector("#broadcast-custom-channel").value : channel,
+      senderName: card.querySelector("#broadcast-sender").value,
       audience: audience,
-      visibleTo: audience === "selected" ? selected : [],
-      text: document.getElementById("broadcast-text").value
-    }).then(function () { if (window.LLWallDraft) window.LLWallDraft.clear("broadcast", "main"); rWall(); toast("Запись опубликована.", "ok"); })
-      .catch(function (error) { toast(error.message || "Не удалось опубликовать запись.", "error", 9000); });
+      visibleTo: audience === "selected" ? Array.from(card.querySelectorAll('[data-player-recipient="broadcast"]:checked'), function (input) { return input.value; }) : [],
+      text: submission.text
+    };
+    pendingBroadcasts.set(owner, submission);
+    syncBroadcastPublishButton();
+    try {
+      await authApi().createBroadcast(payload);
+      clearPublishedBroadcastDraft(submission);
+      if (broadcastOwnerUid() === owner) {
+        if (location.hash === "#wall") renderWall();
+        toast("Запись опубликована.", "ok");
+      }
+    } catch (error) {
+      if (broadcastOwnerUid() === owner) toast(error.message || "Не удалось опубликовать запись.", "error", 9000);
+    } finally {
+      pendingBroadcasts.delete(owner);
+      syncBroadcastPublishButton();
+    }
   });
 
   document.getElementById("wall").addEventListener("click", function (event) {
@@ -1055,7 +1107,8 @@
     if (location.hash === "#marker-studio" && isMasterNow()) renderMarkerStudio();
     var composer = document.querySelector('[data-broadcast-composer="true"]');
     if (location.hash === "#wall" && isMasterNow() && !composer) renderMasterWallComposer();
-    else if (location.hash === "#wall" && !isMasterNow() && composer) { rWall(); }
+    else if (location.hash === "#wall" && composer &&
+      (!isMasterNow() || composer.dataset.broadcastOwner !== broadcastOwnerUid())) { rWall(); }
   });
   window.addEventListener("hashchange", function () {
     if (location.hash === "#wall" && isMasterNow()) setTimeout(renderMasterWallComposer, 0);

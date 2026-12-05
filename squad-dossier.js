@@ -47,7 +47,7 @@
   var d=m.dossier||{},skills=d.skills||{};
   return '<div class="ds-actions" style="margin:0 0 16px">'+button('Назад к составу','people')+(isMaster()?button('Редактировать участника','edit-member',i)+button('Удалить из состава','remove-member',i):'')+'</div>'+personIdentity(m,i)+'<div class="ds-layout"><section class="ds-box"><h2>Физическое состояние</h2>'+PHYSICAL.map(function(a){return meter(a[1],d[a[0]],'',a[2])}).join('')+'</section><section class="ds-box"><h2>Психологическое состояние</h2><div class="ds-caption">Настроение</div><p>'+e(d.mood||'Не указано')+'</p>'+meter('Уверенность',d.confidence)+ '<h3>Характер и черты</h3><div class="ds-detail-text">'+e(d.traits||'Пока не описаны')+'</div><h3>Предыстория</h3><div class="ds-detail-text">'+e(m.bio||'Пока не описана')+'</div></section><section class="ds-box"><h2>Навыки</h2>'+SKILLS.map(function(a){return meter(a[1],skills[a[0]],'',false,'skill')}).join('')+'</section><section class="ds-box"><h2>Отношения</h2>'+(arr(d.relations).length?arr(d.relations).map(function(r){return meter(r.name,r.value,r.type,false,'skill')}).join(''):empty('Отношения пока не описаны.'))+'<h3>Личная сюжетная линия</h3><div class="ds-detail-text">'+e(d.story||'Личная история ещё не задана.')+'</div></section><section class="ds-box ds-full"><h2>Экипировка · 8 слотов</h2>'+LLCharacterEquipment.render(d,i,isMaster())+(m.inv?'<h3>Личный инвентарь</h3><div class="ds-detail-text">'+e(m.inv)+'</div>':'')+'</section></div>';
  }
- function stock(s){var d=data(s),r=s.r||{},extra=d.stock||{};return '<section class="ds-box">'+title('Общие запасы','edit-stock','Изменить запасы')+'<div class="ds-stock">'+STOCK.map(function(a){return '<article><b>'+a[1]+'</b><strong>'+value(a[0]==='fuel'||a[0]==='equipment'?extra[a[0]]:r[a[0]])+'</strong><span class="ds-caption">'+a[2]+'</span></article>'}).join('')+'</div><div class="ds-note">Продовольствие и вода учитываются за ход. Топливо хранится на общем складе, техническое состояние — в карточке транспорта. Запасы обновляет мастер.</div></section>'}
+ function stock(s){var d=data(s),r=s.r||{},extra=d.stock||{};return '<section class="ds-box">'+title('Общие запасы','edit-stock','Изменить запасы')+'<div class="ds-stock">'+STOCK.map(function(a){return '<article><b>'+a[1]+'</b><strong>'+value(a[0]==='fuel'||a[0]==='equipment'?extra[a[0]]:r[a[0]])+'</strong><span class="ds-caption">'+a[2]+'</span></article>'}).join('')+'</div><div class="ds-note">Продовольствие и вода учитываются за ход. Топливо хранится на общем складе, техническое состояние — в карточке транспорта. Мастер может указывать и дробные запасы.</div></section>'}
  function filters(kind,current,options){return '<div class="ds-filters">'+Object.keys(options).map(function(k){return '<button data-ds="'+kind+'" data-filter="'+k+'" class="'+(current===k?'on':'')+'">'+e(options[k])+'</button>'}).join('')+'</div>'}
  function tasks(s){
   var all=arr(data(s).tasks),list=all.map(function(t,i){return{t:t,i:i}}).filter(function(o){return taskFilter==='all'||o.t.type===taskFilter});
@@ -79,11 +79,11 @@
  }
  rState=render;
  var dialog=document.createElement('dialog');dialog.className='ds-dialog';dialog.setAttribute('aria-labelledby','ds-edit-title');document.body.append(dialog);
- function field(label,path,type,options,required,min,max){
+ function field(label,path,type,options,required,min,max,step){
   var v=get(editor.entity,path),control;
   if(type==='select')control='<select name="'+path+'">'+Object.keys(options).map(function(k){return '<option value="'+e(k)+'" '+(String(v)===k?'selected':'')+'>'+e(options[k])+'</option>'}).join('')+'</select>';
   else if(type==='textarea')control='<textarea name="'+path+'" maxlength="5000">'+e(v)+'</textarea>';
-  else control='<input name="'+path+'" type="'+(type||'text')+'" value="'+e(v)+'" '+(type==='number'?'min="'+(min==null?-1000000:min)+'" max="'+(max==null?100:max)+'" step="1"':'maxlength="200"')+(required?' required':'')+'>';
+  else control='<input name="'+path+'" type="'+(type||'text')+'" value="'+e(v)+'" '+(type==='number'?'min="'+(min==null?-1000000:min)+'" max="'+(max==null?100:max)+'" step="'+(step==='any'?'any':'1')+'"':'maxlength="200"')+(required?' required':'')+'>';
   return '<label class="ds-field '+(type==='textarea'?'wide':'')+'">'+e(label)+control+'</label>';
  }
  function numberFields(def,prefix){return def.map(function(a){return field(a[1],prefix+a[0],'number')}).join('')}
@@ -110,7 +110,7 @@
   var content='',name={overview:'Показатели отряда',stock:'Общие запасы',member:'Участник отряда',task:'Задача',vehicle:'Транспорт',event:'Событие хроники'}[kind];
   if(kind==='overview'){
    content=field('Статус лагеря / отряда','dossier.status')+field('Местоположение','dossier.location')+field('Вместимость отряда','dossier.capacity','number',null,false,0,1000)+field('Мораль','mor','number',null,true)+numberFields(METRICS,'dossier.');
-  }else if(kind==='stock'){content=STOCK.map(function(a){return field(a[1]+' · '+a[2],a[0]==='fuel'||a[0]==='equipment'?'dossier.stock.'+a[0]:'r.'+a[0],'number',null,a[0]!=='fuel'&&a[0]!=='equipment',-100000000,100000000)}).join('');}
+  }else if(kind==='stock'){content=STOCK.map(function(a){return field(a[1]+' · '+a[2],a[0]==='fuel'||a[0]==='equipment'?'dossier.stock.'+a[0]:'r.'+a[0],'number',null,a[0]!=='fuel'&&a[0]!=='equipment',-100000000,100000000,'any')}).join('');}
   else if(kind==='member'){
    content=field('Имя и фамилия','n','text',null,true)+field('Специальность','spec')+field('Возраст','age','number',null,false,0,150)+field('Пол','sex')+numberFields(PHYSICAL,'dossier.')+field('Настроение','dossier.mood')+field('Уверенность','dossier.confidence','number')+SKILLS.map(function(a){return field(a[1],'dossier.skills.'+a[0],'number')}).join('')+field('Характер и черты','dossier.traits','textarea')+field('Предыстория','bio','textarea')+field('Личный инвентарь (прежняя запись)','inv','textarea')+field('Личная сюжетная линия','dossier.story','textarea');
   }else if(kind==='task'){
@@ -137,11 +137,12 @@
   return entity;
  }
  function collectRows(kind){return Array.from(dialog.querySelectorAll('[data-ds-row="'+kind+'"]')).map(function(r){var v={};r.querySelectorAll('[data-key]').forEach(function(el){v[el.getAttribute('data-key')]=el.type==='number'?(el.value===''?null:Number(el.value)):el.value.trim()});return v})}
- async function commit(patch,source){
+ async function commit(patch,source,removedLeader){
   if(!isMaster())throw Error('Изменять статистику может только мастер.');
   if(!worldSyncReady||!window.LLAuth||!window.LLAuth.updateSquadDossier)throw Error('Общая база ещё подключается. Попробуйте через несколько секунд.');
   if(!worldCloudExists)throw Error('Сначала опубликуйте общую карту в панели мастера.');
   var expected={};Object.keys(patch).forEach(function(k){expected[k]=source[k]===undefined?null:clone(source[k])});
+  if(removedLeader)expected.removedLeader=true;
   var result=await window.LLAuth.updateSquadDossier(source.id,patch,expected);
   var idx=D.squads.findIndex(function(q){return String(q.id)===String(source.id)});
   if(idx>=0&&Number(D.squads[idx].statsRevision||0)<=Number(result.statsRevision||0))D.squads[idx]=result;
@@ -157,7 +158,7 @@
   var entity=collect(),source=editor.source,patch={},kind=editor.kind;
   if(kind==='overview'){if(num(get(entity,'dossier.capacity'))!==null&&Number(entity.dossier.capacity)<roster(source).length){dialog.querySelector('.ds-form-error').textContent='Вместимость меньше текущего состава.';return}patch={dossier:entity.dossier,mor:entity.mor};}
   else if(kind==='stock'){patch={r:entity.r,dossier:entity.dossier||{}};}
-  else if(kind==='member'){var members=clone(roster(source));if(editor.index==null)members.push(entity);else members[editor.index]=entity;patch={mem:members};}
+  else if(kind==='member'){var members=clone(roster(source));if(editor.index==null){entity.id=uid();members.push(entity)}else members[editor.index]=entity;patch={mem:members};}
   else{var dossier=clone(data(source)),items=arr(dossier[editor.listKey]).slice();if(editor.index==null){entity.id=uid();items.push(entity)}else items[editor.index]=entity;dossier[editor.listKey]=items;patch={dossier:dossier};}
   var submit=dialog.querySelector('[type=submit]'),operation=editor,newPortrait=null;submit.disabled=true;dialog.dataset.saving='true';dialog.querySelectorAll('input,textarea,select,button').forEach(function(b){b.disabled=true});
   try{
@@ -199,9 +200,11 @@
  var confirmDialog=document.createElement('dialog');confirmDialog.className='ds-dialog';confirmDialog.setAttribute('aria-label','Удалить запись');document.body.append(confirmDialog);
  function remove(kind,index){
   if(!isMaster())return;var source=clone(squad()),key={member:'mem',task:'tasks',vehicle:'vehicles',event:'events'}[kind],record=(kind==='member'?roster(source):arr(data(source)[key]))[index];if(!record)return;
-  confirmDialog.innerHTML='<div class="ds-dialog-body"><h2>Удалить запись?</h2><p class="ds-detail-text">'+e(record.title||record.name)+'</p><p class="ds-caption">Запись исчезнет из статистики отряда.</p><div class="ds-form-error" role="status"></div></div><div class="ds-dialog-foot"><button data-cancel>Отмена</button><button class="pr" data-confirm>Удалить</button></div>';
+  var name=kind==='member'?record.n:record.title||record.name,note='Запись исчезнет из статистики отряда.';
+  if(kind==='member'&&index===0){var successor=roster(source)[1];note=successor?'Главой отряда станет '+(successor.n||'следующий участник')+'.':'В отряде не останется главы.'}
+  confirmDialog.innerHTML='<div class="ds-dialog-body"><h2>Удалить запись?</h2><p class="ds-detail-text">'+e(name)+'</p><p class="ds-caption">'+e(note)+'</p><div class="ds-form-error" role="status"></div></div><div class="ds-dialog-foot"><button data-cancel>Отмена</button><button class="pr" data-confirm>Удалить</button></div>';
   confirmDialog.querySelector('[data-cancel]').onclick=function(){confirmDialog.close()};
-  confirmDialog.querySelector('[data-confirm]').onclick=async function(){var b=this;b.disabled=true;try{var patch;if(kind==='member'){var members=clone(roster(source));members.splice(index,1);patch={mem:members};memberIndex=null}else{var d=clone(data(source));d[key].splice(index,1);patch={dossier:d}}await commit(patch,source);if(kind==='member'&&record.dossier&&record.dossier.portrait&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(record.dossier.portrait.id).catch(function(){});confirmDialog.close()}catch(er){confirmDialog.querySelector('.ds-form-error').textContent=er.message;b.disabled=false}};
+  confirmDialog.querySelector('[data-confirm]').onclick=async function(){var b=this;b.disabled=true;try{var patch;if(kind==='member'){var members=clone(roster(source));members.splice(index,1);patch={mem:members};memberIndex=null}else{var d=clone(data(source));d[key].splice(index,1);patch={dossier:d}}await commit(patch,source,kind==='member'&&index===0);if(kind==='member'&&record.dossier&&record.dossier.portrait&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(record.dossier.portrait.id).catch(function(){});confirmDialog.close()}catch(er){confirmDialog.querySelector('.ds-form-error').textContent=er.message;b.disabled=false}};
   confirmDialog.showModal();
  }
  document.getElementById('state').addEventListener('change',function(ev){if(ev.target.matches('[data-ds-select]')&&isMaster()){selected=ev.target.value;var s=squad();if(s)D.me=s.id;memberIndex=null;render()}});
