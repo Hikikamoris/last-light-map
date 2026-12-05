@@ -846,25 +846,52 @@ const api = {
     const snapshot = api.orderSnapshot(order);
     return snapshot.status === "Ожидает вердикта" && !snapshot.verdict;
   },
-  async updateWallEntry(id, kind, text, expectedOrder, reopenDecided = false) {
+  wallEditSnapshot(entry) {
+    const changed = entry?.updatedAt;
+    return {
+      text: typeof entry?.text === "string" ? entry.text : "",
+      revision: changed && Number.isInteger(changed.seconds) && Number.isInteger(changed.nanoseconds)
+        ? changed.seconds + ":" + changed.nanoseconds : null
+    };
+  },
+  async updateWallEntry(id, kind, text, expectedSnapshot, reopenDecided = false) {
     const user = state.user;
     if (!db || !user) throw new Error("Сначала войдите через Google.");
     const body = String(text || "").trim();
     if (!body) throw new Error("Текст публикации не может быть пустым.");
-    if (body.length > (kind === "order" ? 24000 : 12000)) throw new Error("Текст слишком длинный. Для приказа доступно 24 000 символов.");
+    const maxLength = kind === "order" ? 24000 : 12000;
+    if (body.length > maxLength) throw new Error("Текст слишком длинный. Доступно до " + maxLength + " символов.");
     const isMaster = ["master", "owner"].includes(state.profile?.role);
     const parent = ({ order: "orders", post: "posts", broadcast: "broadcasts" })[kind];
     if (!parent) throw new Error("Неизвестный тип записи.");
     const ref = doc(db, parent, id);
     if (kind !== "order") {
       if (!isMaster) throw new Error("Редактировать публикации может только мастер.");
-      await updateDoc(ref, { text: body, updatedAt: serverTimestamp() });
-      return;
+      if (!expectedSnapshot || typeof expectedSnapshot.text !== "string" ||
+          !(expectedSnapshot.revision === null || typeof expectedSnapshot.revision === "string")) {
+        throw new Error("Закройте редактор и откройте публикацию заново.");
+      }
+      const expected = { text: expectedSnapshot.text, revision: expectedSnapshot.revision };
+      return runTransaction(db, async tx => {
+        const snap = await tx.get(ref);
+        if (state.user?.uid !== user.uid || !["master", "owner"].includes(state.profile?.role)) {
+          throw new Error("Редактировать публикации может только мастер.");
+        }
+        if (!snap.exists()) throw new Error("Эта публикация больше недоступна. Черновик не сохранён на Стене.");
+        const actual = api.wallEditSnapshot(snap.data());
+        if (actual.text !== expected.text || actual.revision !== expected.revision) {
+          const error = new Error("Публикация уже изменилась. Ваш черновик сохранён в редакторе.");
+          error.code = "wall-edit-conflict";
+          error.latest = actual;
+          throw error;
+        }
+        if (actual.text !== body) tx.update(ref, { text: body, updatedAt: serverTimestamp() });
+      });
     }
     // Read and write in one transaction: never change an order that was
     // revised or reviewed while this editor was open.
-    if (!expectedOrder) throw new Error("Закройте редактор и откройте приказ заново.");
-    const expected = api.orderSnapshot(expectedOrder);
+    if (!expectedSnapshot) throw new Error("Закройте редактор и откройте приказ заново.");
+    const expected = api.orderSnapshot(expectedSnapshot);
     await runTransaction(db, async tx => {
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("Этот приказ больше недоступен.");

@@ -284,7 +284,7 @@
   }
   function syncCommentPreview(button) {
     var preview = button.closest(".post").querySelector(".wall-comment-preview");
-    var comments = document.getElementById("comments-" + button.dataset.cloudComments);
+    var comments = wallCommentTarget(button);
     if (preview) preview.hidden = !Number(preview.dataset.count) || !!(comments && comments.dataset.open === "true");
     button.setAttribute("aria-expanded", String(!!comments && comments.dataset.open === "true"));
   }
@@ -304,6 +304,8 @@
         }).join("");
         syncCommentPreview(button);
       }, function () { if (button.isConnected) button.textContent = "Комментарий"; }));
+      var collection = wallCommentCollection(button.dataset.collection), id = button.dataset.cloudComments;
+      if (openWallCommentKeys().has(wallCommentKey(wallCommentUid(), collection, id))) openWallComment(button, id, collection);
     });
   }
   window.addEventListener("hashchange", function () { if (location.hash !== "#wall") stopWallComments(); });
@@ -390,7 +392,9 @@
 
   function populatePlayerPickers() {
     document.querySelectorAll("[data-player-picker]").forEach(function (box) {
-      box.innerHTML = playerRowsHtml(box.getAttribute("data-player-picker"), []);
+      var picker = box.getAttribute("data-player-picker");
+      var card = picker === "broadcast" ? box.closest("[data-broadcast-composer]") : null;
+      box.innerHTML = playerRowsHtml(picker, card ? broadcastRecipients(card) : []);
     });
   }
 
@@ -664,23 +668,106 @@
     button.textContent = busy ? "Публикую…" : "Опубликовать запись";
     button.setAttribute("aria-busy", String(busy));
   }
+  var broadcastChannels = ["Радиопереговоры", "События", "Слухи", "Объявления", "custom"];
+  function uniqueRecipients(ids) {
+    return Array.from(new Set(ids)).sort();
+  }
+  function broadcastRecipients(card) {
+    try { return JSON.parse(card.dataset.broadcastRecipients || "[]"); }
+    catch (ignore) { return []; }
+  }
+  function checkedBroadcastRecipients(card) {
+    return uniqueRecipients(Array.from(card.querySelectorAll('[data-player-recipient="broadcast"]:checked'), function (input) { return input.value; }));
+  }
+  function readBroadcastForm(card) {
+    return {
+      text: card.querySelector("#broadcast-text").value,
+      channel: card.querySelector("#broadcast-channel").value,
+      customChannel: card.querySelector("#broadcast-custom-channel").value,
+      sender: card.querySelector("#broadcast-sender").value,
+      audience: card.querySelector("#broadcast-audience").value,
+      recipients: broadcastRecipients(card)
+    };
+  }
+  function decodeBroadcastDraft(raw) {
+    var data = raw ? JSON.parse(raw) : null;
+    if (!data || typeof data.text !== "string" || !Number.isFinite(data.savedAt) ||
+        Date.now() - data.savedAt >= 12 * 60 * 60 * 1000) return null;
+    var complete = data.version === 2 && broadcastChannels.includes(data.channel) &&
+      typeof data.customChannel === "string" && typeof data.sender === "string" &&
+      ["", "all", "selected"].includes(data.audience) && Array.isArray(data.recipients) &&
+      data.recipients.every(function (id) { return typeof id === "string" && !!id.trim() && id.length <= 128; });
+    if (!complete) return { legacy: true, text: data.text };
+    return {
+      text: data.text, channel: data.channel, customChannel: data.customChannel, sender: data.sender,
+      audience: data.audience, recipients: uniqueRecipients(data.recipients)
+    };
+  }
+  function sameBroadcastDraft(first, second) {
+    return first && second && first.text === second.text && first.channel === second.channel &&
+      first.customChannel === second.customChannel && first.sender === second.sender &&
+      first.audience === second.audience && JSON.stringify(first.recipients) === JSON.stringify(second.recipients);
+  }
+  function setBroadcastDraftStatus(message) {
+    var status = document.getElementById("broadcast-draft-status");
+    if (status) status.textContent = message;
+  }
+  function syncBroadcastComposerFields(card) {
+    card.querySelector("#broadcast-target-wrap").style.display = card.querySelector("#broadcast-audience").value === "selected" ? "block" : "none";
+    card.querySelector("#broadcast-custom-channel-wrap").style.display = card.querySelector("#broadcast-channel").value === "custom" ? "block" : "none";
+  }
+  function restoreBroadcastDraft(card) {
+    var field = card.querySelector("#broadcast-text"), draft = null;
+    field.dataset.wallDraftKey = wallDraftKey("broadcast", "main");
+    try {
+      var raw = localStorage.getItem(field.dataset.wallDraftKey);
+      draft = decodeBroadcastDraft(raw);
+      if (raw && !draft) localStorage.removeItem(field.dataset.wallDraftKey);
+    } catch (ignore) {}
+    card.dataset.broadcastRecipients = "[]";
+    if (draft) {
+      field.value = draft.text;
+      if (draft.legacy) {
+        card.querySelector("#broadcast-audience").value = "";
+        setBroadcastDraftStatus("Текст восстановлен. Перед публикацией заново выберите, кто увидит запись.");
+      } else {
+        card.querySelector("#broadcast-channel").value = draft.channel;
+        card.querySelector("#broadcast-custom-channel").value = draft.customChannel;
+        card.querySelector("#broadcast-sender").value = draft.sender;
+        card.querySelector("#broadcast-audience").value = draft.audience;
+        card.dataset.broadcastRecipients = JSON.stringify(draft.recipients);
+        setBroadcastDraftStatus(draft.audience ? "Черновик восстановлен автоматически." : "Выберите, кто увидит запись.");
+      }
+    }
+    syncBroadcastComposerFields(card);
+  }
+  function saveBroadcastDraft(card) {
+    if (card.dataset.broadcastOwner !== broadcastOwnerUid()) return;
+    var field = card.querySelector("#broadcast-text"), key = field.dataset.wallDraftKey;
+    try {
+      localStorage.setItem(key, JSON.stringify(Object.assign(
+        { version: 2, savedAt: Date.now() }, readBroadcastForm(card)
+      )));
+      setBroadcastDraftStatus("Черновик сохранён автоматически.");
+    } catch (ignore) {
+      setBroadcastDraftStatus("Не удалось сохранить черновик в этом браузере.");
+    }
+  }
   function clearPublishedBroadcastDraft(submission) {
-    var sameAccount = broadcastOwnerUid() === submission.owner;
-    var field = sameAccount ? document.getElementById("broadcast-text") : null;
+    var card = broadcastOwnerUid() === submission.owner ? document.querySelector("[data-broadcast-composer]") : null;
+    var field = card && card.querySelector("#broadcast-text");
     var currentDraft = field && field.dataset.wallDraftKey === submission.draftKey;
-    // Do not erase edits made while the request was in flight. Use the saved
-    // key, not the account that happens to be active when the response arrives.
-    if (currentDraft && field.value !== submission.text) return;
+    // Keep all edits made after the click, not just changes to the text.
+    if (currentDraft && !sameBroadcastDraft(readBroadcastForm(card), submission.draft)) return;
     if (submission.draftKey) {
       try {
-        var raw = localStorage.getItem(submission.draftKey);
-        if (raw && JSON.parse(raw).text === submission.text) localStorage.removeItem(submission.draftKey);
+        var saved = decodeBroadcastDraft(localStorage.getItem(submission.draftKey));
+        if (sameBroadcastDraft(saved, submission.draft)) localStorage.removeItem(submission.draftKey);
       } catch (ignore) {}
     }
     if (currentDraft) {
       field.value = "";
-      var status = document.getElementById("broadcast-draft-status");
-      if (status) status.textContent = "Черновик очищен.";
+      setBroadcastDraftStatus("Черновик очищен.");
     }
   }
 
@@ -692,8 +779,8 @@
     if (!card) return;
     card.setAttribute("data-broadcast-composer", "true");
     card.dataset.broadcastOwner = broadcastOwnerUid();
-    card.innerHTML = '<h3>Новая запись на Стену</h3><p style="color:var(--mu);margin:4px 0 10px">Выберите канал, автора и аудиторию. Игроки смогут отвечать в комментариях под записью.</p><div class="grid"><label class="fi">Канал<select id="broadcast-channel"><option>Радиопереговоры</option><option>События</option><option>Слухи</option><option>Объявления</option><option value="custom">Другое</option></select></label><label class="fi">От чьего лица<input id="broadcast-sender" maxlength="80" value="Диспетчер" placeholder="Например: Радио 7, очевидец"></label></div><label class="fi" id="broadcast-custom-channel-wrap" style="display:none">Название канала<input id="broadcast-custom-channel" maxlength="40" placeholder="Например: Связь отряда"></label><label class="fi">Кто увидит<select id="broadcast-audience"><option value="all">Все игроки</option><option value="selected">Только выбранные аккаунты</option></select></label><div id="broadcast-target-wrap" style="display:none"><b>Выберите игроков</b><div class="audience-list" data-player-picker="broadcast">Загружаю аккаунты…</div></div><textarea id="broadcast-text" rows="4" maxlength="12000" style="width:100%;margin:8px 0" placeholder="Текст радиопереговоров, события или объявления…"></textarea><div id="broadcast-draft-status" style="margin:-4px 0 8px;color:var(--mu);font-size:11px">Текст черновика сохраняется автоматически в этом браузере.</div><button type="button" class="pr" data-broadcast-publish>Опубликовать запись</button><label class="fi" style="margin-top:14px">Показать<select id="wf"><option value="all">Все записи</option><option value="Ожидает вердикта">Ожидают вердикта</option><option value="Принято">Принятые</option><option value="Отклонено">Отклонённые</option><option value="Событие">События и радиопереговоры</option></select></label>';
-    if (window.LLWallDraft) window.LLWallDraft.bind(document.getElementById("broadcast-text"), "broadcast", "main", "broadcast-draft-status");
+    card.innerHTML = '<h3>Новая запись на Стену</h3><p style="color:var(--mu);margin:4px 0 10px">Выберите канал, автора и аудиторию. Игроки смогут отвечать в комментариях под записью.</p><div class="grid"><label class="fi">Канал<select id="broadcast-channel"><option>Радиопереговоры</option><option>События</option><option>Слухи</option><option>Объявления</option><option value="custom">Другое</option></select></label><label class="fi">От чьего лица<input id="broadcast-sender" maxlength="80" value="Диспетчер" placeholder="Например: Радио 7, очевидец"></label></div><label class="fi" id="broadcast-custom-channel-wrap" style="display:none">Название канала<input id="broadcast-custom-channel" maxlength="40" placeholder="Например: Связь отряда"></label><label class="fi">Кто увидит<select id="broadcast-audience"><option value="">Выберите аудиторию</option><option value="all" selected>Все игроки</option><option value="selected">Только выбранные аккаунты</option></select></label><div id="broadcast-target-wrap" style="display:none"><b>Выберите игроков</b><div class="audience-list" data-player-picker="broadcast">Загружаю аккаунты…</div></div><textarea id="broadcast-text" rows="4" maxlength="12000" style="width:100%;margin:8px 0" placeholder="Текст радиопереговоров, события или объявления…"></textarea><div id="broadcast-draft-status" style="margin:-4px 0 8px;color:var(--mu);font-size:11px">Текст черновика сохраняется автоматически в этом браузере.</div><button type="button" class="pr" data-broadcast-publish>Опубликовать запись</button><label class="fi" style="margin-top:14px">Показать<select id="wf"><option value="all">Все записи</option><option value="Ожидает вердикта">Ожидают вердикта</option><option value="Принято">Принятые</option><option value="Отклонено">Отклонённые</option><option value="Событие">События и радиопереговоры</option></select></label>';
+    restoreBroadcastDraft(card);
     syncBroadcastPublishButton();
     var filter = document.getElementById("wf");
     if (filter) { filter.value = wf; filter.onchange = function () { wf = this.value; renderWall(); }; }
@@ -704,12 +791,42 @@
     loadMasterDirectory(false);
   }
 
+  var wallEditDrafts = new Map();
+  function wallEditOwner() {
+    return isMasterNow() && window.LLAuthState && window.LLAuthState.user ? window.LLAuthState.user.uid : "";
+  }
+  function wallEditKey(owner, kind, id) { return JSON.stringify([owner, kind, id]); }
+  function wallEditForm(draft, missing) {
+    var id = esc(draft.id), kind = esc(draft.kind), tag = ' data-wall-kind="' + kind + '"';
+    var message = missing ? "Запись сейчас недоступна. Текст можно скопировать из черновика." : draft.message || "";
+    return '<div data-wall-edit-form style="width:100%;margin-top:6px"><textarea aria-label="Текст публикации" data-wall-text="' + id + '"' + tag +
+      ' rows="4" maxlength="12000" style="width:100%"' + (draft.busy ? ' readonly' : '') + '>\n' + esc(draft.text) + '</textarea>' +
+      (message ? '<p role="status" style="white-space:pre-wrap">' + esc(message) + '</p>' : '') +
+      (!missing && draft.latest ? '<details open><summary>Текущий текст на Стене</summary><p style="white-space:pre-wrap">' + esc(draft.latest.text) +
+        '</p></details><button type="button" data-wall-rebase="' + id + '"' + tag + '>Продолжить с учётом этой версии</button>' : '') +
+      '<div style="display:flex;gap:6px;margin-top:6px">' +
+      (!missing ? '<button type="button" class="pr" data-wall-save="' + id + '"' + tag + (draft.busy || draft.latest ? ' disabled' : '') +
+        '>' + (draft.busy ? 'Сохраняю…' : 'Сохранить') + '</button>' : '') +
+      '<button type="button" data-wall-cancel="' + id + '"' + tag + (draft.busy ? ' disabled' : '') + '>Отмена</button></div></div>';
+  }
+  function focusWallEdit(box, kind, id, selection) {
+    var field = Array.from(box.querySelectorAll("[data-wall-text]")).find(function (el) {
+      return el.getAttribute("data-wall-text") === id && el.getAttribute("data-wall-kind") === kind;
+    });
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    if (selection) field.setSelectionRange(selection.start, selection.end, selection.direction);
+  }
+
   function renderWall() {
     stopWallComments();
     var box = document.getElementById("cloud-wall");
     if (!box) return;
     if (!window.LLAuthState || !window.LLAuthState.configured) { box.textContent = "Общие записи стены появятся после подключения Firebase."; return; }
     var entries = authApi() && authApi().wallEntries ? authApi().wallEntries() : [];
+    var owner = wallEditOwner();
+    var activeEdit = box.contains(document.activeElement) && document.activeElement.matches("[data-wall-text]") ? document.activeElement : null;
+    var activeSelection = activeEdit && { start: activeEdit.selectionStart, end: activeEdit.selectionEnd, direction: activeEdit.selectionDirection };
     var channelFilter = document.getElementById("wall-channel-filter");
     if (channelFilter) {
       var selectedChannel = wallChannel;
@@ -720,11 +837,13 @@
       decorateChannelFilter(channelFilter);
     }
     entries = entries.filter(window.playerWallEntryVisible);
+    var unlistedEdits = "";
+    if (owner) wallEditDrafts.forEach(function (draft) {
+      if (draft.owner === owner && !entries.some(function (p) { return p.kind === draft.kind && p.id === draft.id; })) {
+        unlistedEdits += '<div class="card"><h3>Несохранённый текст публикации</h3>' + wallEditForm(draft, true) + '</div>';
+      }
+    });
     if (wallChannel !== "all") entries = entries.filter(function (p) { return p.kind === "broadcast" && (p.channel || "События") === wallChannel; });
-    if (!entries.length) {
-      var emptyText = "Публикаций в выбранном канале пока нет.";
-      box.innerHTML = '<div class="card" style="color:var(--mu)">' + emptyText + '</div>'; return;
-    }
     box.innerHTML = entries.map(function (p) {
       var status = p.status || "Опубликовано";
       var broadcast = p.kind === "broadcast";
@@ -737,10 +856,11 @@
       var canManagePost = isMasterNow() || (p.kind === "order" && wallUid && p.authorUid === wallUid);
       var canEdit = canManagePost && (p.kind !== "order" || isMasterNow() || authApi().isOrderPending(p));
       if (canManagePost) {
+        var draft = owner && wallEditDrafts.get(wallEditKey(owner, p.kind, p.id));
         html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
-          (canEdit ? '<button data-wall-edit="' + esc(p.id) + '">Изменить</button>' : "") +
+          (canEdit ? '<button data-wall-edit="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Изменить</button>' : "") +
           '<button data-wall-delete="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Удалить</button>' +
-          (p.kind === "order" ? "" : '<div id="wall-edit-form-' + esc(p.id) + '" hidden style="width:100%;margin-top:6px"><textarea data-wall-text="' + esc(p.id) + '" rows="4" maxlength="12000" style="width:100%">' + esc(p.text || "") + '</textarea><div style="display:flex;gap:6px;margin-top:6px"><button class="pr" data-wall-save="' + esc(p.id) + '" data-wall-kind="' + esc(p.kind) + '">Сохранить</button><button data-wall-cancel="' + esc(p.id) + '">Отмена</button></div></div>') + '</div>';
+          (draft ? wallEditForm(draft, false) : "") + '</div>';
       }
       if (broadcast || p.kind === "post") {
         html += '<div class="rx">' + '<button data-cloud-comments="' + esc(p.id) + '" data-collection="' + (broadcast ? "broadcasts" : "posts") + '" style="color:var(--mu)">Комментарий</button></div><div id="comments-' + esc(p.id) + '"></div>';
@@ -748,7 +868,8 @@
       if (isMasterNow() && p.kind === "order" && authApi().isOrderPending(p)) html += '<div style="margin-top:10px"><button class="pr" data-article-verdict="' + esc(p.id) + '">Написать вердикт</button></div>';
       if (p.verdict) html += '<div class="vd">' + (window.LLArticles ? window.LLArticles.render(p.verdict) : esc(p.verdict)) + '</div>';
       return html + "</div>";
-    }).join("");
+    }).join("") + unlistedEdits + (entries.length ? "" : '<div class="card" style="color:var(--mu)">Публикаций в выбранном канале пока нет.</div>');
+    if (activeEdit) focusWallEdit(box, activeEdit.getAttribute("data-wall-kind"), activeEdit.getAttribute("data-wall-text"), activeSelection);
     if (location.hash === "#wall") watchVisibleComments(box);
     if (window.LLWallDraft) entries.forEach(function (p) { var verdict = document.getElementById("wall-verdict-" + p.id); if (verdict) window.LLWallDraft.bind(verdict, "wall-verdict", p.id); });
   }
@@ -802,31 +923,49 @@
     drawPrivateMarkers();
   };
 
-  document.getElementById("wall").addEventListener("change", function (event) {
-    if (event.target.id === "broadcast-audience") {
-      var wrap = document.getElementById("broadcast-target-wrap");
-      if (wrap) wrap.style.display = event.target.value === "selected" ? "block" : "none";
-    }
-    if (event.target.id === "broadcast-channel") {
-      var custom = document.getElementById("broadcast-custom-channel-wrap");
-      if (custom) custom.style.display = event.target.value === "custom" ? "block" : "none";
-    }
-  });
+  function trackBroadcastDraft(event) {
+    var target = event.target;
+    var card = target.closest && target.closest("[data-broadcast-composer]");
+    if (!card || card.dataset.broadcastOwner !== broadcastOwnerUid()) return;
+    var recipient = target.matches('[data-player-recipient="broadcast"]');
+    var selector = target.id === "broadcast-audience" || target.id === "broadcast-channel";
+    if (recipient || selector) {
+      if (event.type !== "change") return;
+    } else if (event.type !== "input" || !["broadcast-sender", "broadcast-custom-channel", "broadcast-text"].includes(target.id)) return;
+    if (recipient) card.dataset.broadcastRecipients = JSON.stringify(checkedBroadcastRecipients(card));
+    if (selector) syncBroadcastComposerFields(card);
+    saveBroadcastDraft(card);
+  }
+  document.getElementById("wall").addEventListener("input", trackBroadcastDraft);
+  document.getElementById("wall").addEventListener("change", trackBroadcastDraft);
   document.getElementById("wall").addEventListener("click", async function (event) {
     var button = event.target.closest && event.target.closest("[data-broadcast-publish]");
     if (!button || !isMasterNow()) return;
     event.preventDefault();
     var owner = broadcastOwnerUid(), card = button.closest("[data-broadcast-composer]");
     if (!owner || !card || card.dataset.broadcastOwner !== owner || pendingBroadcasts.has(owner)) return;
-    var field = card.querySelector("#broadcast-text"), audience = card.querySelector("#broadcast-audience").value;
-    var channel = card.querySelector("#broadcast-channel").value;
-    var submission = { owner: owner, text: field.value, draftKey: field.dataset.wallDraftKey };
+    var field = card.querySelector("#broadcast-text"), draft = readBroadcastForm(card);
+    var channel = draft.channel === "custom" ? draft.customChannel.trim() : draft.channel;
+    if (!["all", "selected"].includes(draft.audience)) {
+      toast("Выберите, кто увидит запись.", "error");
+      return;
+    }
+    if (!channel) { toast("Укажите название канала.", "error"); return; }
+    if (draft.audience === "selected") {
+      var checked = checkedBroadcastRecipients(card);
+      if (!draft.recipients.length || draft.recipients.length > 100 ||
+          JSON.stringify(checked) !== JSON.stringify(draft.recipients)) {
+        toast("Проверьте получателей: дождитесь загрузки списка и выберите от 1 до 100 игроков.", "error");
+        return;
+      }
+    }
+    // Snapshot metadata even if the browser autofilled a field without an input event.
+    saveBroadcastDraft(card);
+    var submission = { owner: owner, draft: draft, draftKey: field.dataset.wallDraftKey };
     var payload = {
-      channel: channel === "custom" ? card.querySelector("#broadcast-custom-channel").value : channel,
-      senderName: card.querySelector("#broadcast-sender").value,
-      audience: audience,
-      visibleTo: audience === "selected" ? Array.from(card.querySelectorAll('[data-player-recipient="broadcast"]:checked'), function (input) { return input.value; }) : [],
-      text: submission.text
+      channel: channel, senderName: draft.sender, audience: draft.audience,
+      visibleTo: draft.audience === "selected" ? draft.recipients : [],
+      text: draft.text
     };
     pendingBroadcasts.set(owner, submission);
     syncBroadcastPublishButton();
@@ -845,28 +984,72 @@
     }
   });
 
+  document.getElementById("wall").addEventListener("input", function (event) {
+    var field = event.target;
+    if (!field.matches("[data-wall-text]")) return;
+    var draft = wallEditDrafts.get(wallEditKey(wallEditOwner(), field.getAttribute("data-wall-kind"), field.getAttribute("data-wall-text")));
+    if (draft && !draft.busy) draft.text = field.value;
+  });
   document.getElementById("wall").addEventListener("click", function (event) {
     var target = event.target;
     var editButton = target.closest && target.closest("[data-wall-edit]");
     var saveButton = target.closest && target.closest("[data-wall-save]");
     var cancelButton = target.closest && target.closest("[data-wall-cancel]");
+    var rebaseButton = target.closest && target.closest("[data-wall-rebase]");
     var deleteButton = target.closest && target.closest("[data-wall-delete]");
     if (editButton) {
-      var entry = authApi().wallEntries().find(function (item) { return item.id === editButton.getAttribute("data-wall-edit"); });
+      var editId = editButton.getAttribute("data-wall-edit"), editKind = editButton.getAttribute("data-wall-kind");
+      var entry = authApi().wallEntries().find(function (item) { return item.id === editId && item.kind === editKind; });
       if (entry && entry.kind === "order" && window.LLArticles) { window.LLArticles.edit(entry); return; }
-      var editId = editButton.getAttribute("data-wall-edit"), form = document.getElementById("wall-edit-form-" + editId);
-      if (form) { form.hidden = false; var field = form.querySelector("textarea"); if (field) field.focus(); }
+      var owner = wallEditOwner();
+      if (!entry || !owner || (editKind !== "post" && editKind !== "broadcast")) return;
+      var key = wallEditKey(owner, editKind, editId);
+      if (!wallEditDrafts.has(key)) {
+        var base = authApi().wallEditSnapshot(entry);
+        wallEditDrafts.set(key, { owner: owner, kind: editKind, id: editId, base: base, text: base.text });
+        renderWall();
+      }
+      focusWallEdit(document.getElementById("cloud-wall"), editKind, editId);
       return;
     }
     if (cancelButton) {
-      var cancelForm = document.getElementById("wall-edit-form-" + cancelButton.getAttribute("data-wall-cancel"));
-      if (cancelForm) cancelForm.hidden = true;
+      var cancelKey = wallEditKey(wallEditOwner(), cancelButton.getAttribute("data-wall-kind"), cancelButton.getAttribute("data-wall-cancel"));
+      var cancelDraft = wallEditDrafts.get(cancelKey);
+      if (cancelDraft && !cancelDraft.busy) { wallEditDrafts.delete(cancelKey); renderWall(); }
+      return;
+    }
+    if (rebaseButton) {
+      var rebaseKind = rebaseButton.getAttribute("data-wall-kind"), rebaseId = rebaseButton.getAttribute("data-wall-rebase");
+      var rebaseDraft = wallEditDrafts.get(wallEditKey(wallEditOwner(), rebaseKind, rebaseId));
+      if (rebaseDraft && !rebaseDraft.busy && rebaseDraft.latest) {
+        rebaseDraft.base = rebaseDraft.latest;
+        rebaseDraft.latest = null;
+        rebaseDraft.message = "Черновик не изменён. Внесите нужные правки и нажмите «Сохранить».";
+        renderWall();
+        focusWallEdit(document.getElementById("cloud-wall"), rebaseKind, rebaseId);
+      }
       return;
     }
     if (saveButton) {
-      var saveId = saveButton.getAttribute("data-wall-save"), saveForm = document.getElementById("wall-edit-form-" + saveId), saveField = saveForm && saveForm.querySelector("textarea");
-      if (!saveField) return;
-      authApi().updateWallEntry(saveId, saveButton.getAttribute("data-wall-kind"), saveField.value).then(function () { toast("Пост обновлён.", "ok"); }).catch(function (error) { toast(error.message || "Не удалось изменить пост.", "error"); });
+      var saveId = saveButton.getAttribute("data-wall-save"), saveKind = saveButton.getAttribute("data-wall-kind"), saveOwner = wallEditOwner();
+      var saveKey = wallEditKey(saveOwner, saveKind, saveId), saveDraft = wallEditDrafts.get(saveKey);
+      var saveForm = saveButton.closest("[data-wall-edit-form]"), saveField = saveForm && saveForm.querySelector("textarea");
+      if (!saveDraft || !saveField || !saveOwner || saveDraft.busy || saveDraft.latest) return;
+      saveDraft.text = saveField.value;
+      saveDraft.busy = true;
+      saveDraft.message = "";
+      renderWall();
+      authApi().updateWallEntry(saveId, saveKind, saveDraft.text, saveDraft.base).then(function () {
+        if (wallEditDrafts.get(saveKey) !== saveDraft) return;
+        wallEditDrafts.delete(saveKey);
+        if (wallEditOwner() === saveOwner) { renderWall(); toast("Пост обновлён.", "ok"); }
+      }).catch(function (error) {
+        if (wallEditDrafts.get(saveKey) !== saveDraft) return;
+        saveDraft.busy = false;
+        saveDraft.message = error.message || "Не удалось изменить пост. Черновик сохранён.";
+        if (error.code === "wall-edit-conflict" && error.latest) saveDraft.latest = error.latest;
+        if (wallEditOwner() === saveOwner) renderWall();
+      });
       return;
     }
     if (deleteButton) {
@@ -876,36 +1059,137 @@
     }
   });
 
-  function refreshWallComments(id, target, collectionName) {
-    var revision = String(Number(target.dataset.revision || 0) + 1);
-    target.dataset.revision = revision;
-    authApi().listComments(id, collectionName).then(function (rows) {
-      if (!target.isConnected || target.dataset.open !== "true" || target.dataset.revision !== revision) return;
-      target.innerHTML = rows.map(function (comment) {
-        return '<div class="row"><span><b>' + esc(comment.displayName || "Игрок") + '</b> ' + esc(comment.text || "") + "</span></div>";
-      }).join("") + '<input id="comment-input-' + esc(id) + '" placeholder="Ответить…" style="width:calc(100% - 110px);margin-top:8px"><button data-cloud-comment-send="' + esc(id) + '" data-collection="' + collectionName + '">Отправить</button>';
-      if (window.LLWallDraft) window.LLWallDraft.bind(document.getElementById("comment-input-" + id), "comment", id);
-    }).catch(function (error) { if (target.isConnected && target.dataset.open === "true" && target.dataset.revision === revision) target.textContent = error.message || "Не удалось загрузить ответы."; });
+  var wallCommentPending = new Map(), wallCommentFallback = new Map(), wallCommentOpen = new Set(), wallCommentViewUid = null;
+  function wallCommentUid() {
+    var user = window.LLAuthState && window.LLAuthState.user;
+    return user && user.uid ? String(user.uid) : "";
   }
-  document.getElementById("wall").addEventListener("click", function (event) {
+  function wallCommentCollection(value) { return value === "broadcasts" ? "broadcasts" : "posts"; }
+  function wallCommentKey(uid, collection, id) {
+    return "lastlight_wall_comment_v2:" + [uid, collection, id].map(encodeURIComponent).join(":");
+  }
+  function openWallCommentKeys() {
+    var uid = wallCommentUid();
+    if (wallCommentViewUid !== uid) { wallCommentViewUid = uid; wallCommentOpen.clear(); wallCommentFallback.clear(); }
+    return wallCommentOpen;
+  }
+  function wallCommentTarget(button) {
+    var card = button && button.closest(".post");
+    return card && card.querySelector('div[id^="comments-"]');
+  }
+  function wallCommentDraft(key) {
+    if (wallCommentFallback.has(key)) return wallCommentFallback.get(key);
+    try {
+      var record = JSON.parse(localStorage.getItem(key) || "null");
+      return record && typeof record.text === "string" && typeof record.token === "string" &&
+        Date.now() - record.savedAt < 12 * 60 * 60 * 1000 ? record : null;
+    } catch (error) { return null; }
+  }
+  function writeWallCommentDraft(key, record) {
+    try {
+      if (record) localStorage.setItem(key, JSON.stringify(record));
+      else localStorage.removeItem(key);
+      wallCommentFallback.delete(key);
+    } catch (error) { wallCommentFallback.set(key, record); }
+  }
+  function clearSentWallCommentDraft(key, token, original) {
+    var record = wallCommentDraft(key);
+    if (record && record.token === token && record.text === original) writeWallCommentDraft(key, null);
+  }
+  function syncWallCommentSend(target, key, uid) {
+    var button = target && target.querySelector("[data-cloud-comment-send]");
+    if (button) button.disabled = !uid || wallCommentPending.has(key);
+  }
+  function currentWallCommentTarget(uid, collection, id) {
+    if (wallCommentUid() !== uid) return null;
+    return Array.from(document.getElementById("wall").querySelectorAll("[data-cloud-comments]")).reduce(function (found, button) {
+      return found || (button.dataset.cloudComments === id && wallCommentCollection(button.dataset.collection) === collection ? wallCommentTarget(button) : null);
+    }, null);
+  }
+  function openWallComment(button, id, collection) {
+    var target = wallCommentTarget(button);
+    if (!target) return;
+    target.dataset.open = "true"; target.dataset.commentOwner = wallCommentUid(); syncCommentPreview(button);
+    target.innerHTML = '<div style="color:var(--mu);padding:8px">Загружаю ответы…</div>';
+    refreshWallComments(id, target, collection);
+  }
+  function refreshWallComments(id, target, collection) {
+    var uid = wallCommentUid(), api = authApi();
+    if (!target || !api || !api.listComments) return;
+    var revision = String(Number(target.dataset.revision || 0) + 1), key = wallCommentKey(uid, collection, id);
+    target.dataset.revision = revision;
+    function isCurrent() {
+      return wallCommentUid() === uid && target.isConnected && target.dataset.open === "true" && target.dataset.revision === revision;
+    }
+    api.listComments(id, collection).then(function (rows) {
+      if (!isCurrent()) return;
+      var results = target.querySelector("[data-wall-comment-results]");
+      if (!results) {
+        target.innerHTML = '<div data-wall-comment-results></div>' +
+          (uid ? '<input id="comment-input-' + esc(id) + '" data-wall-comment-input placeholder="Ответить…" style="width:calc(100% - 110px);margin-top:8px"><button data-cloud-comment-send="' + esc(id) + '" data-collection="' + collection + '">Отправить</button>' : "");
+        results = target.querySelector("[data-wall-comment-results]");
+        var input = target.querySelector("[data-wall-comment-input]");
+        if (input) {
+          var record = wallCommentDraft(key);
+          if (record) { input.value = record.text; input.dataset.commentDraftToken = record.token; }
+          input.addEventListener("input", function () {
+            if (wallCommentUid() !== uid) return;
+            var token = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+            input.dataset.commentDraftToken = token;
+            writeWallCommentDraft(key, input.value.trim() ? { text: input.value, token: token, savedAt: Date.now() } : null);
+          });
+        }
+      }
+      results.innerHTML = rows.map(function (comment) {
+        return '<div class="row"><span><b>' + esc(comment.displayName || "Игрок") + '</b> ' + esc(comment.text || "") + "</span></div>";
+      }).join("");
+      syncWallCommentSend(target, key, uid);
+    }).catch(function (error) {
+      if (!isCurrent()) return;
+      var results = target.querySelector("[data-wall-comment-results]") || target;
+      results.textContent = error.message || "Не удалось загрузить ответы.";
+    });
+  }
+  document.getElementById("wall").addEventListener("click", async function (event) {
     var commentButton = event.target.closest && event.target.closest('[data-cloud-comments]');
     var sendButton = event.target.closest && event.target.closest('[data-cloud-comment-send]');
     if (!commentButton && !sendButton) return;
     event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
+    var uid = wallCommentUid(), open = openWallCommentKeys();
     if (commentButton) {
-      var id = commentButton.getAttribute("data-cloud-comments"), target = document.getElementById("comments-" + id);
+      var id = commentButton.dataset.cloudComments, target = wallCommentTarget(commentButton);
       if (!target) return;
+      var collection = wallCommentCollection(commentButton.dataset.collection), openKey = wallCommentKey(uid, collection, id);
       if (target.dataset.open === "true") {
-        target.dataset.open = "false"; target.dataset.revision = String(Number(target.dataset.revision || 0) + 1);
+        open.delete(openKey); target.dataset.open = "false"; target.dataset.revision = String(Number(target.dataset.revision || 0) + 1);
         target.innerHTML = ""; syncCommentPreview(commentButton); return;
       }
-      target.dataset.open = "true"; syncCommentPreview(commentButton);
-      target.innerHTML = '<div style="color:var(--mu);padding:8px">Загружаю ответы…</div>';
-      refreshWallComments(id, target, commentButton.dataset.collection || "posts");
+      open.add(openKey); openWallComment(commentButton, id, collection);
       return;
     }
-    var sendId = sendButton.getAttribute("data-cloud-comment-send"), input = document.getElementById("comment-input-" + sendId), commentTarget = document.getElementById("comments-" + sendId);
-    authApi().addComment(sendId, input ? input.value : "", sendButton.dataset.collection || "posts").then(function () { if (window.LLWallDraft) window.LLWallDraft.clear("comment", sendId); refreshWallComments(sendId, commentTarget, sendButton.dataset.collection || "posts"); }).catch(function (error) { toast(error.message || "Не удалось отправить ответ.", "error"); });
+    var sendId = sendButton.dataset.cloudCommentSend, sendCollection = wallCommentCollection(sendButton.dataset.collection),
+      sendTarget = wallCommentTarget(sendButton), input = sendTarget && sendTarget.querySelector("[data-wall-comment-input]"),
+      sendKey = wallCommentKey(uid, sendCollection, sendId), api = authApi();
+    if (!uid || !sendTarget || sendTarget.dataset.commentOwner !== uid || !input || !input.value.trim() || !api || !api.addComment || wallCommentPending.has(sendKey)) return;
+    var original = input.value, token = input.dataset.commentDraftToken || "";
+    wallCommentPending.set(sendKey, true); syncWallCommentSend(sendTarget, sendKey, uid);
+    try {
+      await api.addComment(sendId, original.trim(), sendCollection);
+      clearSentWallCommentDraft(sendKey, token, original);
+      var current = currentWallCommentTarget(uid, sendCollection, sendId);
+      if (current && current.dataset.open === "true") {
+        var currentInput = current.querySelector("[data-wall-comment-input]");
+        if (currentInput && currentInput.value === original && (currentInput.dataset.commentDraftToken || "") === token) {
+          currentInput.value = ""; delete currentInput.dataset.commentDraftToken;
+        }
+        refreshWallComments(sendId, current, sendCollection);
+      }
+    } catch (error) {
+      if (wallCommentUid() === uid) toast(error.message || "Не удалось отправить ответ.", "error");
+    } finally {
+      wallCommentPending.delete(sendKey);
+      syncWallCommentSend(currentWallCommentTarget(uid, sendCollection, sendId), sendKey, uid);
+    }
   }, true);
 
   document.getElementById("adm").addEventListener("click", function (event) {
@@ -1081,9 +1365,6 @@
     if (target.matches("[data-player-recipient=private]")) {
       privateForm.visibleTo = Array.from(document.querySelectorAll('[data-player-recipient="private"]:checked')).map(function (input) { return input.value; });
     }
-    if (target.matches("[data-player-recipient=broadcast]")) {
-      target.checked = target.checked;
-    }
   });
 
   document.addEventListener("click", function (event) {
@@ -1102,6 +1383,8 @@
   window.addEventListener("ll:private-markers", function (event) { privateMarkers = event.detail || []; drawPrivateMarkers(); if (TOOL === "priv") drawPrivateEditorForm(); });
   window.addEventListener("ll:wall-data", renderWall);
   window.addEventListener("ll:auth-state", function () {
+    var editOwner = wallEditOwner();
+    wallEditDrafts.forEach(function (draft, key) { if (draft.owner !== editOwner) wallEditDrafts.delete(key); });
     if (isMasterNow()) loadMasterDirectory(false);
     renderPrivateLegend();
     if (location.hash === "#marker-studio" && isMasterNow()) renderMarkerStudio();
