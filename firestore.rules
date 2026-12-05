@@ -82,9 +82,15 @@ service cloud.firestore {
       allow delete: if isMaster();
     }
 
+    function isTurnArchiveDocument(document) {
+      return document in ['turnSaves', 'turnUndo'] || document.matches('turnSave_.*');
+    }
+
     match /public/{document} {
-      allow read: if true;
-      allow write: if isMaster();
+      // Public pages use individual document reads. Collection queries could
+      // otherwise expose snapshots of the entire world to non-masters.
+      allow get: if !isTurnArchiveDocument(document) || isMaster();
+      allow list, write: if isMaster();
     }
 
     match /posts/{postId} {

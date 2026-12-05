@@ -78,7 +78,9 @@ function watchGameClock() {
 
 function watchWorld() {
   if (stopWorld) stopWorld();
-  stopWorld = onSnapshot(doc(db, "public", "world"), (snap) => {
+  stopWorld = onSnapshot(doc(db, "public", "world"), { includeMetadataChanges: true }, (snap) => {
+    // A cache miss does not establish that the shared world is absent.
+    if (!snap.exists() && snap.metadata.fromCache) return;
     const world = snap.exists() ? snap.data() : null;
     sharedSquads = Array.isArray(world?.squads) ? world.squads : [];
     window.dispatchEvent(new CustomEvent("ll:world-data", {
@@ -372,16 +374,35 @@ const api = {
     if (!db || !state.user || !["master", "owner"].includes(state.profile?.role) || !/^portrait_[a-zA-Z0-9]{10,40}$/.test(String(id))) return false;
     const worldRef = doc(db, "public", "world"), portraitRef = doc(db, "public", id);
     return runTransaction(db, async transaction => {
-      const snap = await transaction.get(worldRef);
-      const squads = snap.exists() && Array.isArray(snap.data().squads) ? snap.data().squads : [];
-      if (squads.some(squad => Array.isArray(squad.mem) && squad.mem.some(member => member?.dossier?.portrait?.id === id))) return false;
+      const hasPortrait = squads => squads.some(squad =>
+        Array.isArray(squad?.mem) && squad.mem.some(member => member?.dossier?.portrait?.id === id));
+      const world = await transaction.get(worldRef);
+      if (world.exists()) {
+        const squads = world.data().squads;
+        if (!Array.isArray(squads) || hasPortrait(squads)) return false;
+      }
+
+      // Restoring a turn reuses its portrait IDs. Read the archive and the
+      // current world in the same transaction so a concurrent save or restore
+      // cannot make a referenced portrait look unused.
+      const index = await transaction.get(doc(db, "public", "turnSaves"));
+      const entries = index.exists() ? index.data().entries : [];
+      if (!Array.isArray(entries) || entries.some(entry =>
+        typeof entry?.id !== "string" || !/^turnSave_[a-zA-Z0-9-]+$/.test(entry.id))) return false;
+      const saveIds = new Set(["turnUndo", ...entries.map(entry => entry.id)]);
+      for (const saveId of saveIds) {
+        const snapshot = await transaction.get(doc(db, "public", saveId));
+        if (!snapshot.exists()) continue;
+        const squads = snapshot.data().before?.squads;
+        if (!Array.isArray(squads) || hasPortrait(squads)) return false;
+      }
       transaction.delete(portraitRef);
       return true;
     });
   },
-  watchRules(callback) {
+  watchRules(callback, onError) {
     if (!db) throw new Error("Общая база ещё подключается.");
-    return onSnapshot(doc(db,"public","gameRules"), snap => callback(snap.exists() ? snap.data().sections : null));
+    return onSnapshot(doc(db,"public","gameRules"), snap => callback(snap.exists() ? snap.data().sections : null), onError);
   },
   async saveRules(sections, expected) {
     if (!db || !["master","owner"].includes(state.profile?.role)) throw new Error("Правила изменяет только мастер.");
