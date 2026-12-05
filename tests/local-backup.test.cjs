@@ -13,7 +13,7 @@ function fixture() {
   function FileReader() { reader = this; }
   FileReader.prototype.readAsText = function () {};
   const api = new Function('state','FileReader','localStorage','location','confirm','toast','storageError',
-    'var MAP_DRAFT_KEY="draft",worldSyncReady,worldCloudExists,mapDraftActive;function isMaster(){return state.master;}\n' + code +
+    'var MAP_DRAFT_KEY="draft",worldSyncReady,worldCloudExists,mapDraftActive;function isMaster(){return state.master;}function hasStoredMapDraft(){return !!localStorage.getItem(MAP_DRAFT_KEY);}\n' + code +
     'return function(file){worldSyncReady=state.ready;worldCloudExists=state.shared;mapDraftActive=state.draft;restoreLocalBackupFile(file);return function(raw){worldSyncReady=state.ready;worldCloudExists=state.shared;mapDraftActive=state.draft;if(this.reader){this.reader.result=raw;this.reader.onload();}}};'
   )(state, FileReader, { getItem: k => store.get(k), setItem: (k, v) => { if(state.noSpace) throw Error('quota');store.set(k, v); } },
     { reload() { reloads++; } }, () => { confirmations++; return state.approved; },
