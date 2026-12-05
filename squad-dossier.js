@@ -2,7 +2,7 @@
  'use strict';
  var TABS=['Приказы','Обзор','Персонал','Склад','Задачи','Транспорт','Хроника','Развитие'];
  var LEGACY=['Поселения','Экономика','Торговля','Дипломатия','Власть','Военное дело','Модификаторы'];
- var BASE=rState,memberIndex=null,taskFilter='all',eventFilter='all',selected=null,editor=null;
+ var BASE=rState,memberSelection=null,selectionSerial=0,taskFilter='all',eventFilter='all',selected=null,editor=null,deleteOwner='';
  var METRICS=[['cohesion','Сплочённость','Доверие и взаимовыручка'],['discipline','Дисциплина','Исполнение приказов'],['fatigue','Усталость','Накопленное утомление',true],['readiness','Боеготовность','Готовность к опасным ситуациям'],['visibility','Заметность','Риск привлечь внимание',true],['living','Условия проживания','Комфорт и безопасность лагеря']];
  var PHYSICAL=[['health','Здоровье'],['fatigue','Усталость',true],['hunger','Голод',true],['thirst','Жажда',true],['stress','Стресс',true]];
  var SKILLS=[['medicine','Медицина'],['shooting','Стрельба'],['survival','Выживание'],['engineering','Инженерия'],['mechanics','Механика'],['social','Общение']];
@@ -19,6 +19,21 @@
  function data(s){return s.dossier&&typeof s.dossier==='object'?s.dossier:{}}
  function roster(s){var members=arr(s.mem).filter(function(m){return m&&typeof m==='object'});if(members.length||data(s).rosterManaged)return members;var a=LLAuthState.application;return isActivePlayer()&&a&&a.status==='approved'?arr(a.members):[]}
  function squad(){if(!isMaster())return me();var s=D.squads.find(function(q){return String(q.id)===String(selected==null?D.me:selected)});return s||D.squads.find(ok)}
+ function dossierActor(){return isMaster()&&LLAuthState.user?LLAuthState.user.uid:''}
+ function viewOwner(){return LLAuthState.user?LLAuthState.user.uid:''}
+ function memberId(member){return member&&(typeof member.id==='string'||typeof member.id==='number')&&String(member.id).trim()?String(member.id):null}
+ function selectMember(s,index){
+  var list=roster(s),m=list[index];if(!m)return null;
+  var id=memberId(m),unique=id!==null&&list.filter(function(entry){return memberId(entry)===id}).length===1;
+  return {squadId:String(s.id),owner:viewOwner(),id:unique?id:null,index:index,
+   roster:unique?null:JSON.stringify(list),serial:++selectionSerial};
+ }
+ function resolveMember(s,list,selection){
+  if(!selection||selection.squadId!==String(s.id)||selection.owner!==viewOwner())return -1;
+  if(selection.id===null)return JSON.stringify(list)===selection.roster?selection.index:-1;
+  var matches=list.map(function(m,i){return memberId(m)===selection.id?i:-1}).filter(function(i){return i>=0});
+  return matches.length===1?matches[0]:-1;
+ }
  function button(label,action,index,primary){return '<button type="button" '+(primary?'class="pr" ':'')+'data-ds="'+action+'"'+(index!=null?' data-index="'+index+'"':'')+'>'+e(label)+'</button>'}
  function empty(text){return '<div class="ds-empty">'+e(text)+'</div>'}
  function meter(label,v,desc,inverse,tone){
@@ -38,9 +53,9 @@
   return '<section class="ds-box" style="margin-bottom:16px"><div class="ds-heading ds-person-heading"><div class="ds-person-identity">'+LLCharacterEquipment.portrait(m,'large')+'<div><h2>'+e(m.n)+'</h2><div class="ds-caption">'+e([m.spec,m.age?'Возраст: '+m.age:'',m.sex].filter(Boolean).join(' · '))+'</div></div></div><div class="ds-person-header-actions"><span class="ds-badge">'+(i===0?'Глава отряда':'Участник')+'</span>'+(isMaster()?button(hasPortrait?'Изменить портрет':'Добавить портрет','edit-portrait',i):'')+'</div></div></section>';
  }
  function personnel(s){
-  var list=roster(s);
-  if(memberIndex!==null&&list[memberIndex])return person(s,list[memberIndex],memberIndex);
-  memberIndex=null;
+  var list=roster(s),index=resolveMember(s,list,memberSelection);
+  if(index>=0&&list[index])return '<div data-ds-person-key="'+memberSelection.serial+'">'+person(s,list[index],index)+'</div>';
+  memberSelection=null;
   return '<section class="ds-box">'+title('Личный состав','add-member','Добавить участника')+'<p class="ds-caption">Выберите участника, чтобы открыть состояние, навыки и снаряжение.</p>'+(list.length?'<div class="ds-card-list">'+list.map(function(m,i){var d=m.dossier||{};return '<button class="ds-person" data-ds="person" data-index="'+i+'"><span class="ds-person-main">'+LLCharacterEquipment.portrait(m)+'<span><b>'+e(m.n||'Без имени')+(i===0?' · глава':'')+'</b><span class="ds-caption">'+e([m.spec,d.mood].filter(Boolean).join(' · '))+'</span><small>Здоровье '+value(d.health)+' · Усталость '+value(d.fatigue)+'</small></span></span></button>'}).join('')+'</div>':empty('Состав ещё не заполнен. Мастер может добавить участников отряда.'))+'</section>';
  }
  function person(s,m,i){
@@ -74,8 +89,12 @@
    box.insertAdjacentHTML('afterbegin',hero(s));box.classList.add('ds');return;
   }
   document.getElementById('state').classList.remove('ds');
+  var page=document.getElementById('state'),oldPerson=page.querySelector('[data-ds-person-key]');
+  var personKey=oldPerson&&oldPerson.dataset.dsPersonKey,openSlots=oldPerson?Array.from(oldPerson.querySelectorAll('[data-gear-slot][open]'),function(slot){return slot.dataset.gearSlot}):[];
   var view=sub==='Персонал'?personnel(s):sub==='Склад'?stock(s):sub==='Задачи'?tasks(s):sub==='Транспорт'?vehicles(s):sub==='Хроника'?chronicle(s):overview(s);
-  document.getElementById('state').innerHTML='<div class="ds">'+hero(s)+tabs(active)+view+'</div>';
+  page.innerHTML='<div class="ds">'+hero(s)+tabs(active)+view+'</div>';
+  var newPerson=page.querySelector('[data-ds-person-key]');
+  if(newPerson&&newPerson.dataset.dsPersonKey===personKey)newPerson.querySelectorAll('[data-gear-slot]').forEach(function(slot){slot.open=openSlots.includes(slot.dataset.gearSlot)});
  }
  rState=render;
  var dialog=document.createElement('dialog');dialog.className='ds-dialog';dialog.setAttribute('aria-labelledby','ds-edit-title');document.body.append(dialog);
@@ -104,9 +123,11 @@
   var position=dialog.querySelector('[data-portrait-position]');if(position)preview.querySelector('.character-portrait').dataset.position=position.value;
  }
  function openEdit(kind,index){
-  if(!isMaster())return;releasePortraitPreview();var s=squad(),d=data(s),listKey={member:'mem',task:'tasks',vehicle:'vehicles',event:'events'}[kind],list=kind==='member'?roster(s):arr(d[listKey]);
+  var actor=dossierActor(),s=squad();if(!actor||!s||dialog.open)return;
+  releasePortraitPreview();dialog.dataset.saving='false';var d=data(s),listKey={member:'mem',task:'tasks',vehicle:'vehicles',event:'events'}[kind],list=kind==='member'?roster(s):arr(d[listKey]);
+  if(listKey&&index!=null&&!list[index])return;
   var entity=kind==='overview'||kind==='stock'?clone(s):clone(list[index]||{});
-  editor={kind:kind,index:index,squadId:s.id,source:clone(s),entity:entity,listKey:listKey,portraitBlob:null,portraitPreview:null,portraitBusy:false,oldPortraitId:get(entity,"dossier.portrait.id")||null};
+  editor={actor:actor,kind:kind,index:index,squadId:s.id,source:clone(s),entity:entity,listKey:listKey,portraitBlob:null,portraitPreview:null,portraitBusy:false,oldPortraitId:get(entity,"dossier.portrait.id")||null};
   var content='',name={overview:'Показатели отряда',stock:'Общие запасы',member:'Участник отряда',task:'Задача',vehicle:'Транспорт',event:'Событие хроники'}[kind];
   if(kind==='overview'){
    content=field('Статус лагеря / отряда','dossier.status')+field('Местоположение','dossier.location')+field('Вместимость отряда','dossier.capacity','number',null,false,0,1000)+field('Мораль','mor','number',null,true)+numberFields(METRICS,'dossier.');
@@ -137,24 +158,25 @@
   return entity;
  }
  function collectRows(kind){return Array.from(dialog.querySelectorAll('[data-ds-row="'+kind+'"]')).map(function(r){var v={};r.querySelectorAll('[data-key]').forEach(function(el){v[el.getAttribute('data-key')]=el.type==='number'?(el.value===''?null:Number(el.value)):el.value.trim()});return v})}
- async function commit(patch,source,removedLeader){
-  if(!isMaster())throw Error('Изменять статистику может только мастер.');
+ async function commit(patch,source,removedLeader,actor){
+  if(!actor||actor!==dossierActor())throw Error('Аккаунт мастера изменился. Откройте карточку заново.');
   if(!worldSyncReady||!window.LLAuth||!window.LLAuth.updateSquadDossier)throw Error('Общая база ещё подключается. Попробуйте через несколько секунд.');
   if(!worldCloudExists)throw Error('Сначала опубликуйте общую карту в панели мастера.');
   var expected={};Object.keys(patch).forEach(function(k){expected[k]=source[k]===undefined?null:clone(source[k])});
   if(removedLeader)expected.removedLeader=true;
   var result=await window.LLAuth.updateSquadDossier(source.id,patch,expected);
+  if(actor!==dossierActor())return;
   var idx=D.squads.findIndex(function(q){return String(q.id)===String(source.id)});
   if(idx>=0&&Number(D.squads[idx].statsRevision||0)<=Number(result.statsRevision||0))D.squads[idx]=result;
   save();render();toast('Статистика отряда сохранена для игрока.','ok');
  }
  dialog.addEventListener('click',function(ev){
   var cancel=ev.target.closest('[data-ds-cancel]'),add=ev.target.closest('[data-ds-row-add]'),remove=ev.target.closest('[data-ds-row-remove]');
-  if(cancel){dialog.close();return}if(remove){remove.closest('[data-ds-row]').remove();return}
+  if(cancel){if(dialog.dataset.saving!=='true')dialog.close();return}if(remove){remove.closest('[data-ds-row]').remove();return}
   if(add){var kind=add.getAttribute('data-ds-row-add'),container=dialog.querySelector('[data-ds-rows="'+kind+'"]');if(container.children.length<100)container.insertAdjacentHTML('beforeend',row(kind));}
  });
  dialog.addEventListener('submit',async function(ev){
-  ev.preventDefault();if(!isMaster()||!dialog.querySelector('form').reportValidity())return;if(editor.portraitBusy){dialog.querySelector('.ds-form-error').textContent='Дождитесь подготовки фотографии.';return}
+  ev.preventDefault();if(!editor||!dialog.open||!dossierActor()||editor.actor!==dossierActor()||dialog.dataset.saving==='true'||!dialog.querySelector('form').reportValidity())return;if(editor.portraitBusy){dialog.querySelector('.ds-form-error').textContent='Дождитесь подготовки фотографии.';return}
   var entity=collect(),source=editor.source,patch={},kind=editor.kind;
   if(kind==='overview'){if(num(get(entity,'dossier.capacity'))!==null&&Number(entity.dossier.capacity)<roster(source).length){dialog.querySelector('.ds-form-error').textContent='Вместимость меньше текущего состава.';return}patch={dossier:entity.dossier,mor:entity.mor};}
   else if(kind==='stock'){patch={r:entity.r,dossier:entity.dossier||{}};}
@@ -165,19 +187,20 @@
    if(kind==='member'&&operation.portraitBlob){
     if(!window.LLAuth||!window.LLAuth.uploadCharacterPortrait)throw Error('Сервис портретов ещё загружается.');
     dialog.querySelector('.ds-form-error').textContent='Загружаю портрет…';
-    newPortrait=await window.LLAuth.uploadCharacterPortrait(operation.portraitBlob);if(editor!==operation||!dialog.open)throw Error('Сохранение отменено.');entity.dossier.portrait=newPortrait;
+    newPortrait=await window.LLAuth.uploadCharacterPortrait(operation.portraitBlob);if(editor!==operation||!dialog.open||operation.actor!==dossierActor())throw Error('Сохранение отменено.');entity.dossier.portrait=newPortrait;
    }
-   await commit(patch,source);
+   await commit(patch,source,false,operation.actor);
+   if(editor!==operation||!dialog.open||operation.actor!==dossierActor())return;
    if(kind==='member'&&operation.oldPortraitId&&operation.oldPortraitId!==get(entity,'dossier.portrait.id')&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(operation.oldPortraitId).catch(function(){});
    dialog.close();
   }catch(error){
-   if(newPortrait&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(newPortrait.id).catch(function(){});
-   dialog.querySelector('.ds-form-error').textContent=error.message||'Не удалось сохранить. Попробуйте снова.';
-  }finally{submit.disabled=false;dialog.dataset.saving='false';dialog.querySelectorAll('input,textarea,select,button').forEach(function(b){b.disabled=false})}
+   if(newPortrait&&operation.actor===dossierActor()&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(newPortrait.id).catch(function(){});
+   if(editor===operation&&dialog.open)dialog.querySelector('.ds-form-error').textContent=error.message||'Не удалось сохранить. Попробуйте снова.';
+  }finally{if(editor===operation){submit.disabled=false;dialog.dataset.saving='false';dialog.querySelectorAll('input,textarea,select,button').forEach(function(b){b.disabled=false})}}
  });
 
  dialog.addEventListener('cancel',function(ev){if(dialog.dataset.saving==='true')ev.preventDefault()});
- dialog.addEventListener('close',releasePortraitPreview);
+ dialog.addEventListener('close',function(){if(!dialog.open)releasePortraitPreview()});
  dialog.addEventListener('click',function(ev){
   if(ev.target.closest('[data-portrait-choose]'))dialog.querySelector('[data-portrait-file]').click();
   if(ev.target.closest('[data-portrait-remove]')){
@@ -192,22 +215,36 @@
   dialog.querySelector('[data-portrait-message]').textContent='Подготавливаю фотографию…';
   try{
    var blob=await LLCharacterEquipment.preparePortrait(ev.target.files[0]);
-   if(editor!==session||session.portraitRequest!==request||!dialog.open)return;
+   if(editor!==session||session.portraitRequest!==request||!dialog.open||session.actor!==dossierActor())return;
    releasePortraitPreview();session.portraitBlob=blob;session.portraitPreview=URL.createObjectURL(blob);updatePortraitPreview();dialog.querySelector('[data-portrait-message]').textContent='Фотография готова. Сохраните карточку.';
   }catch(error){if(editor===session&&session.portraitRequest===request&&dialog.open)dialog.querySelector('[data-portrait-message]').textContent=error.message}
   finally{if(editor===session&&session.portraitRequest===request)session.portraitBusy=false}
  });
  var confirmDialog=document.createElement('dialog');confirmDialog.className='ds-dialog';confirmDialog.setAttribute('aria-label','Удалить запись');document.body.append(confirmDialog);
  function remove(kind,index){
-  if(!isMaster())return;var source=clone(squad()),key={member:'mem',task:'tasks',vehicle:'vehicles',event:'events'}[kind],record=(kind==='member'?roster(source):arr(data(source)[key]))[index];if(!record)return;
+  var actor=dossierActor(),current=squad();if(!actor||!current||confirmDialog.open)return;deleteOwner=actor;var source=clone(current),key={member:'mem',task:'tasks',vehicle:'vehicles',event:'events'}[kind],record=(kind==='member'?roster(source):arr(data(source)[key]))[index];if(!record)return;
   var name=kind==='member'?record.n:record.title||record.name,note='Запись исчезнет из статистики отряда.';
   if(kind==='member'&&index===0){var successor=roster(source)[1];note=successor?'Главой отряда станет '+(successor.n||'следующий участник')+'.':'В отряде не останется главы.'}
   confirmDialog.innerHTML='<div class="ds-dialog-body"><h2>Удалить запись?</h2><p class="ds-detail-text">'+e(name)+'</p><p class="ds-caption">'+e(note)+'</p><div class="ds-form-error" role="status"></div></div><div class="ds-dialog-foot"><button data-cancel>Отмена</button><button class="pr" data-confirm>Удалить</button></div>';
-  confirmDialog.querySelector('[data-cancel]').onclick=function(){confirmDialog.close()};
-  confirmDialog.querySelector('[data-confirm]').onclick=async function(){var b=this;b.disabled=true;try{var patch;if(kind==='member'){var members=clone(roster(source));members.splice(index,1);patch={mem:members};memberIndex=null}else{var d=clone(data(source));d[key].splice(index,1);patch={dossier:d}}await commit(patch,source,kind==='member'&&index===0);if(kind==='member'&&record.dossier&&record.dossier.portrait&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(record.dossier.portrait.id).catch(function(){});confirmDialog.close()}catch(er){confirmDialog.querySelector('.ds-form-error').textContent=er.message;b.disabled=false}};
+  var cancel=confirmDialog.querySelector('[data-cancel]');
+  cancel.onclick=function(){if(!cancel.disabled)confirmDialog.close()};
+  confirmDialog.querySelector('[data-confirm]').onclick=async function(){
+   var b=this;if(b.disabled||!confirmDialog.open||actor!==dossierActor())return;
+   b.disabled=cancel.disabled=true;
+   try{
+    var patch;
+    if(kind==='member'){var members=clone(roster(source));members.splice(index,1);patch={mem:members}}
+    else{var d=clone(data(source));d[key].splice(index,1);patch={dossier:d}}
+    await commit(patch,source,kind==='member'&&index===0,actor);
+    if(!b.isConnected||!confirmDialog.open||actor!==dossierActor())return;
+    if(kind==='member'&&record.dossier&&record.dossier.portrait&&window.LLAuth.deleteCharacterPortrait)window.LLAuth.deleteCharacterPortrait(record.dossier.portrait.id).catch(function(){});
+    confirmDialog.close();
+   }catch(er){if(b.isConnected&&confirmDialog.open)confirmDialog.querySelector('.ds-form-error').textContent=er.message}
+   finally{b.disabled=cancel.disabled=false}
+  };
   confirmDialog.showModal();
  }
- document.getElementById('state').addEventListener('change',function(ev){if(ev.target.matches('[data-ds-select]')&&isMaster()){selected=ev.target.value;var s=squad();if(s)D.me=s.id;memberIndex=null;render()}});
+ document.getElementById('state').addEventListener('change',function(ev){if(ev.target.matches('[data-ds-select]')&&isMaster()){selected=ev.target.value;var s=squad();if(s)D.me=s.id;memberSelection=null;render()}});
  document.getElementById('state').addEventListener('click',function(ev){
   var b=ev.target.closest('[data-ds]');if(!b)return;var action=b.getAttribute('data-ds'),i=b.hasAttribute('data-index')?Number(b.getAttribute('data-index')):null;
   if(action==='edit-gear'||action==='edit-portrait'){
@@ -215,14 +252,19 @@
    var target=action==='edit-portrait'?dialog.querySelector('[data-portrait-choose]'):dialog.querySelector('[name="dossier.gear.'+Number(b.getAttribute('data-slot'))+'.name"]');
    if(target)target.focus();return;
   }
-  if(action==='person'){memberIndex=i;render();return}
-  if(action==='people'){memberIndex=null;render();return}
+  if(action==='person'){var current=squad();memberSelection=current?selectMember(current,i):null;render();return}
+  if(action==='people'){memberSelection=null;render();return}
   if(action==='task-filter'){taskFilter=b.getAttribute('data-filter');render();return}
   if(action==='event-filter'){eventFilter=b.getAttribute('data-filter');render();return}
   if(action.indexOf('remove-')===0){remove(action.slice(7),i);return}
   if(action.indexOf('edit-')===0||action.indexOf('add-')===0)openEdit(action.replace(/^(edit|add)-/,''),i);
  });
- window.addEventListener('ll:auth-state',function(ev){var state=ev.detail||{},role=state.profile&&state.profile.role;if(role!=='master'&&role!=='owner'){if(dialog.open)dialog.close();if(confirmDialog.open)confirmDialog.close()}});
- window.LLSquadDossier={render:render,roster:roster,squad:squad,select:function(id){selected=id;D.me=id;memberIndex=null}};
+ confirmDialog.addEventListener('cancel',function(ev){var button=confirmDialog.querySelector('[data-confirm]');if(button&&button.disabled)ev.preventDefault()});
+ window.addEventListener('ll:auth-state',function(){
+  var actor=dossierActor();
+  if(dialog.open&&(!actor||!editor||editor.actor!==actor)){releasePortraitPreview();dialog.close()}
+  if(confirmDialog.open&&(!actor||deleteOwner!==actor))confirmDialog.close();
+ });
+ window.LLSquadDossier={render:render,roster:roster,squad:squad,select:function(id){selected=id;D.me=id;memberSelection=null}};
  if(location.hash==='#state')render();
 }());

@@ -616,6 +616,7 @@ const api = {
   },
   async updateSquadDossier(squadId, patch, expected) {
     if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Изменять статистику может только мастер.");
+    const reviewer = state.user.uid;
     const keys = Object.keys(patch || {});
     if (!keys.length || keys.some(key => !["dossier", "mem", "mor", "r"].includes(key))) throw new Error("Неизвестные поля статистики.");
     if (patch.mem !== undefined && (!Array.isArray(patch.mem) || patch.mem.length > 100)) throw new Error("В составе может быть не больше 100 участников.");
@@ -628,6 +629,7 @@ const api = {
     const ref = doc(db, "public", "world");
     return runTransaction(db, async transaction => {
       const snap = await transaction.get(ref);
+      if (state.user?.uid !== reviewer || !["master", "owner"].includes(state.profile?.role)) throw new Error("Аккаунт мастера изменился. Откройте карточку заново.");
       if (!snap.exists()) throw new Error("Общая карта ещё не опубликована.");
       const world = snap.data(), squads = Array.isArray(world.squads) ? world.squads.slice() : [];
       const index = squads.findIndex(squad => String(squad?.id) === String(squadId));
@@ -661,7 +663,7 @@ const api = {
       }
       squads[index] = updated;
       if (new Blob([JSON.stringify({ ...world, squads })]).size > 850000) throw new Error("Общая база заполнена. Сократите описания или старые записи.");
-      transaction.update(ref, { squads, updatedBy: state.user.uid, updatedAt: serverTimestamp() });
+      transaction.update(ref, { squads, updatedBy: reviewer, updatedAt: serverTimestamp() });
       return updated;
     });
   },
