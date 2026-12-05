@@ -1,4 +1,4 @@
-import {createReconStore, isReconRecord, reconSectorIds, sectorCount} from "./recon-store.js?v=20261205-direct1";
+import {createReconStore, isReconRecord, reconSectorIds, sectorCount} from "./recon-store.js?v=20261205-direct2";
 import {readGrantedReconParents} from "./recon-access.js?v=20261205-direct1";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
