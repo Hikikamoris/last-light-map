@@ -47,7 +47,7 @@ function parsePayload(id, snap) {
 export function createReconStore(context) {
   const subscribers = new Set();
   const sectors = new Map();
-  let stopEnvelopes = null, identity = "", epoch = 0;
+  let stopEnvelopes = null, receiveShared = null, sharedSnapshot = null, sharedUid = "", identity = "", epoch = 0;
   let publishPending = false;
   let activation = "", canRetry = false, needsSetup = false;
   let attempt = null, retryTimer = null, delay = 5000, holder = null;
@@ -129,6 +129,11 @@ export function createReconStore(context) {
     stopSetup();
     stopEnvelopes?.();
     stopEnvelopes = null;
+    receiveShared = null;
+    if (!context().state.user || sharedUid !== context().state.user.uid) {
+      sharedSnapshot = null;
+      sharedUid = "";
+    }
     for (const sector of sectors.values()) sector.stop();
     sectors.clear();
     notify();
@@ -149,9 +154,7 @@ export function createReconStore(context) {
     identity = next;
     if (!identity) return;
     const generation = epoch;
-    const predicate = master ? where("channel","==",channel) : where("visibleTo","array-contains",state.user.uid);
-    const request = query(collection(db,"broadcasts"),predicate);
-    stopEnvelopes = onSnapshot(request, {includeMetadataChanges:true}, snapshot => {
+    const receive = snapshot => {
       if (epoch !== generation || snapshot.metadata.fromCache) return;
       streamDelay = 2000;
       const available = new Set();
@@ -196,7 +199,16 @@ export function createReconStore(context) {
       }
       if (master && !snapshot.metadata.hasPendingWrites && available.size !== sectorCount) requestSetup();
       notify();
-    }, error => {
+    };
+    if (!master) {
+      // The ordinary selected-broadcast listener is already authorized for
+      // this player. Reuse its result instead of opening a second collection query.
+      receiveShared = receive;
+      if (sharedUid === state.user.uid && sharedSnapshot) receive(sharedSnapshot);
+      return;
+    }
+    const request = query(collection(db,"broadcasts"),where("channel","==",channel));
+    stopEnvelopes = onSnapshot(request, {includeMetadataChanges:true}, receive, error => {
       if (epoch !== generation) return;
       suspend();
       problem(new Error(error.code === "permission-denied" ? "Доступ к разведке пока не подтвердился. Повторяем подключение…" : (error.message || "Повторяем подключение к разведке…")));
@@ -205,6 +217,17 @@ export function createReconStore(context) {
         streamDelay = Math.min(30000,streamDelay * 2);
       }
     });
+  }
+  function acceptShared(snapshot) {
+    const {state} = context();
+    if (!state.user || !snapshot) return;
+    sharedUid = state.user.uid;
+    sharedSnapshot = snapshot;
+    if (identity.endsWith(":player")) receiveShared?.(snapshot);
+  }
+  function sharedFailure(error) {
+    if (!identity.endsWith(":player")) return;
+    problem(new Error(error?.message || "Не удалось загрузить доступные сектора."));
   }
   function ensureMaster() {
     const {state,db} = context();
@@ -308,5 +331,5 @@ export function createReconStore(context) {
     return () => {subscribers.delete(sub); if (!subscribers.size) suspend();};
   }
   return {api:{watch, importKeys, setAudience, updateMarkers, decrypt,
-    get activation(){return activation;},get canRetryActivation(){return canRetry;},retryActivation:activate},sync,suspend};
+    get activation(){return activation;},get canRetryActivation(){return canRetry;},retryActivation:activate},sync,suspend,acceptShared,sharedFailure};
 }

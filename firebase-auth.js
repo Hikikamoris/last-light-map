@@ -1,4 +1,4 @@
-import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261205-auto2";
+import {createReconStore, isReconRecord, sectorCount} from "./recon-store.js?v=20261205-shared2";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
 let browserLocalPersistence, browserSessionPersistence, setPersistence;
@@ -417,13 +417,14 @@ function startWallListeners() {
     : [query(collection(db, "broadcasts"), where("audience", "==", "all"), limit(100))];
   if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100 + sectorCount)));
   const broadcastStreams = broadcastQueries.map(() => new Map());
-  const broadcastStops = broadcastQueries.map((broadcastQuery, streamIndex) => onSnapshot(broadcastQuery, (snap) => {
+  const broadcastStops = broadcastQueries.map((broadcastQuery, streamIndex) => onSnapshot(broadcastQuery, {includeMetadataChanges:true}, (snap) => {
+    if (!master && streamIndex === 1) reconStore.acceptShared(snap);
     const rows = broadcastStreams[streamIndex];
     rows.clear();
     snap.docs.filter(d => !isReconRecord(d.id)).slice(0,100).forEach((d) => rows.set(d.id, { id: d.id, cloud: true, kind: "broadcast", ...d.data() }));
     broadcastEntries = Array.from(new Map(broadcastStreams.flatMap((stream) => Array.from(stream.entries()))).values());
     dispatchWallEntries();
-  }, (error) => { state.error = error.message; publish(); }));
+  }, (error) => { if (!master && streamIndex === 1) reconStore.sharedFailure(error); state.error = error.message; publish(); }));
   stopBroadcasts = () => broadcastStops.forEach((stop) => stop());
 }
 

@@ -368,6 +368,7 @@
   function bind(){
     if(!window.LLRecon || unsubscribe)return;
     unsubscribe=LLRecon.watch(entries=>{
+      reconError='';
       const next=new Map(entries.map(v=>[v.id,v]));
       published=next;
       for(const view of views.values())render(view);
