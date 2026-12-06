@@ -8,7 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&family=Rubik:wght@400;500;600&family=Russo+One&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
-<script src="./map-detail-layer.js?v=20261122-map-seams1"></script>
+<script src="./map-detail-layer.js?v=20261206-map-load1"></script>
 <link rel="stylesheet" href="./frontier.css?v=20261205-history1"><script src="./frontier.js?v=20261205-shared2"></script><script src="./map-atmosphere.js?v=20261201-frontier1"></script>
 <style>.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-marker-shadow,.leaflet-tile-container,.leaflet-pane>svg,.leaflet-pane>canvas,.leaflet-zoom-box,.leaflet-image-layer,.leaflet-layer{position:absolute;left:0;top:0}.leaflet-container{overflow:hidden}.leaflet-marker-icon,.leaflet-image-layer{max-width:none!important}.leaflet-pane{z-index:400}.leaflet-marker-pane{z-index:600}.leaflet-popup-pane{z-index:700}.leaflet-map-pane canvas{z-index:100}.leaflet-zoom-animated{transform-origin:0 0}.leaflet-control{position:relative;z-index:800;pointer-events:auto;float:left;clear:both}.leaflet-top,.leaflet-bottom{position:absolute;z-index:1000;pointer-events:none}.leaflet-top{top:0}.leaflet-left{left:0}.leaflet-bar a{display:block;width:30px;height:30px;line-height:30px;text-align:center;background:#fff;color:#000;text-decoration:none;border-bottom:1px solid #ccc}.leaflet-bar{box-shadow:0 1px 5px rgba(0,0,0,.65);border-radius:4px;overflow:hidden;margin:10px}.leaflet-popup{position:absolute;text-align:center;margin-bottom:20px}#map .leaflet-image-layer,#emap .leaflet-image-layer{image-rendering:auto;filter:contrast(1.06) brightness(1.025) saturate(.94)}
 .leaflet-popup-content-wrapper{background:#fff;color:#111;padding:1px;text-align:left;border-radius:10px}.leaflet-popup-content{margin:10px 14px;min-width:140px}.leaflet-popup-tip-container{width:40px;height:20px;position:absolute;left:50%;margin-left:-20px;overflow:hidden;pointer-events:none}.leaflet-popup-tip{width:17px;height:17px;padding:1px;margin:-10px auto 0;transform:rotate(45deg);background:#fff}.leaflet-popup-close-button{position:absolute;top:0;right:0;padding:4px 8px;color:#666;text-decoration:none}.leaflet-interactive{cursor:pointer}.leaflet-grab{cursor:grab}</style>
@@ -361,8 +361,9 @@ function applyCloudWorld(v){
  if(mapDraftActive){
   var incomingMap=copyMapState(cloud.map),sameMap=JSON.stringify(incomingMap)===JSON.stringify(mapPublishedSnapshot);
   var squadsChanged=JSON.stringify(D.squads)!==JSON.stringify(cloud.squads);
-  var merged=mergeMapDraft(mapPublishedSnapshot,copyMapState(D),incomingMap);
-  if(mapDraftDirty&&merged.conflict){
+  // Matching shared geometry cannot conflict with the draft. Skip the three-way merge.
+  var merged=sameMap?null:mergeMapDraft(mapPublishedSnapshot,copyMapState(D),incomingMap);
+  if(mapDraftDirty&&merged&&merged.conflict){
    var newConflict=JSON.stringify(pendingCloudMap)!==JSON.stringify(incomingMap);
    pendingCloudMap=incomingMap;
    // A geometry conflict must not suspend synchronization of independent squad data.
@@ -452,7 +453,7 @@ function me(){
  var squadId=LLAuthState.profile&&LLAuthState.profile.squadId;
  return owned.find(function(s){return squadId!=null&&String(s.id)===String(squadId)})||owned[0];
 }
-function updateSeasonMapVisuals(month){var m=Math.min(12,Math.max(1,Number(month)||3)),s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3,key=['spring','summer','autumn','winter'][s];['map','emap'].forEach(function(id){var el=$(id);if(!el)return;el.classList.remove('season-spring','season-summer','season-autumn','season-winter');el.classList.add('season-'+key);el.setAttribute('data-season',key)})}
+function updateSeasonMapVisuals(month){var m=Math.min(12,Math.max(1,Number(month)||3)),s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3,key=['spring','summer','autumn','winter'][s];['map','emap'].forEach(function(id){var el=$(id);if(!el||el.getAttribute('data-season')===key)return;el.classList.remove('season-spring','season-summer','season-autumn','season-winter');el.classList.add('season-'+key);el.setAttribute('data-season',key)})}
 function clock(){var g=GAME_CLOCK||legacyGameClock(),m=g.month,s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3;updateSeasonMapVisuals(m);$('clock').textContent='Ход '+g.turn+' · Год '+g.year+' · '+g.day+' '+MONTHS[m-1]+' · '+SEASONS[s]}
 // навигация
 var V=['map','wall','state','rules','admin','editor','marker-studio'];var mapViewInitialized=false,mapLayoutTimer=0,editorLayoutTimer=0;
@@ -1245,6 +1246,7 @@ function drawTop(){$('etop').innerHTML='<h2>Редактор карты</h2><but
 function setT(t){if(t==='ell'){ZSH='ell';t='zone'}else if(t==='zone'&&ZSH!=='poly'&&ZSH!=='ell')ZSH='poly';TOOL=t;TERRITORY_PANEL=false;VACT='';if(t!=='sel'&&t!=='era')SELO=null;if(t==='pt')VIS.pts=true;else if(t==='label')VIS.labels=true;else if(t==='zone')VIS.zones=true;else if(t==='line')VIS[LT]=true;handles();cancel1();$('emap').classList.toggle('cr',t!=='sel');drawTools();drawTop();updatePreviewStyle();$('ehint').textContent=t==='zone'?(ZSH==='ell'?HN.ell:HN.zone):(HN[t]||'');drawEPts();drawFeat();insp()}
 function initEd(){var first=!EM;
  if(first){$('ed2').innerHTML='<div class="etop" id="etop"></div><div class="ebody"><div class="etools" id="etools"></div><div id="emapw"><div id="emap"></div><div id="ehint"></div><div id="est"></div><div id="emod" style="display:none"><div class="card"><h3>Экспорт / импорт (JSON)</h3><textarea id="emt" rows="10" style="width:100%;margin-top:8px"></textarea><div style="margin-top:8px"><button class="pr" data-ie="imp">Импортировать</button> <button data-ie="x">Закрыть</button></div></div></div></div><div class="einsp" id="einsp"></div></div>';
+  updateSeasonMapVisuals((GAME_CLOCK||legacyGameClock()).month);
   EM=L.map('emap',{crs:L.CRS.Simple,minZoom:-1.5,maxZoom:3,zoomSnap:.25,zoomControl:false,attributionControl:false,doubleClickZoom:false});
   EM.createPane('editorFeatures');EM.getPane('editorFeatures').style.zIndex='450';
   L.imageOverlay(IMG,bd).addTo(EM);window.LLMapDetail.attach(EM);EM.setMaxBounds(LLFrontier.bounds.pad(.18));LLFrontier.attach(EM,true);watchMapSize(EM,'editor');L.control.zoom({position:'bottomright'}).addTo(EM);
