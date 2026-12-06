@@ -11,7 +11,7 @@ test('Firestore emulator: concurrent Wall edits reject a stale broadcast while p
   const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
   const { doc, getDoc, runTransaction, serverTimestamp, setDoc } = require('firebase/firestore');
   const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-    .replace(/^import .*\n/, '').split('const config = window.')[0];
+    .replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
   const rules = readFileSync(join(__dirname, '..', 'firestore.rules'), 'utf8');
   const env = await initializeTestEnvironment({ projectId: 'demo-last-light-wall-edit', firestore: { rules } });
   function client(uid, role) {

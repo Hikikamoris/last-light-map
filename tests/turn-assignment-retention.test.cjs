@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-  .replace(/^import .*\n/, '').split('const config = window.')[0];
+  .replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const WORLD = 'public/world', CLOCK = 'public/gameClock', SAVES = 'public/turnSaves';
 const SAVED_ID = 'turnSave_fixture', UNDO = 'public/turnUndo';
 

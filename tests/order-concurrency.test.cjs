@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 
 const appSource = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-  .replace(/^import .*\n/, '').split('const config = window.')[0];
+  .replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const rules = readFileSync(join(__dirname, '..', 'firestore.rules'), 'utf8');
 const PENDING = 'Ожидает вердикта';
 

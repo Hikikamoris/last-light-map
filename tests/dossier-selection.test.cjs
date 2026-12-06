@@ -42,7 +42,7 @@ test('a legacy roster without reliable IDs never shows a different member silent
 });
 
 test('a dossier transaction that starts as one master cannot commit as another', async () => {
-  const auth = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8').replace(/^import .*\n/, '').split('const config = window.')[0];
+  const auth = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8').replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
   let unblock, writes = 0;
   const wait = new Promise(resolve => { unblock = resolve; });
   const deps = {
