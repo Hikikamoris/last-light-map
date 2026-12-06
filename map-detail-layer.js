@@ -3,7 +3,8 @@
   "use strict";
   var script = document.currentScript;
   var base = new URL("./assets/maps/detail/", script && script.src || document.baseURI);
-  var version = script && new URL(script.src, document.baseURI).search || "";
+  // Keep the asset cache valid when only this loader changes.
+  var version = "?v=20261122-map-seams1";
   var attached = new WeakMap();
   var COLUMNS = 8, ROWS = 5, MIN_ZOOM = 2, CACHE_SIZE = 12, MAX_REQUESTS = 4;
   var TILE_CORE_WIDTH = 1280, TILE_CORE_HEIGHT = 1144;
@@ -16,7 +17,8 @@
     var tileWidth = width / COLUMNS, tileHeight = height / ROWS;
     var gutterX = tileWidth / TILE_CORE_WIDTH, gutterY = tileHeight / TILE_CORE_HEIGHT;
     var records = new Map(), wanted = new Set(), queue = [], inflight = 0, clock = 0;
-    var disposed = false, started = false;
+    var disposed = false, started = false, retryTimer = null, sizeObserver = null;
+    var container = map.getContainer();
     var pane = map.getPane(PANE) || map.createPane(PANE);
     pane.style.zIndex = "410";
     pane.style.pointerEvents = "none";
@@ -27,12 +29,14 @@
     status.className = "map-detail-status";
     status.style.cssText = "position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:1000;pointer-events:none;padding:7px 12px;border:1px solid #756536;border-radius:20px;background:#10130eeb;color:#ece8dc;font:14px system-ui,sans-serif;white-space:nowrap";
     status.hidden = true;
-    map.getContainer().appendChild(status);
+    container.appendChild(status);
+
+    function isVisible() { return container.clientWidth > 0 && container.clientHeight > 0; }
 
     function updateStatus() {
       var pending = false;
       wanted.forEach(function (id) { var record = records.get(id); if (record && (record.state === "queued" || record.state === "loading")) pending = true; });
-      status.hidden = !pending || map.getZoom() < MIN_ZOOM;
+      status.hidden = !isVisible() || !pending || map.getZoom() < MIN_ZOOM;
     }
 
     function hide(record) {
@@ -42,16 +46,16 @@
     }
 
     function show(record) {
-      if (disposed || map.getZoom() < MIN_ZOOM || record.state !== "ready" || record.overlay || !wanted.has(record.id)) return;
-      var overlay = window.L.imageOverlay(record.url, record.bounds, {
+      if (disposed || !isVisible() || map.getZoom() < MIN_ZOOM || record.state !== "ready" || record.overlay || !wanted.has(record.id)) return;
+      var overlay = window.L.imageOverlay(record.photo, record.bounds, {
         pane: PANE, interactive: false, bubblingMouseEvents: false,
         opacity: 1, className: "map-detail-tile"
       });
       overlay.on("error", function () {
         if (record.overlay !== overlay) return;
         hide(record);
-        record.state = "failed";
-        record.retryAfter = Date.now() + 60000;
+        markFailed(record);
+        scheduleRetry();
       });
       record.overlay = overlay;
       overlay.addTo(map);
@@ -62,10 +66,27 @@
       records.forEach(function (record) {
         if (wanted.has(record.id)) return;
         if (record.state === "ready") idle.push(record);
-        else if (record.state !== "loading") records.delete(record.id);
+        else if (record.state !== "loading" && record.state !== "failed") records.delete(record.id);
       });
       idle.sort(function (a, b) { return b.used - a.used; });
       idle.slice(CACHE_SIZE).forEach(function (record) { hide(record); records.delete(record.id); });
+    }
+
+    function markFailed(record) {
+      record.photo = null;
+      record.state = "failed";
+      record.retryAfter = Date.now() + 60000;
+    }
+
+    function scheduleRetry() {
+      clearTimeout(retryTimer);
+      if (disposed || !isVisible()) return;
+      var earliest = Infinity;
+      wanted.forEach(function (id) {
+        var record = records.get(id);
+        if (record && record.state === "failed") earliest = Math.min(earliest, record.retryAfter);
+      });
+      if (Number.isFinite(earliest)) retryTimer = setTimeout(refresh, Math.max(0, earliest - Date.now()));
     }
 
     function load(record) {
@@ -80,14 +101,13 @@
         if (disposed) return;
         // A late response never re-adds an offscreen tile or overwrites a newer record.
         if (records.get(record.id) === record && record.photo === photo) {
-          record.photo = null;
-          record.state = ok ? "ready" : "failed";
           record.used = ++clock;
-          if (ok) show(record);
-          else record.retryAfter = Date.now() + 60000;
+          if (ok) { record.state = "ready"; show(record); }
+          else markFailed(record);
         }
         trimCache();
         pump();
+        scheduleRetry();
       }
       photo.onload = function () { finish(photo.naturalWidth > 0 && photo.naturalHeight > 0); };
       photo.onerror = function () { finish(false); };
@@ -95,7 +115,7 @@
     }
 
     function pump() {
-      if (disposed) return;
+      if (disposed || !isVisible()) { updateStatus(); return; }
       while (inflight < MAX_REQUESTS && queue.length) {
         var record = queue.shift();
         if (records.get(record.id) === record && wanted.has(record.id) && record.state === "queued") load(record);
@@ -106,7 +126,7 @@
     function refresh() {
       if (disposed || !started) return;
       var next = [], bounds;
-      if (map.getZoom() >= MIN_ZOOM) {
+      if (isVisible() && map.getZoom() >= MIN_ZOOM) {
         bounds = map.getBounds();
         var left = bounds.getWest(), right = bounds.getEast();
         var top = height - bounds.getNorth(), bottom = height - bounds.getSouth();
@@ -147,18 +167,25 @@
       queue = next.filter(function (record) { return record.state === "queued"; });
       trimCache();
       pump();
+      scheduleRetry();
     }
 
     function start() {
       if (disposed || started) return;
       started = true;
       map.on("moveend zoomend resize", refresh);
+      if (typeof ResizeObserver === "function") {
+        sizeObserver = new ResizeObserver(refresh);
+        sizeObserver.observe(container);
+      }
       refresh();
     }
 
     function destroy() {
       if (disposed) return;
       disposed = true;
+      clearTimeout(retryTimer);
+      if (sizeObserver) sizeObserver.disconnect();
       map.off("load", start);
       map.off("moveend zoomend resize", refresh);
       map.off("unload", destroy);
