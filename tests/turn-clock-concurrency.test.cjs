@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-  .replace(/^import .*\n/, '').split('const config = window.')[0];
+  .replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const clockKey = 'public/gameClock', worldKey = 'public/world';
 const initial = {turn:5,year:8,month:3,day:1,advanceValue:7,advanceUnit:'days'};
 function setup(clock = initial) {

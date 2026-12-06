@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 
-const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8').replace(/^import .*\n/, '').split('const config = window.')[0];
+const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8').replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const rules = readFileSync(join(__dirname, '..', 'firestore.rules'), 'utf8');
 const worldRef = 'public/world', appRef = 'applications/player', profileRef = 'users/player';
 const squad = { id: 22, n: 'Кордон', l: 'Север', c: '#aa0011', x: 400, y: 300, territoryRadius: 50, lvl: 1, set: true };

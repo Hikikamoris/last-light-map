@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-  .replace(/^import .*\n/, '').split('const config = window.')[0];
+  .replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const leader = { id: 'one', n: 'Север' };
 const deputy = { id: 'two', n: 'Сова' };
 const tail = { id: 'three', n: 'Охотник' };
