@@ -12,7 +12,7 @@ test('Firestore emulator: full private marker description and custom design resp
   const { getDocs, getDoc, doc, collection, setDoc, serverTimestamp } = require('firebase/firestore');
   const rules = readFileSync(join(__dirname, '..', 'firestore.rules'), 'utf8');
   const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-    .replace(/^import .*\n/, '').split('const config = window.')[0];
+    .replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
   const env = await initializeTestEnvironment({ projectId: 'demo-last-light-marker', firestore: { rules } });
   try {
     await env.withSecurityRulesDisabled(async context => {

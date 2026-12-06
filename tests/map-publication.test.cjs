@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const file = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
-const source = file('firebase-auth.js').replace(/^import .*\n/, '').split('const config = window.')[0];
+const source = file('firebase-auth.js').replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const app = file('app.html');
 const appSource = app.slice(app.indexOf('function copyMapState('), app.indexOf('function cloudWorldFingerprint(')) +
   app.slice(app.indexOf('async function publishMapDraft('), app.indexOf('function discardMapDraft('));

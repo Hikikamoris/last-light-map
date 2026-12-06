@@ -7,7 +7,7 @@ const file = name => fs.readFileSync(path.join(__dirname,'..',name),'utf8');
 const social = file('rp-social.js');
 const source = social.slice(social.indexOf('  function normalizeStudioShape'),social.indexOf('  function studioSnapshot'));
 const studio = new Function(source+'return {write:privateMarkerDesign,read:privateMarkerContent,parse:parseStudioDesign};')();
-const firebase = file('firebase-auth.js').replace(/^import .*\n/,'').split('const config = window.')[0];
+const firebase = file('firebase-auth.js').replace(/^import .*\r?\n/gm,'').split('const config = window.')[0];
 const original = 'А'.repeat(590)+' КОНЕЦ ОПИСАНИЯ';
 const template=JSON.stringify({v:1,shapes:[{t:'c',x:50,y:50,s:10,fill:true}]});
 

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const read = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
-const authSource = read('firebase-auth.js').replace(/^import .*\n/, '').split('const config = window.')[0];
+const authSource = read('firebase-auth.js').replace(/^import .*\r?\n/gm, '').split('const config = window.')[0];
 const setup = { id: 22, n: 'Дозор', l: 'Север', c: '#aa0011', x: 400, y: 300, territoryRadius: 50, lvl: 1, set: true };
 const draft = {
   applicantUid: 'applicant', status: 'pending', email: 'applicant@example.test',

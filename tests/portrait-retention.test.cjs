@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const source = readFileSync(join(__dirname, '..', 'firebase-auth.js'), 'utf8')
-  .replace(/^import .*\n/, '')
+  .replace(/^import .*\r?\n/gm, '')
   .split('const config = window.')[0];
 const worldKey = 'public/world';
 const indexKey = 'public/turnSaves';

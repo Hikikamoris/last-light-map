@@ -16,6 +16,8 @@ const reconStore = createReconStore(() => ({
 window.LLRecon = reconStore.api;
 let stopProfile = null;
 let stopApplication = null;
+let wallScope = null;
+let wallGeneration = 0;
 let stopPosts = null;
 let stopOrders = null;
 let stopBroadcasts = null;
@@ -355,6 +357,8 @@ async function ensurePlayerProfile(user) {
 }
 
 function clearListeners() {
+  wallScope = null;
+  wallGeneration++;
   reconStore.suspend();
   if (stopProfile) stopProfile();
   if (stopApplication) stopApplication();
@@ -395,36 +399,53 @@ function startPrivateMarkerListener() {
 
 function startWallListeners() {
   if (!db) return;
+  const uid = state.user?.uid || null;
+  const master = ["master", "owner"].includes(state.profile?.role);
+  const scope = JSON.stringify([uid, master]);
+  if (scope === wallScope) return;
+  const hadScope = wallScope !== null;
+  wallScope = scope;
+  const generation = ++wallGeneration;
+  const isCurrent = () => generation === wallGeneration;
+  const onError = (error) => {
+    if (!isCurrent()) return;
+    state.error = error.message;
+    publish();
+  };
   if (stopPosts) stopPosts();
   if (stopOrders) stopOrders();
   if (stopBroadcasts) stopBroadcasts();
+  stopPosts = stopOrders = stopBroadcasts = null;
   postEntries = orderEntries = broadcastEntries = [];
+  if (hadScope) dispatchWallEntries();
   stopPosts = onSnapshot(query(collection(db, "posts"), orderBy("createdAt", "desc"), limit(100)), (snap) => {
+    if (!isCurrent()) return;
     postEntries = snap.docs.map((d) => ({ id: d.id, cloud: true, kind: "post", ...d.data() }));
     dispatchWallEntries();
-  }, (error) => { state.error = error.message; publish(); });
-  if (state.user) {
-    const orderQuery = ["master", "owner"].includes(state.profile?.role)
+  }, onError);
+  if (uid) {
+    const orderQuery = master
       ? query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(100))
-      : query(collection(db, "orders"), where("authorUid", "==", state.user.uid), limit(100));
+      : query(collection(db, "orders"), where("authorUid", "==", uid), limit(100));
     stopOrders = onSnapshot(orderQuery, (snap) => {
+      if (!isCurrent()) return;
       orderEntries = snap.docs.map((d) => ({ id: d.id, cloud: true, kind: "order", ...d.data() }));
       dispatchWallEntries();
-    }, (error) => { state.error = error.message; publish(); });
+    }, onError);
   }
-  const master = ["master", "owner"].includes(state.profile?.role);
   const broadcastQueries = master
     ? [query(collection(db, "broadcasts"), limit(101 + sectorCount))]
     : [query(collection(db, "broadcasts"), where("audience", "==", "all"), limit(100))];
-  if (!master && state.user) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", state.user.uid), limit(100 + sectorCount)));
+  if (!master && uid) broadcastQueries.push(query(collection(db, "broadcasts"), where("visibleTo", "array-contains", uid), limit(100 + sectorCount)));
   const broadcastStreams = broadcastQueries.map(() => new Map());
   let reconFallbackTimer = null;
   let reconFallbackPulseStop = null;
+  let reconFallbackStartupTimer = null;
   let reconFallbackStopped = false;
   let reconFallbackActive = false;
   let reconFallbackBusy = false;
   let reconFallbackAgain = false;
-  const reconFallbackUid = state.user?.uid;
+  const reconFallbackUid = uid;
   async function refreshReconFallback() {
     if (reconFallbackStopped || state.user?.uid !== reconFallbackUid || !getDocFromServer) return;
     if (reconFallbackBusy) {reconFallbackAgain = true; return;}
@@ -434,6 +455,7 @@ function startWallListeners() {
       const docs = await readGrantedReconParents(reconSectorIds, (sectorId) =>
         getDocFromServer(doc(db, "broadcasts", "recon-v1-" + sectorId)));
       if (reconFallbackStopped || state.user?.uid !== reconFallbackUid) return;
+      if (reconFallbackAgain) return; // A newer grant or revocation is already queued.
       reconStore.acceptShared({docs, metadata:{fromCache:false,hasPendingWrites:false}});
       if (state.error === "Missing or insufficient permissions.") {state.error = ""; publish();}
     } catch (error) {
@@ -457,13 +479,32 @@ function startWallListeners() {
   function startReconFallback() {
     if (reconFallbackActive || !reconFallbackUid) return;
     reconFallbackActive = true;
+    let lastPulse;
+    const refreshOnStartup = () => {
+      clearTimeout(reconFallbackStartupTimer);
+      reconFallbackStartupTimer = null;
+      void refreshReconFallback();
+    };
+    // The initial server snapshot normally starts the first scan. Do not wait
+    // indefinitely if the signal listener is slow or cannot connect.
+    reconFallbackStartupTimer = setTimeout(refreshOnStartup, 1000);
     reconFallbackPulseStop = onSnapshot(doc(db,"public","reconPulse_"+reconFallbackUid),
       {includeMetadataChanges:true}, snap => {
-        if (!snap.metadata.fromCache) void refreshReconFallback();
-      }, () => {void refreshReconFallback();});
-    void refreshReconFallback();
+        if (reconFallbackStopped || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+        const stamp = snap.data()?.updatedAt;
+        const next = snap.exists() ? JSON.stringify([stamp?.seconds, stamp?.nanoseconds]) : null;
+        if (next === lastPulse) return;
+        const first = lastPulse === undefined;
+        lastPulse = next;
+        // A missing initial signal cannot supersede a scan already started by the timer.
+        if (first && next === null && reconFallbackStartupTimer === null) return;
+        refreshOnStartup();
+      }, () => {
+        if (reconFallbackStartupTimer !== null) refreshOnStartup();
+      });
   }
   const broadcastStops = broadcastQueries.map((broadcastQuery, streamIndex) => onSnapshot(broadcastQuery, {includeMetadataChanges:true}, (snap) => {
+    if (!isCurrent()) return;
     if (!master && streamIndex === 1) reconStore.acceptShared(snap);
     const rows = broadcastStreams[streamIndex];
     rows.clear();
@@ -471,6 +512,7 @@ function startWallListeners() {
     broadcastEntries = Array.from(new Map(broadcastStreams.flatMap((stream) => Array.from(stream.entries()))).values());
     dispatchWallEntries();
   }, (error) => {
+    if (!isCurrent()) return;
     if (!master && streamIndex === 1 && error.code === "permission-denied") {
       startReconFallback();
       return;
@@ -481,6 +523,8 @@ function startWallListeners() {
   stopBroadcasts = () => {
     reconFallbackStopped = true;
     clearTimeout(reconFallbackTimer);
+    clearTimeout(reconFallbackStartupTimer);
+    reconFallbackStartupTimer = null;
     reconFallbackPulseStop?.();
     broadcastStops.forEach((stop) => stop());
   };
