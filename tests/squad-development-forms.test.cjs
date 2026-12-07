@@ -32,11 +32,15 @@ function fixture() {
   new Function('document','window','esc','D','isMaster','worldSyncReady','worldCloudExists','LLAuth','LLSquadDossier','save','rState','toast','BLD',source)(
     doc,w,String,world,()=>true,true,true,w.LLAuth,{squad:()=>world.squads[0]},()=>{},()=>{},()=>{},{}
   );
+  async function editor(kind,index){
+    await handlers.click({target:{closest:()=>({hasAttribute:()=>false,dataset:{dev:kind,index:String(index)}})}});
+    return dialog.innerHTML;
+  }
   return {
-    writes, errors,
+    writes, errors, editor,
     async submit(values){
       formData={name:'Форт',population:'',adults:'',children:'',wounded:'',...values};
-      await handlers.click({target:{closest:()=>({hasAttribute:()=>false,dataset:{dev:'settlement',index:'0'}})}});
+      await editor('settlement',0);
       await dialogEvents.submit({preventDefault(){}});
     },
     trade(data){return w.LLDevelopment.render({dossier:{trade:[{name:'Договор',...data}]}},'Торговля');}
@@ -73,4 +77,22 @@ test('a trade deal with no risk estimate does not show a measured risk of zero',
   assert.match(f.trade({risk:0}),/Низкая · 0%/);
   assert.match(f.trade({risk:'0'}),/Низкая · 0%/);
   assert.match(f.trade({risk:70}),/Высокая · 70%/);
+});
+
+function inputMarkup(html,key) {
+  return html.match(new RegExp('<input data-key="'+key+'"[^>]*>'))?.[0]||'';
+}
+
+test('building production accepts fractions while the number of buildings stays integral',async()=>{
+  const html=await fixture().editor('building',-1);
+  for(const key of ['food','water','mats'])assert.match(inputMarkup(html,key),/step="any"/);
+  assert.match(inputMarkup(html,'quantity'),/min="1"/);
+  assert.doesNotMatch(inputMarkup(html,'quantity'),/step="any"/);
+});
+
+test('settlement adjustments accept fractions while population fields stay integral',async()=>{
+  const html=await fixture().editor('settlement',0);
+  for(const key of ['food','water','mats','ammo','meds','fuel','equipment'])assert.match(inputMarkup(html,key),/step="any"/);
+  assert.match(inputMarkup(html,'population'),/min="0"/);
+  assert.doesNotMatch(inputMarkup(html,'population'),/step="any"/);
 });
