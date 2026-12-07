@@ -681,11 +681,39 @@ const api = {
     });
   },
   async uploadRuleMedia(file) {
-    if (!db || !["master","owner"].includes(state.profile?.role)) throw new Error("Вложения правил добавляет мастер.");
-    if (!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|ogg|quicktime)|audio\/(mpeg|mp3|mp4|ogg|wav|x-wav|webm|aac|flac))$/.test(file.type) || !file.size || file.size>12582912) throw new Error("Выберите медиафайл до 12 МБ.");
-    const bytes=new Uint8Array(await file.arrayBuffer());let raw="";for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));const data=btoa(raw),id="rulemedia"+doc(collection(db,"public")).id,count=Math.ceil(data.length/400000);
-    for(let i=0;i<count;i++)await setDoc(doc(db,"public",id+"chunk"+i),{data:data.slice(i*400000,(i+1)*400000)});
-    await setDoc(doc(db,"public",id),{kind:"ruleMedia",mime:file.type,count,ready:true});return{id,mime:file.type};
+    const author = state.user?.uid;
+    const sameMaster = () => state.user?.uid === author && ["master", "owner"].includes(state.profile?.role);
+    const checkMaster = () => {
+      if (!sameMaster()) throw new Error("Сеанс мастера изменился. Откройте редактор заново.");
+    };
+    if (!db || !author || !sameMaster()) throw new Error("Вложения правил добавляет мастер.");
+    if (!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|ogg|quicktime)|audio\/(mpeg|mp3|mp4|ogg|wav|x-wav|webm|aac|flac))$/.test(file?.type) ||
+        !file.size || file.size > 12 * 1024 * 1024) throw new Error("Выберите медиафайл до 12 МБ.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    checkMaster();
+    let raw = "";
+    for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const data = btoa(raw), id = "rulemedia" + doc(collection(db, "public")).id;
+    const chunkSize = 400000, count = Math.ceil(data.length / chunkSize);
+    const attempted = [];
+    async function write(ref, value) {
+      checkMaster();
+      attempted.push(ref);
+      await setDoc(ref, value);
+    }
+    try {
+      for (let i = 0; i < count; i++) {
+        await write(doc(db, "public", id + "chunk" + i), { data: data.slice(i * chunkSize, (i + 1) * chunkSize) });
+      }
+      await write(doc(db, "public", id), { kind: "ruleMedia", mime: file.type, count, ready: true });
+      checkMaster();
+      return { id, mime: file.type, name: String(file.name || "Вложение").slice(0, 160) };
+    } catch (error) {
+      // Only remove this upload's new documents, never existing attachments.
+      // Cleanup is best effort: the connection or master session may be gone.
+      if (sameMaster()) await Promise.allSettled(attempted.map(ref => deleteDoc(ref)));
+      throw error;
+    }
   },
   async manageSquad(input, expected, create = false, expectedReview) {
     if (!db || !state.user || !["master","owner"].includes(state.profile?.role)) throw new Error("Управлять отрядами может только мастер.");
@@ -1004,7 +1032,25 @@ const api = {
     }
   },
   async readArticleMedia(id) {
-    if (/^rulemedia[a-zA-Z0-9]{20}$/.test(id)) {if(!db)throw new Error("Общая база подключается.");const snap=await getDoc(doc(db,"public",id));const m=snap.exists()?snap.data():null;if(!m||m.kind!=="ruleMedia"||!m.ready||m.count<1||m.count>48)throw new Error("Вложение недоступно.");const chunks=await Promise.all(Array.from({length:m.count},(_,i)=>getDoc(doc(db,"public",id+"chunk"+i))));const text=chunks.map(c=>c.data().data).join("");return new Blob([Uint8Array.from(atob(text),c=>c.charCodeAt(0))],{type:m.mime});}
+    if (/^rulemedia[a-zA-Z0-9]{20}$/.test(id)) {
+      if (!db) throw new Error("Общая база подключается.");
+      const snapshot = await getDoc(doc(db, "public", id));
+      const meta = snapshot.exists() ? snapshot.data() : null;
+      if (!meta || meta.kind !== "ruleMedia" || !meta.ready) throw new Error("Вложение недоступно.");
+      if (!Number.isInteger(meta.count) || meta.count < 1 || meta.count > 48 || typeof meta.mime !== "string") {
+        throw new Error("Повреждённое вложение.");
+      }
+      const chunks = await Promise.all(Array.from({ length: meta.count }, (_, i) =>
+        getDoc(doc(db, "public", id + "chunk" + i))));
+      const parts = chunks.map(chunk => {
+        const data = chunk.exists() ? chunk.data()?.data : null;
+        if (typeof data !== "string" || !data) throw new Error("Не удалось прочитать часть вложения.");
+        let raw;
+        try { raw = atob(data); } catch { throw new Error("Повреждённое вложение."); }
+        return Uint8Array.from(raw, character => character.charCodeAt(0));
+      });
+      return new Blob(parts, { type: meta.mime });
+    }
 
     if (!db || !state.user) throw new Error("Войдите, чтобы открыть вложение.");
     const snap = await getDoc(doc(db, "orderMedia", id));
