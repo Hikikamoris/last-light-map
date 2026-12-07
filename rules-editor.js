@@ -6,10 +6,29 @@
  function clone(value){return JSON.parse(JSON.stringify(value))}
  function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
  function owner(){return typeof isMaster==='function'&&isMaster()?window.LLAuthState?.user?.uid||'':''}
+ function readerIndex(before,next,index){
+  var current=before[index];
+  if(!current)return 0;
+  if(same(before,next))return index;
+  // Older saves have no section IDs. Prefer unique title and text, then
+  // a unique title if only the contents changed. Don't guess between twins.
+  function uniqueIndex(list,match){
+   var first=list.findIndex(match);
+   return first!==-1&&!list.some(function(row,i){return i>first&&match(row)})?first:-1;
+  }
+  var exact=function(row){return row[0]===current[0]&&row[1]===current[1]};
+  var title=function(row){return row[0]===current[0]};
+  var candidate=uniqueIndex(next,exact);
+  if(candidate!==-1&&uniqueIndex(before,exact)===index)return candidate;
+  candidate=uniqueIndex(next,title);
+  return candidate!==-1&&uniqueIndex(before,title)===index?candidate:0;
+ }
  function accept(sections){
   cloud=sections;
   if(sections?.length){
-   RS=sections.map(function(r){return[projectName(r[0]),projectName(r[1])]});D.rules=RS;save();
+   var next=sections.map(function(r){return[projectName(r[0]),projectName(r[1])]});
+   rs=readerIndex(RS,next,rs);
+   RS=next;D.rules=RS;save();
   }
  }
  function retry(){
