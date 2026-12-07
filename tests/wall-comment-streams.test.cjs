@@ -4,6 +4,9 @@ const path = require('node:path');
 const test = require('node:test');
 const src = fs.readFileSync(path.join(__dirname, '..', 'rp-social.js'), 'utf8');
 const code = src.slice(src.indexOf('  var commentStreams'), src.indexOf('  window.playerWallEntryVisible'));
+const openThread = src.slice(src.indexOf('  function openWallComment('), src.indexOf('  function paintWallCommentRows('));
+const channelOptions = src.slice(src.indexOf('  function wallChannelOptions('), src.indexOf('  function renderChannelFilter('));
+
 
 function fixture() {
   let uid = 'a', master = false, changeHash, buttons = [], opened = new Set();
@@ -21,16 +24,15 @@ function fixture() {
   const key = (uid, collection, id) => JSON.stringify([uid,collection,id]);
   const actions = new Function(
     'window','document','location','authApi','wallCommentUid','isMasterNow','wallCommentCollection','wallCommentKey',
-    'openWallCommentKeys','wallCommentTarget','openWallComment','paintWallCommentRows','esc',
-    code+'\nreturn {watchVisibleComments,syncWallCommentScope};'
+    'openWallCommentKeys','wallCommentTarget','paintWallCommentRows','esc',
+    code+openThread+'\nreturn {watchVisibleComments,syncWallCommentScope,openWallComment};'
   )(window,document,location,()=>api,()=>uid,()=>master,(s)=>s,key,()=>opened,
     (button)=>button.thread,
-    (button)=>{button.thread.dataset.open='true';button.thread.dataset.commentOwner=uid;},
     (target,id,collection,key,uid,rows)=>details.push({target,id,collection,uid,rows}),
     (value)=>String(value)
   );
   function card(collection, id) {
-    const thread={dataset:{}}, post={querySelector(){return this.preview;}};
+    const thread={dataset:{},querySelector(){return null}}, post={querySelector(){return this.preview;}};
     const toggle={isConnected:true,thread,dataset:{cloudComments:id,collection},setAttribute(){},
       closest(sel){return sel==='.post'?post:{after(el){post.preview=el;}};}};
     return toggle;
@@ -42,6 +44,7 @@ function fixture() {
   }
   return {calls,details,card,render,key,
     open(collection,id){opened.add(key(uid,collection,id));},
+    reopen(button){actions.openWallComment(button,button.dataset.cloudComments,button.dataset.collection,true);},
     setUser(newUid,newMaster){uid=newUid;master=newMaster;actions.syncWallCommentScope();},
     leave(){location.hash='#map';changeHash();}
   };
@@ -86,4 +89,34 @@ test('account or role changes discard old comment data and ignore late callbacks
   assert.equal(post.textContent,'Комментарий · 1');
   h.setUser('b',true);
   assert.ok(h.calls[1].stopped);
+});
+
+test('reopening a failed thread retries exactly once and ignores the old subscription', () => {
+  const h=fixture();
+  h.open('posts','one');
+  h.render([h.card('posts','one')]);
+  h.calls[0].error(new Error('offline'));
+  const post=h.card('posts','one');
+  h.render([post]); // routine redraw alone is not a retry
+  assert.equal(h.calls.length,1);
+  assert.equal(post.thread.textContent,'offline');
+  h.reopen(post);
+  assert.equal(h.calls.length,2);
+  assert.equal(h.calls[0].stopped,true);
+  h.reopen(post);
+  assert.equal(h.calls.length,2);
+  h.calls[0].next([{text:'late'}]);assert.equal(h.details.length,0);
+  h.calls[1].next([{text:'current'}]);
+  assert.equal(h.details.at(-1).rows[0].text,'current');
+});
+
+test('removing the last broadcast in a custom channel resets the real filter to All', () => {
+  const filter = new Function(channelOptions+`
+    let wallChannel='Тактика';
+    return entries=>({values:wallChannelOptions(entries),selected:wallChannel});
+  `)();
+  assert.equal(filter([{kind:'broadcast',channel:'Тактика'}]).selected,'Тактика');
+  const next=filter([{kind:'broadcast',channel:'События'}]);
+  assert.equal(next.selected,'all');
+  assert.equal(next.values.includes('Тактика'),false);
 });
