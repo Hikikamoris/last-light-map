@@ -2,8 +2,9 @@
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { deepEqual, equal } = require('node:assert/strict');
 
-const checkSettlementLinks = async function test(source){
+const checkSettlementLinks = async function test(source, scenario){
  const assert=(ok,detail)=>{if(!ok)throw Error(detail)};
  const legacyId="legacy:Старый форт";
  const affectedGroup={name:"Дозор",settlementId:legacyId,status:"active"};
@@ -22,14 +23,37 @@ const checkSettlementLinks = async function test(source){
  }}};
  const dossier={squad:()=>world.squads[0]};
  let generated=0;
- const names=["esc","document","window","isMaster","worldSyncReady","worldCloudExists","LLAuth","D","save","rState","toast","crypto","LLSquadDossier"];
- new Function(...names,source)(String,document,window,()=>true,true,true,window.LLAuth,world,()=>{},()=>{},()=>{},{randomUUID:()=>`test-${++generated}`},dossier);
+ const names=["esc","document","window","isMaster","worldSyncReady","worldCloudExists","LLAuth","D","save","rState","toast","crypto","LLSquadDossier","confirm"];
+ new Function(...names,source)(String,document,window,()=>true,true,true,window.LLAuth,world,()=>{},()=>{},()=>{},{randomUUID:()=>`test-${++generated}`},dossier,()=>true);
  const app=window.LLDevelopment;
  async function edit(index,name){
    forms["[data-dev-fields]"]=rows({name});forms["[data-settlement-economy]"]=rows({});
    await documentEvents.click({target:{closest:()=>({hasAttribute:()=>false,dataset:{dev:"settlement",index:String(index)}})}});
    await dialogEvents.submit({preventDefault(){}});
    assert(!errors.textContent,errors.textContent);
+ }
+ if(scenario){
+   const initial=world.squads[0].dossier;
+   initial.settlements.unshift({id:'st_fort',name:'Старый форт'});
+   initial.buildings.push({name:'Ферма',settlementId:'st_fort',location:'Старый форт',food:4}, {name:'Чужая ферма',settlementId:'st_other',location:'Старый форт'});
+   initial.combatGroups[0].settlementId='st_fort';initial.resources[0].settlementId='st_fort';
+   if(scenario==='rename')await edit(0,'Северный форт');
+   else await documentEvents.click({target:{closest:()=>({hasAttribute:()=>false,dataset:{dev:'delete-settlement',index:'0'}})}});
+   const squad=world.squads[0], saved=squad.dossier, places=app.settlements(squad);
+   const linked=[saved.buildings[0],saved.buildings[1],saved.buildings[3]];
+   const expectedId=scenario==='rename'?'st_fort':'';
+   equal(places.some(p=>p.name==='Старый форт'),false);
+   for(const building of linked){
+     equal(building.settlementId,expectedId);
+     equal(building.location,scenario==='rename'?'Северный форт':'');
+     equal(app.buildingSettlement(building,places)?.id,expectedId||undefined);
+   }
+   equal(saved.buildings.length,initial.buildings.length);
+   equal(saved.buildings[3].food,4);
+   deepEqual(saved.buildings[4],initial.buildings[4]);
+   equal(saved.combatGroups[0].settlementId,expectedId);
+   equal(saved.resources[0].settlementId,expectedId);
+   return;
  }
  assert(app.settlements(world.squads[0]).some(p=>p.id===legacyId),"fixture missing inferred settlement");
  await edit(1,"Новый форт");
@@ -47,3 +71,12 @@ const checkSettlementLinks = async function test(source){
 test('configuring an inferred settlement preserves related records', async () => {
   await checkSettlementLinks(readFileSync(join(__dirname, '..', 'squad-development.js'), 'utf8'));
 });
+
+for (const [scenario, message] of [
+  ['rename','renaming a saved settlement keeps buildings linked by the old name'],
+  ['delete','deleting a saved settlement with old building links does not recreate it'],
+]) {
+  test(message, async () => {
+    await checkSettlementLinks(readFileSync(join(__dirname, '..', 'squad-development.js'), 'utf8'), scenario);
+  });
+}
