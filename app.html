@@ -506,11 +506,40 @@ var groups={};
 Object.keys(TYPES).forEach(function(k){groups[k]=L.layerGroup().addTo(map)});
 var terr=L.layerGroup().addTo(map);
 function markerIconForPoint(p,size){var t=TYPES[p.t]?p.t:'post',color=/^#[0-9a-f]{6}$/i.test(String(p.c||''))?p.c:'',caption=String(p.caption||'').trim();return L.divIcon({className:'',html:'<div class="pin-wrap"><div class="pin t-'+t+'" '+(color?'style="--pin-color:'+color+'"':'')+'>'+ico(t,size||17)+'</div>'+(caption?'<span class="pin-caption">'+esc(caption)+'</span>':'')+'</div>',iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-14]})}
-function squadTerritoryPoints(x,y,r,count){var pts=[],i,a,n=Math.max(3,Math.floor(count||48));for(i=0;i<n;i++){a=i/n*Math.PI*2;pts.push([x+Math.cos(a)*r,y+Math.sin(a)*r])}return pts}
+var TERRITORY_RADIUS_MIN=60,TERRITORY_RADIUS_MAX=350,TERRITORY_RADIUS_DEFAULT=145;
+function effectiveTerritoryRadius(value){
+ var r=Number(value);
+ return Math.max(TERRITORY_RADIUS_MIN,Math.min(TERRITORY_RADIUS_MAX,Number.isFinite(r)&&r>0?r:TERRITORY_RADIUS_DEFAULT));
+}
+function publicTerritoryCenter(x,y){return Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&x<=W&&y>=0&&y<=H}
+function squadTerritoryPoints(x,y,r,count){
+ if(!publicTerritoryCenter(x,y))return [];
+ var pts=[],n=Math.max(3,Math.floor(count||48));
+ for(var i=0;i<n;i++){var a=i/n*Math.PI*2;pts.push([x+Math.cos(a)*r,y+Math.sin(a)*r])}
+ // Clip the polygon, rather than clamping its vertices one by one: keep edge intersections and corners.
+ [[0,0,1],[0,W,-1],[1,0,1],[1,H,-1]].forEach(function(edge){
+  var axis=edge[0],boundary=edge[1],side=edge[2],previous=pts[pts.length-1],next=[];
+  if(!previous)return;
+  pts.forEach(function(point){
+   var before=side*(previous[axis]-boundary)>=0,inside=side*(point[axis]-boundary)>=0;
+   if(before!==inside){
+    var t=(boundary-previous[axis])/(point[axis]-previous[axis]),other=1-axis,cross=[];
+    cross[axis]=boundary;cross[other]=previous[other]+t*(point[other]-previous[other]);next.push(cross);
+   }
+   if(inside)next.push(point);
+   previous=point;
+  });
+  pts=next;
+ });
+ function same(a,b){return a&&b&&Math.hypot(a[0]-b[0],a[1]-b[1])<1e-8}
+ pts=pts.filter(function(point,i){return !i||!same(point,pts[i-1])});
+ if(pts.length>1&&same(pts[0],pts[pts.length-1]))pts.pop();
+ return pts;
+}
 function drawMap(){Object.keys(groups).forEach(function(k){groups[k].clearLayers()});terr.clearLayers();
  D.pts.forEach(function(p,i){var t=TYPES[p.t]?p.t:'post',m=L.marker([H-p.y,p.x],{icon:markerIconForPoint(p,17)});
   m.bindPopup('<div class="pp"><div class="ph2"><span class="li t-'+t+'" '+(/^#[0-9a-f]{6}$/i.test(String(p.c||''))?'style="--pin-color:'+p.c+'"':'')+'>'+ico(t,15)+'</span><div><b>'+esc(p.n)+'</b><small>'+TYPES[t][1]+'</small></div></div>'+(p.d?'<p>'+esc(p.d)+'</p>':'')+'</div>');groups[t].addLayer(m)});
- D.squads.forEach(function(s){if(s.reg&&s.reg!=='approved')return;var x=Number(s.x),y=Number(s.y);if(!Number.isFinite(x)||!Number.isFinite(y))return;var hasTerritory=(D.zones||[]).some(function(z){return z&&z.t==='terr'&&String(z.squadId)===String(s.id)&&Array.isArray(z.pts)&&z.pts.length>=3});if(!hasTerritory){var radius=Math.max(60,Math.min(350,Number(s.territoryRadius)||145)),points=squadTerritoryPoints(x,y,radius).map(toLL);L.polygon(points,{pane:'mapFeatures',color:s.c,opacity:.65,fillColor:s.c,fillOpacity:.09,weight:1.5,dashArray:'7 7',interactive:false}).bindTooltip(s.n,{permanent:true,direction:'center',className:'lbl'}).addTo(terr)}})}
+ D.squads.forEach(function(s){if(s.reg&&s.reg!=='approved')return;var x=Number(s.x),y=Number(s.y);if(s.x==null||s.y==null||!publicTerritoryCenter(x,y))return;var hasTerritory=(D.zones||[]).some(function(z){return z&&z.t==='terr'&&String(z.squadId)===String(s.id)&&Array.isArray(z.pts)&&z.pts.length>=3});if(!hasTerritory){var radius=effectiveTerritoryRadius(s.territoryRadius),points=squadTerritoryPoints(x,y,radius).map(toLL);L.polygon(points,{pane:'mapFeatures',color:s.c,opacity:.65,fillColor:s.c,fillOpacity:.09,weight:1.5,dashArray:'7 7',interactive:false}).bindTooltip(s.n,{permanent:true,direction:'center',className:'lbl'}).addTo(terr)}})}
 function drawLeg(){var h='<h3 style="margin-bottom:8px">Легенда</h3><div class="eb" style="margin:8px 0">Отряды</div>';
  if(!D.squads.length)h+='<div style="color:var(--mu)">Пока нет отрядов.</div>';
  D.squads.forEach(function(s){h+='<div><span class="sw" style="background:'+s.c+'"></span>'+esc(s.n)+'</div>'});
@@ -717,8 +746,8 @@ function loadCloudApplications(){
 function applicationSquadFields(squad){
  return PF.filter(function(field){return field[0]!=='r.f'}).map(function(field){
   var key=field[0],value=gv(squad,key);
-  var limits=key==='x'?' max="'+W+'"':key==='y'?' max="'+H+'"':key==='mor'?' max="100"':key==='territoryRadius'?' max="350"':'';
-  var minimum=key==='territoryRadius'?60:key==='lvl'?1:0;
+  var limits=key==='x'?' max="'+W+'"':key==='y'?' max="'+H+'"':key==='mor'?' max="100"':key==='territoryRadius'?' max="'+TERRITORY_RADIUS_MAX+'"':'';
+  var minimum=key==='territoryRadius'?TERRITORY_RADIUS_MIN:key==='lvl'?1:0;
   return '<label class="fi">'+field[1]+'<input type="number" name="'+key+'" required min="'+minimum+'"'+limits+
    ' value="'+esc(value==null?0:value)+'"></label>';
  }).join('');
@@ -1162,6 +1191,24 @@ function parseMapImport(raw){
     (o.zt!==undefined&&(!Array.isArray(o.zt)||!o.zt.every(record)))||
     !o.l.every(function(line){return path(line,2)})||!o.z.every(function(zone){return path(zone,3)})||
     !o.b.every(position)||!o.p.every(position))throw Error('bad map');
+ ['l','z','b','p','zt'].forEach(function(key){
+  var ids=new Set();
+  var features=o[key]||[];
+  features.forEach(function(feature){
+   if(feature.id==null||feature.id==='')return;
+   if(typeof feature.id!=='string'&&!Number.isFinite(feature.id))throw Error('bad map id');
+   var id=String(feature.id);
+   if(ids.has(id)){var error=Error('duplicate map id');error.code='duplicate-map-id';throw error}
+   ids.add(id);
+  });
+  // Some older exports omit geometry IDs. Give each missing one an identity so selection and deletion stay unambiguous.
+  if(key!=='zt')features.forEach(function(feature){
+   if(feature.id!=null&&feature.id!=='')return;
+   var base=uid(),id=base,i=1;
+   while(ids.has(id))id=base+'-'+i++;
+   feature.id=id;ids.add(id);
+  });
+ });
  // Older exports may contain numeric strings. Use numbers to keep the draft editable.
  o.b.concat(o.p).forEach(function(point){point.x=Number(point.x);point.y=Number(point.y)});
  o.l.concat(o.z).forEach(function(shape){shape.pts=shape.pts.map(function(pair){return pair.map(Number)})});
@@ -1177,16 +1224,16 @@ function cent(p){var x=0,y=0;p.forEach(function(q){x+=q[0];y+=q[1]});return[x/p.
 function drawOn(g,ed){g.clearLayers();var V_=ed?VIS:{},on=function(k){return V_[k]!==false},ia=ed&&(TOOL==='sel'||TOOL==='era'),pn=ed?'editorFeatures':'mapFeatures';
   (D.zones||[]).forEach(function(z){if(!on('zones'))return;var owner=z.t==='terr'&&z.squadId!=null?(D.squads||[]).filter(function(s){return String(s.id)===String(z.squadId)})[0]:null,zc=owner&&/^#[0-9a-f]{6}$/i.test(String(owner.c||''))?owner.c:(/^#[0-9a-f]{6}$/i.test(String(z.c||''))?z.c:zoneColor(z.t)),caption=owner&&(!z.txt||z.txt==='ТЕРРИТОРИЯ'||z.txt===z.squadLabel)?owner.n:(!owner&&z.squadId!=null&&z.txt===z.squadLabel?'ТЕРРИТОРИЯ':z.txt),zoneOpacity=Number.isFinite(Number(z.fo))?Number(z.fo):zoneStyle(z.t)[2],softTerritory=z.t==='terr'&&!ed;var pl=L.polygon(z.pts.map(toLL),{pane:pn,color:zc,weight:softTerritory?1.5:2,opacity:softTerritory ? .65 : 1,dashArray:softTerritory?'7 7':'9 6',fillColor:zc,fillOpacity:softTerritory?Math.min(zoneOpacity,.09):zoneOpacity,interactive:ia,bubblingMouseEvents:false}).addTo(g);
    if(caption)L.marker(toLL(cent(z.pts)),{interactive:false,icon:L.divIcon({className:'',iconSize:[0,0],html:'<div class="ml c" style="color:'+zc+';font-size:15px"><span>'+esc(caption).replace(/\n/g,'<br>')+'</span></div>'})}).addTo(g);
-  if(ed){pl.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('zones',z.id);else if(VACT==='add'){SELO={k:'zones',id:z.id};handles();insp();insertZoneVertex(z,e.latlng)}else pick('zones',z.id)});pl.on('dblclick',function(e){L.DomEvent.stopPropagation(e);L.DomEvent.preventDefault(e)})}});
+  if(ed){pl.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('zones',z.id);else if(!handleZoneVertexClick(e.latlng))pick('zones',z.id)});pl.on('dblclick',function(e){L.DomEvent.stopPropagation(e);L.DomEvent.preventDefault(e)})}});
  (D.lines||[]).forEach(function(l){if(!LS[l.t]||!on(l.t))return;var s=LS[l.t],p=l.sm===false?l.pts:spl(l.pts),q=p.map(toLL),w=l.w||s[2];
   if(l.t==='river')L.polyline(q,{pane:pn,color:'#0e2a38',weight:w+3,opacity:.85,lineCap:'round',lineJoin:'round',interactive:false}).addTo(g);
   var pl=L.polyline(q,{pane:pn,color:l.c||s[1],weight:w,opacity:s[4],dashArray:s[3]||null,lineCap:'round',lineJoin:'round',interactive:ia,bubblingMouseEvents:false}).addTo(g);
-  if(ed)pl.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('lines',l.id);else pick('lines',l.id)})});
+  if(ed)pl.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('lines',l.id);else if(!handleZoneVertexClick(e.latlng))pick('lines',l.id)})});
  (D.labels||[]).forEach(function(b){if(!on('labels'))return;var m=L.marker(toLL([b.x,b.y]),{draggable:ed&&TOOL==='sel',interactive:ia,icon:lblIcon(b)}).addTo(g);
-  if(ed){m.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('labels',b.id);else pick('labels',b.id)});m.on('dragstart',pushU);m.on('dragend',function(e){var q=e.target.getLatLng();b.x=Math.round(q.lng);b.y=Math.round(H-q.lat);save();lite()})}})}
+  if(ed){m.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('labels',b.id);else if(!handleZoneVertexClick(e.latlng))pick('labels',b.id)});m.on('dragstart',pushU);m.on('dragend',function(e){var q=e.target.getLatLng();b.x=Math.round(q.lng);b.y=Math.round(H-q.lat);save();lite()})}})}
 function findSquadTerritory(s){if(!s||s.id==null)return null;return(D.zones||[]).filter(function(z){return z&&z.t==='terr'&&z.squadId!=null&&String(z.squadId)===String(s.id)&&Array.isArray(z.pts)&&z.pts.length>=3})[0]||null}
-function drawSquadTerritoryGuides(){if(!EM||VIS.zones===false)return;(D.squads||[]).forEach(function(s){if(s.reg&&s.reg!=='approved'||findSquadTerritory(s))return;var x=Number(s.x),y=Number(s.y);if(!Number.isFinite(x)||!Number.isFinite(y))return;var radius=Math.max(60,Math.min(350,Number(s.territoryRadius)||145)),area=L.polygon(squadTerritoryPoints(x,y,radius).map(toLL),{pane:'editorFeatures',color:s.c,weight:2,dashArray:'10 7',fillColor:s.c,fillOpacity:.12,interactive:TOOL==='sel',bubblingMouseEvents:false}).addTo(EG);area.bindTooltip(s.n,{permanent:true,direction:'center',className:'lbl'});area.on('click',function(e){if(TOOL!=='sel')return;L.DomEvent.stopPropagation(e);openSquadTerritory(s.id)})})}
-function openSquadTerritory(id){var s=(D.squads||[]).filter(function(q){return String(q.id)===String(id)})[0];if(!s){toast('Отряд не найден.','error');return}var z=findSquadTerritory(s);if(!z){var x=Number(s.x),y=Number(s.y);if(!Number.isFinite(x)||!Number.isFinite(y)){toast('У отряда сначала задайте координаты на карте в мастерской.','error');return}var radius=Math.max(60,Math.min(350,Number(s.territoryRadius)||145));z={id:uid(),t:'terr',pts:squadTerritoryPoints(x,y,radius,8),c:s.c,fo:.18,txt:s.n,squadId:s.id,squadLabel:s.n};pushU();D.zones.push(z);save()}VIS.zones=true;TERRITORY_PANEL=false;setT('sel');pick('zones',z.id);refresh();toast('Контур территории открыт. Перетаскивайте 8 вершин или добавляйте и удаляйте их справа.','ok')}
+function drawSquadTerritoryGuides(){if(!EM||VIS.zones===false)return;(D.squads||[]).forEach(function(s){if(s.reg&&s.reg!=='approved'||findSquadTerritory(s))return;var x=Number(s.x),y=Number(s.y);if(s.x==null||s.y==null||!publicTerritoryCenter(x,y))return;var radius=effectiveTerritoryRadius(s.territoryRadius),area=L.polygon(squadTerritoryPoints(x,y,radius).map(toLL),{pane:'editorFeatures',color:s.c,weight:2,dashArray:'10 7',fillColor:s.c,fillOpacity:.12,interactive:TOOL==='sel',bubblingMouseEvents:false}).addTo(EG);area.bindTooltip(s.n,{permanent:true,direction:'center',className:'lbl'});area.on('click',function(e){if(TOOL!=='sel')return;L.DomEvent.stopPropagation(e);if(!handleZoneVertexClick(e.latlng))openSquadTerritory(s.id)})})}
+function openSquadTerritory(id){var s=(D.squads||[]).filter(function(q){return String(q.id)===String(id)})[0];if(!s){toast('Отряд не найден.','error');return}var z=findSquadTerritory(s);if(!z){var x=Number(s.x),y=Number(s.y);if(s.x==null||s.y==null||!publicTerritoryCenter(x,y)){toast('Сначала задайте координаты отряда в пределах основной карты.','error');return}var radius=effectiveTerritoryRadius(s.territoryRadius);z={id:uid(),t:'terr',pts:squadTerritoryPoints(x,y,radius,8),c:s.c,fo:.18,txt:s.n,squadId:s.id,squadLabel:s.n};pushU();D.zones.push(z);save()}VIS.zones=true;TERRITORY_PANEL=false;setT('sel');pick('zones',z.id);refresh();toast('Контур территории открыт. Перетаскивайте вершины или добавляйте и удаляйте их справа.','ok')}
 function drawFeat(){drawOn(fx,false);if(EM){drawOn(EG,true);drawSquadTerritoryGuides()}}
 function lite(){drawFeat();drawEPts();handles();drawMap()}
 function refresh(){lite();insp()}
@@ -1199,7 +1246,7 @@ function handles(){if(!EM)return;EHG.clearLayers();var o=SO();if(!o||!o.pts)retu
 function insertZoneVertex(z,ll){if(TOOL!=='sel'||VACT!=='add'||!SELO||SELO.k!=='zones'||SELO.id!==z.id||!ll)return false;var pts=z.pts||[],p=EM.latLngToContainerPoint(ll),best=Infinity,bi=-1,bt=0;for(var i=0;i<pts.length;i++){var a=EM.latLngToContainerPoint(toLL(pts[i])),b=EM.latLngToContainerPoint(toLL(pts[(i+1)%pts.length])),dx=b.x-a.x,dy=b.y-a.y,len=dx*dx+dy*dy,t=len?((p.x-a.x)*dx+(p.y-a.y)*dy)/len:0;t=Math.max(0,Math.min(1,t));var qx=a.x+t*dx,qy=a.y+t*dy,d=Math.hypot(p.x-qx,p.y-qy);if(d<best){best=d;bi=i;bt=t}}if(bi<0){toast('У этой зоны нет контура для добавления вершины.','error');return false}var a=pts[bi],b=pts[(bi+1)%pts.length],v=[Math.round(a[0]+(b[0]-a[0])*bt),Math.round(a[1]+(b[1]-a[1])*bt)];if(pts.some(function(point){return Number(point[0])===v[0]&&Number(point[1])===v[1]})){toast('Новая точка совпадает с вершиной. Щёлкните чуть дальше вдоль контура.','error');return false}pushU();pts.splice(bi+1,0,v);VACT='';save();refresh();toast('Вершина добавлена. Перетащите её, чтобы изменить контур.','ok');return true}
 function simplifyZone(z){var pts=z&&z.pts||[],n=12;if(pts.length<=n){toast('У этой зоны уже немного вершин.','error');return false}var reduced=[];for(var i=0;i<n;i++)reduced.push(pts[Math.floor(i*pts.length/n)].slice());pushU();z.pts=reduced;VACT='';save();refresh();toast('Контур упрощён до 12 вершин.','ok');return true}
 function drawEPts(){if(!EM)return;EPG.clearLayers();if(VIS.pts===false)return;D.pts.forEach(function(p){p.id=p.id||uid();var m=L.marker(toLL([p.x,p.y]),{draggable:TOOL==='sel',icon:markerIconForPoint(p,17)}).addTo(EPG);
- m.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('pts',p.id);else pick('pts',p.id)});m.on('dragstart',pushU);m.on('dragend',function(e){var q=e.target.getLatLng();p.x=Math.round(q.lng);p.y=Math.round(H-q.lat);save();lite()})})}
+ m.on('click',function(e){L.DomEvent.stopPropagation(e);if(TOOL==='era')del1('pts',p.id);else if(!handleZoneVertexClick(e.latlng))pick('pts',p.id)});m.on('dragstart',pushU);m.on('dragend',function(e){var q=e.target.getLatLng();p.x=Math.round(q.lng);p.y=Math.round(H-q.lat);save();lite()})})}
 function newZone(p){var z=zoneStyle(ZT);return{id:uid(),t:zoneStyles()[ZT]?ZT:'danger',pts:p,c:z[1],fo:z[2],txt:z[3]}}
 function addZoneType(){var name=String($('zone-new-name')&&$('zone-new-name').value||'').trim(),color=String($('zone-new-color')&&$('zone-new-color').value||'#e2b94a');if(!name){toast('Введите название нового типа зоны.','error');return}if(!/^#[0-9a-f]{6}$/i.test(color))color='#e2b94a';var id='custom_'+uid().replace(/[^a-zA-Z0-9_-]/g,'');pushU();D.zoneTypes=D.zoneTypes||[];D.zoneTypes.push({id:id,name:name.slice(0,40),color:color,fill:.22,caption:name.slice(0,50)});ZT=id;VIS.zones=true;save();drawMap();drawLeg();drawTop();updatePreviewStyle();insp();toast('Тип зоны «'+name.slice(0,40)+'» добавлен. Сохраните изменения карты, чтобы он стал общим.','ok',6500)}
 function updatePreviewStyle(){if(!ETMP)return;var s=TOOL==='zone'?zoneStyle(ZT):(TOOL==='line'?LS[LT]:null);ETMP.setStyle({color:s?s[1]:'#ffe08a',weight:TOOL==='line'&&s?s[2]:2,dashArray:TOOL==='line'&&s?(s[3]||'6 6'):'9 6'})}
@@ -1212,17 +1259,24 @@ function nearZoneOutline(x,y,pts){if(!EM||!pts||!pts.length)return false;var p=E
 function eraseZoneAt(x,y){if(VIS.zones===false){toast('Сначала покажите слой зон.','error');return false}for(var i=D.zones.length-1;i>=0;i--){var z=D.zones[i];if(pointInZone(x,y,z.pts)||nearZoneOutline(x,y,z.pts)){del1('zones',z.id);return true}}toast('Кликни внутрь зоны или по её контуру, чтобы удалить её.','error');return false}
 function pathDist(ll,pts,closed){if(!EM||!pts||!pts.length)return Infinity;var p=EM.latLngToContainerPoint(ll),n=pts.length;if(n===1){var q=EM.latLngToContainerPoint(toLL(pts[0]));return Math.hypot(p.x-q.x,p.y-q.y)}var segs=closed?n:n-1,best=Infinity;for(var i=0;i<segs;i++){var a=EM.latLngToContainerPoint(toLL(pts[i])),b=EM.latLngToContainerPoint(toLL(pts[(i+1)%n])),dx=b.x-a.x,dy=b.y-a.y,len=dx*dx+dy*dy,t=len?((p.x-a.x)*dx+(p.y-a.y)*dy)/len:0;t=Math.max(0,Math.min(1,t));best=Math.min(best,Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy)))}return best}
 function selectAt(ll){if(!ll||!EM)return null;var x=ll.lng,y=H-ll.lat,p=EM.latLngToContainerPoint(ll),i,o,q;if(VIS.pts!==false)for(i=D.pts.length-1;i>=0;i--){o=D.pts[i];q=EM.latLngToContainerPoint(toLL([o.x,o.y]));if(Math.hypot(p.x-q.x,p.y-q.y)<=26)return{k:'pts',id:o.id}}if(VIS.labels!==false)for(i=D.labels.length-1;i>=0;i--){o=D.labels[i];q=EM.latLngToContainerPoint(toLL([o.x,o.y]));if(Math.hypot(p.x-q.x,p.y-q.y)<=30)return{k:'labels',id:o.id}}for(i=D.lines.length-1;i>=0;i--){o=D.lines[i];if(VIS[o.t]===false)continue;if(pathDist(ll,o.pts,false)<=18)return{k:'lines',id:o.id}}if(VIS.zones!==false)for(i=D.zones.length-1;i>=0;i--){o=D.zones[i];if(pointInZone(x,y,o.pts)||pathDist(ll,o.pts,true)<=18)return{k:'zones',id:o.id}}return null}
+function handleZoneVertexClick(ll){
+ if(TOOL!=='sel'||VACT!=='add'||!SELO||SELO.k!=='zones')return false;
+ var zone=SO();
+ if(zone&&VIS.zones!==false&&(pointInZone(ll.lng,H-ll.lat,zone.pts)||pathDist(ll,zone.pts,true)<=18))insertZoneVertex(zone,ll);
+ else toast('Щёлкните по выбранной зоне или рядом с её контуром.','error');
+ return true; // Keep the selected destination even when another feature was clicked.
+}
 function emClick(e){var x=Math.round(e.latlng.lng),y=Math.round(H-e.latlng.lat),p=[x,y];
  if(TOOL==='line'||TOOL==='zone'&&ZSH==='poly'){dpts.push(p);updatePreviewStyle();ETMP.setLatLngs(dpts.map(toLL))}
  else if(TOOL==='zone'&&ZSH==='ell'){if(!ecen){ecen=p;ETMP.setLatLngs([toLL(p)])}else{pushU();var z=newZone(ellPts(ecen,p));D.zones.push(z);ecen=null;ETMP.setLatLngs([]);pick('zones',z.id);save();refresh()}}
  else if(TOOL==='label'){pushU();var b={id:uid(),x:x,y:y,txt:'Новая метка',ic:LI,c:LC,sz:16,pos:'r'};D.labels.push(b);pick('labels',b.id);save();refresh()}
  else if(TOOL==='pt'){placePointAt(e.latlng)}
  else if(TOOL==='era'){eraseZoneAt(x,y)}
- else if(TOOL==='sel'){var hit=selectAt(e.latlng);if(hit&&VACT==='add'&&hit.k==='zones'){SELO={k:'zones',id:hit.id};handles();insp();insertZoneVertex(D.zones.filter(function(z){return z.id===hit.id})[0],e.latlng)}else if(hit)pick(hit.k,hit.id);else{SELO=null;VACT='';handles();insp()}}}
+ else if(TOOL==='sel'){if(handleZoneVertexClick(e.latlng))return;var hit=selectAt(e.latlng);if(hit)pick(hit.k,hit.id);else{SELO=null;VACT='';handles();insp()}}}
 function fi(l,f,v,t,x){return'<label class="fi">'+l+'<input data-ip="'+f+'" '+(t?'type="'+t+'" ':'')+(x||'')+' value="'+esc(v==null?'':v)+'"></label>'}
 function fs(l,f,opts,v){return'<label class="fi">'+l+'<select data-ip="'+f+'">'+opts.map(function(o){return'<option value="'+o[0]+'"'+(String(o[0])===String(v)?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+'</select></label>'}
 function insp(){if(!EM)return;var o=SO(),h='';
- if(!o&&TERRITORY_PANEL){h='<h3>Территории отрядов</h3><div style="margin-bottom:10px;color:var(--mu);font-size:12px;line-height:1.45">Выберите отряд, чтобы создать контур по текущей области или продолжить редактирование существующего. Затем перетаскивайте вершины на карте.</div>';var squads=(D.squads||[]).filter(function(s){return !s.reg||s.reg==='approved'});if(!squads.length)h+='<div style="color:var(--mu)">Пока нет одобренных отрядов.</div>';squads.forEach(function(s){var z=findSquadTerritory(s),hasCoords=Number.isFinite(Number(s.x))&&Number.isFinite(Number(s.y));h+='<div class="card" style="padding:10px;margin:8px 0"><b><span class="sw" style="background:'+s.c+'"></span>'+esc(s.n)+'</b><div style="margin:5px 0 8px;color:var(--mu);font-size:12px">'+(z?'Контур · '+z.pts.length+' вершин':'Ориентировочная область · радиус '+(Number(s.territoryRadius)||145))+'</div><button class="pr" data-squad-territory="'+esc(s.id)+'" '+(hasCoords?'':'disabled')+'>'+(z?'Редактировать контур':'Создать контур')+'</button>'+(hasCoords?'':'<small style="display:block;margin-top:5px;color:var(--mu)">Сначала задайте координаты отряда в мастерской.</small>')+'</div>'});$('einsp').innerHTML=h;return}
+ if(!o&&TERRITORY_PANEL){h='<h3>Территории отрядов</h3><div style="margin-bottom:10px;color:var(--mu);font-size:12px;line-height:1.45">Выберите отряд, чтобы создать контур по текущей области или продолжить редактирование существующего. Затем перетаскивайте вершины на карте.</div>';var squads=(D.squads||[]).filter(function(s){return !s.reg||s.reg==='approved'});if(!squads.length)h+='<div style="color:var(--mu)">Пока нет одобренных отрядов.</div>';squads.forEach(function(s){var z=findSquadTerritory(s),hasCoords=!!z||s.x!=null&&s.y!=null&&publicTerritoryCenter(Number(s.x),Number(s.y));h+='<div class="card" style="padding:10px;margin:8px 0"><b><span class="sw" style="background:'+s.c+'"></span>'+esc(s.n)+'</b><div style="margin:5px 0 8px;color:var(--mu);font-size:12px">'+(z?'Контур · '+z.pts.length+' вершин':'Ориентировочная область · радиус '+effectiveTerritoryRadius(s.territoryRadius))+'</div><button class="pr" data-squad-territory="'+esc(s.id)+'" '+(hasCoords?'':'disabled')+'>'+(z?'Редактировать контур':'Создать контур')+'</button>'+(hasCoords?'':'<small style="display:block;margin-top:5px;color:var(--mu)">Сначала задайте координаты отряда в мастерской.</small>')+'</div>'});$('einsp').innerHTML=h;return}
  if(o){h+='<h3>Свойства</h3>';
   if(SELO.k==='lines')h+=fs('Тип','t',Object.keys(LS).map(function(k){return[k,LS[k][0]]}),o.t)+fi('Толщина','w',o.w||LS[o.t][2],'range','min="1" max="30"')+fi('Цвет','c',o.c||LS[o.t][1],'color')+'<label class="fi"><input type="checkbox" data-ip="sm" '+(o.sm!==false?'checked':'')+' style="width:auto"> Сглаживать</label>';
    else if(SELO.k==='zones'){var squadOptions=[['','Без отряда']].concat((D.squads||[]).filter(function(s){return !s.reg||s.reg==='approved'}).map(function(s){return[String(s.id),s.n]}));h+=fs('Тип','t',zoneOptions(),o.t)+(o.t==='terr'?fs('Отряд-владелец','squadId',squadOptions,o.squadId||''):'')+((o.t==='terr'&&o.squadId)?'<div style="margin:-2px 0 8px;color:var(--mu);font-size:12px">Цвет области будет совпадать с цветом отряда.</div>':fi('Цвет','c',o.c||zoneColor(o.t),'color'))+fi('Заливка','fo',o.fo,'range','min="0" max="0.7" step="0.02"')+fi('Название на карте','txt',o.txt,'text','maxlength="50"')+'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px"><button data-ia="vadd" class="'+(VACT==='add'?'pr':'')+'">Добавить вершину</button><button data-ia="vdel" class="'+(VACT==='del'?'pr':'')+'">Удалить вершину</button>'+(o.pts&&o.pts.length>16?'<button data-ia="simplify">Упростить контур</button>':'')+'</div><div style="margin:8px 0;color:var(--mu);font-size:12px;line-height:1.45">'+(VACT==='add'?'Кликните по заливке зоны или её контуру, чтобы вставить точку на ближайший участок границы.':VACT==='del'?'Кликните по вершине, чтобы удалить её.':'Перетаскивайте вершины для изменения контура.')+'</div>'}
@@ -1282,7 +1336,7 @@ $('ed2').addEventListener('click',function(e){var t=e.target.closest('button,a')
  else if((x=t.getAttribute('data-ib'))){if(x==='undo')undo();else if(x==='redo')redo();else if(x==='fit')EM.fitBounds(LLFrontier.bounds);else if(x==='recon')LLFrontier.open();else if(x==='territories'){SELO=null;setT('sel');VIS.zones=true;TERRITORY_PANEL=true;drawFeat();drawTop();insp();$('ehint').textContent='Выберите отряд справа или нажмите на его контур на карте.'}else if(x==='publish')publishMapDraft();else if(x==='discard')discardMapDraft();else if(x==='route'){VIS.route=true;setT('line');LT='route';updatePreviewStyle();drawTop();insp();$('ehint').textContent='Маршрут: ставьте точки на карте, Enter — закончить, Esc — отменить.'}else if(x==='point'){VIS.pts=true;setT('pt');PT='post';drawTop();insp();$('ehint').textContent='Значок: выберите тип справа, затем кликните на карте.'}}
  else if((x=t.getAttribute('data-squad-territory'))){openSquadTerritory(x)}
  else if((x=t.getAttribute('data-iv'))){VIS[x]=VIS[x]===false;var obj=SO();if(obj&&VIS[x]===false&&(SELO.k==='lines'?obj.t:SELO.k)===x){SELO=null;VACT='';handles();insp()}drawFeat();drawEPts();drawTop()}
- else if((x=t.getAttribute('data-ie'))){if(x==='exp'){$('emt').value=snap();openMapDraftCopies();$('emod').style.display='flex'}else if(x==='x')$('emod').style.display='none';else if(x==='imp'){try{var draft=parseMapImport($('emt').value);pushU();ld(draft);$('emod').style.display='none'}catch(er){toast('Не удалось импортировать карту. Вставьте полный JSON из экспорта редактора.','error')}}}
+ else if((x=t.getAttribute('data-ie'))){if(x==='exp'){$('emt').value=snap();openMapDraftCopies();$('emod').style.display='flex'}else if(x==='x')$('emod').style.display='none';else if(x==='imp'){try{var draft=parseMapImport($('emt').value);pushU();ld(draft);$('emod').style.display='none'}catch(er){toast(er.code==='duplicate-map-id'?'В файле есть объекты с одинаковыми идентификаторами. Исправьте дубликаты перед импортом.':'Не удалось импортировать карту. Вставьте полный JSON из экспорта редактора.','error')}}}
  else if((x=t.getAttribute('data-lt'))){LT=x;VIS[x]=true;updatePreviewStyle();drawTop();insp();$('ehint').textContent=x==='route'?'Маршрут: ставьте точки на карте, Enter — закончить, Esc — отменить.':HN.line}
  else if((x=t.getAttribute('data-zshape'))){ZSH=x==='ell'?'ell':'poly';cancel1();drawTop();updatePreviewStyle();insp();$('ehint').textContent=ZSH==='ell'?HN.ell:HN.zone}
  else if((x=t.getAttribute('data-zt'))){ZT=zoneStyles()[x]?x:'danger';VIS.zones=true;updatePreviewStyle();drawTop();insp()}
@@ -1307,6 +1361,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261120-map-detail1"></script><script src="./order-articles.js?v=20261205-order-drafts1"></script><script src="./rp-social.js?v=20261207-audit-fixes1"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes1"></script><script src="./squad-settings.js?v=20261205-recon-review1"></script><script src="./squad-development.js?v=20261207-audit-fixes1"></script>
-<script src="./squad-combat.js?v=20261207-audit-fixes1"></script><script src="./order-reference.js?v=20261207-audit-fixes1"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261207-rules-selection1"></script>
-<script src="./turn-saves.js?v=20261205-clock-archive1"></script><script type="module" src="./firebase-auth.js?v=20261207-rules-media1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>
+</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=20261207-audit-fixes2"></script><script src="./rp-social.js?v=20261207-audit-fixes1"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes1"></script><script src="./squad-settings.js?v=20261207-audit-fixes2"></script><script src="./squad-development.js?v=20261207-audit-fixes2"></script>
+<script src="./squad-combat.js?v=20261207-audit-fixes1"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261207-audit-fixes2"></script>
+<script src="./turn-saves.js?v=20261207-audit-fixes2"></script><script type="module" src="./firebase-auth.js?v=20261207-rules-media1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>

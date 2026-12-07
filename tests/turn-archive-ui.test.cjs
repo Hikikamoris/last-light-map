@@ -69,3 +69,34 @@ test('failed archive refresh removes stale restore and reset controls', async ()
   assert.equal(dialog.querySelector('[type=submit]').disabled,true);
   assert.equal(dialog.querySelector('[data-first-turn]').disabled,true);
 });
+
+test('archive refresh retains the selected snapshot, and never swaps it for a different one', async () => {
+  const clock={turn:8,year:2,month:7,day:1};
+  const items=['recent','older','newest'].map(id=>({id,clock,kind:'turn',createdMs:100}));
+  let entries=items.slice(0,2);
+  const fields=new Map(['[type=submit]','[data-first-turn]','[role=status]'].map(key=>[key,{}]));
+  const dialog={open:false,handlers:{},setAttribute(){},addEventListener(key,fn){this.handlers[key]=fn},
+    showModal(){this.open=true},querySelector:k=>fields.get(k),querySelectorAll:()=>fields.values()};
+  const window={addEventListener(){}};
+  new Function('window','document','LLAuth','esc','LLAuthState','isMaster',archive)(
+    window,{createElement:()=>dialog,body:{append(){}}},{listTurnSaves:async()=>({entries,current:clock})},String,{user:{uid:'m'}},()=>true);
+  await window.LLTurnSaves.open();
+  assert.match(dialog.innerHTML,/value="recent" checked/);
+  const choose=value=>dialog.handlers.change({target:{name:'point',value,checked:true}});
+  const refresh=async()=>{
+    dialog.handlers.click({target:{closest:s=>s==='[data-refresh]'}});
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  choose('older');
+  entries=[items[2],items[1],items[0]];
+  await refresh();
+  assert.match(dialog.innerHTML,/value="older" checked/);
+  assert.equal(fields.get('[type=submit]').disabled,false);
+  entries=[items[2],items[0]];
+  await refresh();
+  assert.doesNotMatch(dialog.innerHTML,/" checked/);
+  assert.match(dialog.innerHTML,/Выбранное сохранение больше недоступно/);
+  assert.equal(fields.get('[type=submit]').disabled,true);
+  choose('recent');
+  assert.equal(fields.get('[type=submit]').disabled,false);
+});
