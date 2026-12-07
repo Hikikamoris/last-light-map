@@ -37,7 +37,7 @@
     var out = { t: type, s: Math.max(1, Math.min(18, Math.round(Number(shape.s) || 4))), fill: !!shape.fill };
     if (type === "p" || type === "e") {
       if (!Array.isArray(shape.points) || shape.points.length < 2) return null;
-      out.points = shape.points.slice(0, 240).map(function (point) { return { x: coord(point.x), y: coord(point.y) }; });
+      out.points = compactStudioStroke(shape.points).map(function (point) { return { x: coord(point.x), y: coord(point.y) }; });
       return out.points.length >= 2 ? out : null;
     }
     if (type === "L") {
@@ -48,6 +48,19 @@
     out.s = Math.max(3, Math.min(18, Math.round(Number(shape.s) || 10)));
     out.r = Math.max(0, Math.min(7, Math.round(Number(shape.r) || 0)));
     return out;
+  }
+
+  var STUDIO_STROKE_POINTS = 240;
+  function compactStudioStroke(points) {
+    if (points.length <= STUDIO_STROKE_POINTS) return points;
+    // Keep both ends and sample the complete stroke within the existing marker size budget.
+    return Array.from({ length: STUDIO_STROKE_POINTS }, function (_, index) {
+      return points[Math.round(index * (points.length - 1) / (STUDIO_STROKE_POINTS - 1))];
+    });
+  }
+
+  function studioMinShapeSize(shape) {
+    return shape && (shape.t === "p" || shape.t === "L" || shape.t === "e") ? 1 : 3;
   }
 
   function parseStudioDesign(value) {
@@ -172,11 +185,27 @@
     shape.r = ((Number(shape.r) || 0) + (direction < 0 ? 7 : 1)) % 8;
   }
 
+  function geometryPointsForStudioMove(shape) {
+    if (shape.t === "p" || shape.t === "e") return shape.points;
+    if (shape.t === "L") return [{ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }];
+    return [shape];
+  }
+
   function moveStudioShape(shape, dx, dy) {
-    function shift(value) { return Math.max(3, Math.min(97, Math.round(value))); }
-    if (shape.t === "p" || shape.t === "e") { shape.points.forEach(function (point) { point.x = shift(point.x + dx); point.y = shift(point.y + dy); }); return; }
-    if (shape.t === "L") { shape.x1 = shift(shape.x1 + dx); shape.y1 = shift(shape.y1 + dy); shape.x2 = shift(shape.x2 + dx); shape.y2 = shift(shape.y2 + dy); return; }
-    shape.x = shift(shape.x + dx); shape.y = shift(shape.y + dy);
+    var points = geometryPointsForStudioMove(shape);
+    var minX = 100, maxX = 0, minY = 100, maxY = 0;
+    points.forEach(function (point) {
+      minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+    });
+    // Limit a single offset for the whole shape, not individual vertices or ends.
+    dx = Math.max(-minX, Math.min(100 - maxX, dx));
+    dy = Math.max(-minY, Math.min(100 - maxY, dy));
+    points.forEach(function (point) { point.x += dx; point.y += dy; });
+    if (shape.t === "L") {
+      shape.x1 = points[0].x; shape.y1 = points[0].y;
+      shape.x2 = points[1].x; shape.y2 = points[1].y;
+    }
   }
 
   function markerDesignSvg(symbol, size) {
@@ -195,7 +224,7 @@
     if (shape.t === "e") return "";
     var x = Math.round(Number(shape.x) || 0), y = Math.round(Number(shape.y) || 0), s = Math.max(1, Math.min(22, Number(shape.s) || 4));
     var angle = (Number(shape.r) || 0) * 45, width = shape.t === "p" || shape.t === "L" ? s : Math.max(1, s / 3);
-    var attrs = (index >= 0 ? 'data-studio-shape="' + index + '" ' : "") + 'fill="' + (shape.fill && shape.t !== "p" && shape.t !== "L" ? color : "none") + '" stroke="' + color + '" stroke-width="' + (selected ? Math.max(width, 4) : width) + '" stroke-linecap="round" stroke-linejoin="round"';
+    var attrs = (index >= 0 ? 'data-studio-shape="' + index + '" ' : "") + 'fill="' + (shape.fill && shape.t !== "p" && shape.t !== "L" ? color : "none") + '" stroke="' + color + '" stroke-width="' + (selected && studioMinShapeSize(shape) > 1 ? Math.max(width, 4) : width) + '" stroke-linecap="round" stroke-linejoin="round"';
     var transform = angle ? ' transform="rotate(' + angle + ' ' + x + ' ' + y + ')"' : "";
     if (shape.t === "c") return '<circle ' + attrs + ' cx="' + x + '" cy="' + y + '" r="' + s + '"></circle>';
     if (shape.t === "s") return '<rect ' + attrs + ' x="' + (x - s) + '" y="' + (y - s) + '" width="' + (s * 2) + '" height="' + (s * 2) + '" rx="2"' + transform + '></rect>';
@@ -214,27 +243,29 @@
 
   var studioMaskSequence = 0;
   function studioShapesMarkup(shapes, color, selected) {
-    var output = "", solids = [], erasers = [], sequence = ++studioMaskSequence;
+    var output = [], solids = [], erasers = [], sequence = ++studioMaskSequence;
     function flush() {
-      if (!solids.length) { erasers = []; return; }
-      var content = solids.map(function (item) { return studioShapeMarkup(item.shape, color, item.index, item.index === selected); }).join("");
+      if (!solids.length) return;
+      var content = solids.map(function (item) { return studioShapeMarkup(item.shape, color, item.index, item.index === selected); }).reverse().join("");
       if (erasers.length) {
-        var id = "ll-erase-" + sequence + "-" + solids[0].index;
-        var erasePaths = erasers.map(function (erase) {
-          var d = erase.points.map(function (point, index) { return (index ? "L" : "M") + Math.round(point.x) + " " + Math.round(point.y); }).join(" ");
-          return '<path d="' + d + '" fill="none" stroke="black" stroke-width="' + Math.max(1, Math.min(18, Number(erase.s) || 4)) + '" stroke-linecap="round" stroke-linejoin="round"></path>';
-        }).join("");
-        output += '<defs><mask id="' + id + '" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100" style="mask-type:luminance"><rect x="0" y="0" width="100" height="100" fill="white"></rect>' + erasePaths + '</mask></defs><g mask="url(#' + id + ')">' + content + '</g>';
-      } else output += content;
-      solids = []; erasers = [];
+        var id = "ll-erase-" + sequence + "-" + solids[solids.length - 1].index;
+        output.push('<defs><mask id="' + id + '" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100" style="mask-type:luminance"><rect x="0" y="0" width="100" height="100" fill="white"></rect>' + erasers.slice().reverse().join("") + '</mask></defs><g mask="url(#' + id + ')">' + content + '</g>');
+      } else output.push(content);
+      solids = [];
     }
-    (shapes || []).forEach(function (shape, index) {
-      if (shape.t === "e") { if (solids.length) erasers.push(shape); return; }
-      if (erasers.length && solids.length) flush();
-      solids.push({ shape: shape, index: index });
-    });
+    // A stroke erases all older ink beneath it, never ink drawn afterwards.
+    for (var index = (shapes || []).length - 1; index >= 0; index--) {
+      var shape = shapes[index];
+      if (shape.t !== "e") {
+        solids.push({ shape: shape, index: index });
+        continue;
+      }
+      flush();
+      var d = shape.points.map(function (point, i) { return (i ? "L" : "M") + Math.round(point.x) + " " + Math.round(point.y); }).join(" ");
+      erasers.push('<path d="' + d + '" fill="none" stroke="black" stroke-width="' + Math.max(1, Math.min(18, Number(shape.s) || 4)) + '" stroke-linecap="round" stroke-linejoin="round"></path>');
+    }
     flush();
-    return output;
+    return output.reverse().join("");
   }
 
   function studioShapesSvgMarkup(shapes, color, size, selected) {
@@ -643,7 +674,7 @@
     var selected = studioState.selected >= 0 ? studioState.shapes[studioState.selected] : null;
     var design = serializeStudioDesign(studioState.shapes);
     var legacy = encodeMarkerDesign(studioState.shapes);
-    return '<div class="marker-studio"><div class="eb">МАСТЕРСКАЯ · Divide et Impera Последний рассвет</div><h1>Редактор значков</h1><p>Соберите значок из фигур или рисуйте мышью и пальцем. Кисть рисует, ластик стирает части рисунка, а выбранные фигуры можно поворачивать. Шаблоны сохраняются в этом браузере.</p><div class="marker-studio-grid"><div class="card marker-studio-controls"><h3>Готовые шаблоны</h3><div class="marker-studio-preset-grid">' + presetCards + '</div><label class="fi">Название шаблона<input data-studio-field="name" maxlength="48" value="' + esc(studioState.name) + '"></label><label class="fi">Заголовок метки<input data-studio-field="title" maxlength="100" value="' + esc(studioState.title) + '"></label><label class="fi">Цвет<input type="color" data-studio-field="color" value="' + esc(validPrivateColor(studioState.color)) + '"></label><label class="fi">Короткая надпись на карте<input data-studio-field="caption" maxlength="48" value="' + esc(studioState.caption) + '" placeholder="Например: РАДИО"></label><label class="fi">Описание<textarea data-studio-field="description" rows="3" maxlength="1000">' + esc(studioState.description) + '</textarea></label><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="pr" type="button" data-studio-save>Сохранить шаблон</button><button type="button" data-studio-use>Сохранить и выбрать</button>' + (studioTemplateBase ? '<button type="button" data-studio-save-copy>Сохранить как копию</button>' : '') + '</div><p class="marker-studio-note" data-studio-template-status role="status">' + esc(studioTemplateNotice) + '</p><div class="marker-studio-note">После выбора шаблона редактор карты откроется на личной метке, где можно указать получателей. Сам значок синхронизируется вместе с меткой.</div><h3 style="margin-top:18px">Мои шаблоны</h3><div class="marker-studio-saved">' + savedHtml + '</div></div><div class="card marker-studio-work"><h3>Рабочая область</h3><div class="marker-studio-tools"><button type="button" data-studio-tool="c" class="' + (studioTool === "c" ? "on" : "") + '">Круг</button><button type="button" data-studio-tool="s" class="' + (studioTool === "s" ? "on" : "") + '">Квадрат</button><button type="button" data-studio-tool="l" class="' + (studioTool === "l" ? "on" : "") + '">Палочка</button><button type="button" data-studio-tool="t" class="' + (studioTool === "t" ? "on" : "") + '">Треугольник</button><button type="button" data-studio-tool="d" class="' + (studioTool === "d" ? "on" : "") + '">Ромб</button><button type="button" data-studio-tool="x" class="' + (studioTool === "x" ? "on" : "") + '">Крест</button><button type="button" data-studio-tool="L" class="' + (studioTool === "L" ? "on" : "") + '">Прямая линия</button><button type="button" data-studio-tool="p" class="' + (studioTool === "p" ? "on" : "") + '">Кисть</button><button type="button" data-studio-tool="e" class="' + (studioTool === "e" ? "on" : "") + '">Ластик</button></div><div class="marker-studio-canvas-wrap"><svg id="marker-design-canvas" class="marker-studio-canvas" viewBox="0 0 100 100" role="img" aria-label="Поле сборки значка"></svg></div><div class="marker-studio-selection"><button type="button" data-studio-history="undo" ' + (!studioUndo.length ? "disabled" : "") + ' title="Отменить последнее изменение">↶ Назад</button><button type="button" data-studio-history="redo" ' + (!studioRedo.length ? "disabled" : "") + ' title="Повторить отменённое изменение">↷ Вперёд</button><span data-studio-selection style="flex:1">Выберите фигуру или инструмент.</span><button type="button" data-studio-rotate="-1" title="Повернуть против часовой стрелки">↶ Повернуть влево</button><button type="button" data-studio-rotate="1" title="Повернуть по часовой стрелке">↷ Повернуть вправо</button></div><div class="marker-studio-selection"><label>Кисть <input type="range" id="studio-brush-size" min="1" max="18" value="' + studioBrushSize + '" aria-label="Толщина кисти"></label><span data-studio-brush-value>' + studioBrushSize + '</span><label>Ластик <input type="range" id="studio-eraser-size" min="1" max="18" value="' + studioEraserSize + '" aria-label="Размер ластика"></label><span data-studio-eraser-value>' + studioEraserSize + '</span><label><input type="checkbox" data-studio-fill ' + (studioFill ? "checked" : "") + ' style="width:auto"> Заливка новых фигур</label></div><div class="marker-studio-selection"><label>Размер фигуры <input type="range" id="studio-shape-size" min="3" max="18" value="' + (selected ? selected.s : 10) + '" ' + (!selected ? "disabled" : "") + '></label><button type="button" data-studio-fill-selected ' + (!selected || selected.t === "p" || selected.t === "L" ? "disabled" : "") + '>' + (selected && selected.fill ? "Убрать заливку" : "Залить фигуру") + '</button><button type="button" data-studio-delete ' + (!selected ? "disabled" : "") + '>Удалить фигуру</button></div><div class="marker-studio-preview" style="margin-top:14px">' + privateIcon({ design: design, symbol: legacy, color: studioState.color, caption: studioState.caption }).options.html + '<span><b data-studio-preview-title>' + esc(studioState.title || "Личная метка") + '</b><small data-studio-preview-caption>' + esc(studioState.caption || "Без подписи на карте") + '</small></span></div></div></div></div>';
+    return '<div class="marker-studio"><div class="eb">МАСТЕРСКАЯ · Divide et Impera Последний рассвет</div><h1>Редактор значков</h1><p>Соберите значок из фигур или рисуйте мышью и пальцем. Кисть рисует, ластик стирает части рисунка, а выбранные фигуры можно поворачивать. Шаблоны сохраняются в этом браузере.</p><div class="marker-studio-grid"><div class="card marker-studio-controls"><h3>Готовые шаблоны</h3><div class="marker-studio-preset-grid">' + presetCards + '</div><label class="fi">Название шаблона<input data-studio-field="name" maxlength="48" value="' + esc(studioState.name) + '"></label><label class="fi">Заголовок метки<input data-studio-field="title" maxlength="100" value="' + esc(studioState.title) + '"></label><label class="fi">Цвет<input type="color" data-studio-field="color" value="' + esc(validPrivateColor(studioState.color)) + '"></label><label class="fi">Короткая надпись на карте<input data-studio-field="caption" maxlength="48" value="' + esc(studioState.caption) + '" placeholder="Например: РАДИО"></label><label class="fi">Описание<textarea data-studio-field="description" rows="3" maxlength="1000">' + esc(studioState.description) + '</textarea></label><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="pr" type="button" data-studio-save>Сохранить шаблон</button><button type="button" data-studio-use>Сохранить и выбрать</button>' + (studioTemplateBase ? '<button type="button" data-studio-save-copy>Сохранить как копию</button>' : '') + '</div><p class="marker-studio-note" data-studio-template-status role="status">' + esc(studioTemplateNotice) + '</p><div class="marker-studio-note">После выбора шаблона редактор карты откроется на личной метке, где можно указать получателей. Сам значок синхронизируется вместе с меткой.</div><h3 style="margin-top:18px">Мои шаблоны</h3><div class="marker-studio-saved">' + savedHtml + '</div></div><div class="card marker-studio-work"><h3>Рабочая область</h3><div class="marker-studio-tools"><button type="button" data-studio-tool="c" class="' + (studioTool === "c" ? "on" : "") + '">Круг</button><button type="button" data-studio-tool="s" class="' + (studioTool === "s" ? "on" : "") + '">Квадрат</button><button type="button" data-studio-tool="l" class="' + (studioTool === "l" ? "on" : "") + '">Палочка</button><button type="button" data-studio-tool="t" class="' + (studioTool === "t" ? "on" : "") + '">Треугольник</button><button type="button" data-studio-tool="d" class="' + (studioTool === "d" ? "on" : "") + '">Ромб</button><button type="button" data-studio-tool="x" class="' + (studioTool === "x" ? "on" : "") + '">Крест</button><button type="button" data-studio-tool="L" class="' + (studioTool === "L" ? "on" : "") + '">Прямая линия</button><button type="button" data-studio-tool="p" class="' + (studioTool === "p" ? "on" : "") + '">Кисть</button><button type="button" data-studio-tool="e" class="' + (studioTool === "e" ? "on" : "") + '">Ластик</button></div><div class="marker-studio-canvas-wrap"><svg id="marker-design-canvas" class="marker-studio-canvas" viewBox="0 0 100 100" role="img" aria-label="Поле сборки значка"></svg></div><div class="marker-studio-selection"><button type="button" data-studio-history="undo" ' + (!studioUndo.length ? "disabled" : "") + ' title="Отменить последнее изменение">↶ Назад</button><button type="button" data-studio-history="redo" ' + (!studioRedo.length ? "disabled" : "") + ' title="Повторить отменённое изменение">↷ Вперёд</button><span data-studio-selection style="flex:1">Выберите фигуру или инструмент.</span><button type="button" data-studio-rotate="-1" title="Повернуть против часовой стрелки">↶ Повернуть влево</button><button type="button" data-studio-rotate="1" title="Повернуть по часовой стрелке">↷ Повернуть вправо</button></div><div class="marker-studio-selection"><label>Кисть <input type="range" id="studio-brush-size" min="1" max="18" value="' + studioBrushSize + '" aria-label="Толщина кисти"></label><span data-studio-brush-value>' + studioBrushSize + '</span><label>Ластик <input type="range" id="studio-eraser-size" min="1" max="18" value="' + studioEraserSize + '" aria-label="Размер ластика"></label><span data-studio-eraser-value>' + studioEraserSize + '</span><label><input type="checkbox" data-studio-fill ' + (studioFill ? "checked" : "") + ' style="width:auto"> Заливка новых фигур</label></div><div class="marker-studio-selection"><label><span data-studio-shape-size-label>Размер фигуры</span> <input type="range" id="studio-shape-size" min="' + studioMinShapeSize(selected) + '" max="18" value="' + (selected ? selected.s : 10) + '" ' + (!selected ? "disabled" : "") + '></label><button type="button" data-studio-fill-selected ' + (!selected || selected.t === "p" || selected.t === "L" ? "disabled" : "") + '>' + (selected && selected.fill ? "Убрать заливку" : "Залить фигуру") + '</button><button type="button" data-studio-delete ' + (!selected ? "disabled" : "") + '>Удалить фигуру</button></div><div class="marker-studio-preview" style="margin-top:14px">' + privateIcon({ design: design, symbol: legacy, color: studioState.color, caption: studioState.caption }).options.html + '<span><b data-studio-preview-title>' + esc(studioState.title || "Личная метка") + '</b><small data-studio-preview-caption>' + esc(studioState.caption || "Без подписи на карте") + '</small></span></div></div></div></div>';
   }
 
   function renderStudioCanvas() {
@@ -659,7 +690,12 @@
     var selection = document.querySelector("[data-studio-selection]"), slider = document.getElementById("studio-shape-size");
     var selected = studioState.selected >= 0 ? studioState.shapes[studioState.selected] : null;
     if (selection) selection.textContent = selected ? "Фигура " + (studioState.selected + 1) + " выбрана · перетащите её" : studioTool === "e" ? "Проведите ластиком по рисунку, чтобы стереть его части" : studioTool === "p" ? "Рисуйте по полю, удерживая кнопку мыши или касаясь экрана" : studioTool === "L" ? "Потяните по полю, чтобы провести прямую линию" : studioTool ? "Щёлкните или потяните по полю, чтобы добавить фигуру" : "Выберите фигуру или инструмент.";
-    if (slider) { slider.disabled = !selected; if (selected) slider.value = selected.s; }
+    if (slider) {
+      slider.disabled = !selected; slider.min = String(studioMinShapeSize(selected));
+      if (selected) slider.value = selected.s;
+    }
+    var sizeLabel = document.querySelector("[data-studio-shape-size-label]");
+    if (sizeLabel) sizeLabel.textContent = studioMinShapeSize(selected) === 1 ? "Толщина линии" : "Размер фигуры";
     var brush = document.getElementById("studio-brush-size"); if (brush) brush.value = studioBrushSize;
     var eraser = document.getElementById("studio-eraser-size"); if (eraser) eraser.value = studioEraserSize;
     var eraserValue = document.querySelector("[data-studio-eraser-value]"); if (eraserValue) eraserValue.textContent = studioEraserSize;
@@ -1456,7 +1492,8 @@
       renderStudioCanvas();
     }
     if (target.id === "studio-shape-size" && studioState.selected >= 0 && studioState.shapes[studioState.selected]) {
-      studioState.shapes[studioState.selected].s = Math.max(3, Math.min(18, Number(target.value) || 10));
+      var shape = studioState.shapes[studioState.selected];
+      shape.s = Math.max(studioMinShapeSize(shape), Math.min(18, Number(target.value) || shape.s));
       renderStudioCanvas();
     }
     if (target.id === "studio-brush-size") { studioBrushSize = Math.max(1, Math.min(18, Number(target.value) || 4)); var brushValue = document.querySelector("[data-studio-brush-value]"); if (brushValue) brushValue.textContent = studioBrushSize; }
@@ -1486,7 +1523,8 @@
       if (svg.setPointerCapture) svg.setPointerCapture(event.pointerId);
     } else if (shapeElement) {
       studioState.selected = Number(shapeElement.getAttribute("data-studio-shape"));
-      studioDrag = { pointerId: event.pointerId, kind: "move", index: studioState.selected, lastPoint: point };
+      studioDrag = { pointerId: event.pointerId, kind: "move", index: studioState.selected, origin: point,
+        shape: JSON.stringify(studioState.shapes[studioState.selected]) };
       if (svg.setPointerCapture) svg.setPointerCapture(event.pointerId);
     } else {
       studioState.selected = -1;
@@ -1500,8 +1538,9 @@
     var point = studioPoint(event, svg), shape = studioState.shapes[studioDrag.index];
     if (!shape) return;
     if (studioDrag.kind === "move") {
-      moveStudioShape(shape, point.x - studioDrag.lastPoint.x, point.y - studioDrag.lastPoint.y);
-      studioDrag.lastPoint = point;
+      shape = JSON.parse(studioDrag.shape);
+      moveStudioShape(shape, point.x - studioDrag.origin.x, point.y - studioDrag.origin.y);
+      studioState.shapes[studioDrag.index] = shape;
     } else if (studioDrag.kind === "line") {
       shape.x2 = point.x; shape.y2 = point.y;
     } else if (studioDrag.kind === "brush" || studioDrag.kind === "erase") {
@@ -1513,7 +1552,10 @@
   function finishStudioPointer(event) {
     if (!studioDrag || (event && event.pointerId !== studioDrag.pointerId)) return;
     var shape = studioState.shapes[studioDrag.index];
-    if ((studioDrag.kind === "brush" || studioDrag.kind === "erase") && shape && shape.points.length === 1) shape.points.push({ x: shape.points[0].x, y: shape.points[0].y });
+    if ((studioDrag.kind === "brush" || studioDrag.kind === "erase") && shape) {
+      if (shape.points.length === 1) shape.points.push({ x: shape.points[0].x, y: shape.points[0].y });
+      shape.points = compactStudioStroke(shape.points);
+    }
     if (studioDrag.kind === "erase") studioState.selected = -1;
     studioDrag = null;
     commitStudioHistory();
