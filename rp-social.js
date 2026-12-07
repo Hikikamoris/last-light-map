@@ -252,9 +252,18 @@
   var pendingPrivateMarkers = new Set();
   var privateMarkers = [];
   var wallChannel = "all";
-  var commentStops = [];
+  var commentStreams = new Map(), commentStreamScope = "";
   function stopWallComments() {
-    commentStops.forEach(function (stop) { stop(); }); commentStops = [];
+    var old = Array.from(commentStreams.values());
+    commentStreams.clear();
+    old.forEach(function (entry) { if (entry.stop) entry.stop(); });
+  }
+  function syncWallCommentScope() {
+    var scope = JSON.stringify([wallCommentUid(), isMasterNow()]);
+    if (scope === commentStreamScope) return false;
+    commentStreamScope = scope;
+    stopWallComments();
+    return true;
   }
   function syncCommentPreview(button) {
     var preview = button.closest(".post").querySelector(".wall-comment-preview");
@@ -262,24 +271,56 @@
     if (preview) preview.hidden = !Number(preview.dataset.count) || !!(comments && comments.dataset.open === "true");
     button.setAttribute("aria-expanded", String(!!comments && comments.dataset.open === "true"));
   }
+  function paintCommentStream(entry) {
+    var button = entry.button, preview = entry.preview;
+    if (!button.isConnected) return;
+    if (entry.rows) {
+      button.textContent = entry.rows.length ? "Комментарий · " + entry.rows.length : "Комментарий";
+      preview.dataset.count = entry.rows.length;
+      preview.innerHTML = entry.rows.slice(-2).map(function (row) {
+        return '<div><b>' + esc(row.displayName || "Игрок") + '</b> ' + esc(String(row.text || "").slice(0, 240)) + '</div>';
+      }).join("");
+    } else {
+      button.textContent = "Комментарий";
+      preview.dataset.count = "0";
+      preview.textContent = "";
+    }
+    syncCommentPreview(button);
+    var target = wallCommentTarget(button);
+    if (!target || target.dataset.open !== "true" || target.dataset.commentOwner !== entry.uid) return;
+    if (entry.rows) paintWallCommentRows(target, entry.id, entry.collection, entry.key, entry.uid, entry.rows);
+    else if (entry.error) (target.querySelector("[data-wall-comment-results]") || target).textContent = entry.error;
+  }
   function watchVisibleComments(box) {
-    var api = authApi();
-    if (!api || !api.watchComments) return;
+    var api = authApi(), uid = wallCommentUid(), visible = new Set(), open = openWallCommentKeys();
+    syncWallCommentScope();
     box.querySelectorAll("[data-cloud-comments]").forEach(function (button) {
+      var collection = wallCommentCollection(button.dataset.collection), id = button.dataset.cloudComments;
+      var key = wallCommentKey(uid, collection, id), entry = commentStreams.get(key);
+      visible.add(key);
       var preview = document.createElement("div");
       preview.className = "wall-comment-preview"; preview.hidden = true;
       button.closest(".rx").after(preview);
-      commentStops.push(api.watchComments(button.dataset.cloudComments, button.dataset.collection, function (rows) {
-        if (!button.isConnected) return;
-        button.textContent = rows.length ? "Комментарий · " + rows.length : "Комментарий";
-        preview.dataset.count = rows.length;
-        preview.innerHTML = rows.slice(-2).map(function (row) {
-          return '<div><b>' + esc(row.displayName || "Игрок") + '</b> ' + esc(String(row.text || "").slice(0, 240)) + '</div>';
-        }).join("");
-        syncCommentPreview(button);
-      }, function () { if (button.isConnected) button.textContent = "Комментарий"; }));
-      var collection = wallCommentCollection(button.dataset.collection), id = button.dataset.cloudComments;
-      if (openWallCommentKeys().has(wallCommentKey(wallCommentUid(), collection, id))) openWallComment(button, id, collection);
+      if (api && api.watchComments) {
+        if (entry) {
+          entry.button = button; entry.preview = preview;
+        } else {
+          entry = { uid: uid, id: id, collection: collection, key: key, button: button, preview: preview, rows: null, error: "" };
+          commentStreams.set(key, entry);
+          entry.stop = api.watchComments(id, collection, function (rows) {
+            if (commentStreams.get(key) !== entry || wallCommentUid() !== uid) return;
+            entry.rows = rows; entry.error = ""; paintCommentStream(entry);
+          }, function (error) {
+            if (commentStreams.get(key) !== entry || wallCommentUid() !== uid) return;
+            entry.rows = null; entry.error = error?.message || "Не удалось загрузить ответы."; paintCommentStream(entry);
+          });
+        }
+      }
+      if (open.has(key)) openWallComment(button, id, collection);
+      else if (entry) paintCommentStream(entry);
+    });
+    commentStreams.forEach(function (entry, key) {
+      if (!visible.has(key)) { commentStreams.delete(key); if (entry.stop) entry.stop(); }
     });
   }
   window.addEventListener("hashchange", function () { if (location.hash !== "#wall") stopWallComments(); });
@@ -869,15 +910,23 @@
     if (selection) field.setSelectionRange(selection.start, selection.end, selection.direction);
   }
 
+  var buildingWall = false;
   function renderWall() {
-    stopWallComments();
+    if (buildingWall || location.hash !== "#wall") return;
     var box = document.getElementById("cloud-wall");
     if (!box) return;
-    if (!window.LLAuthState || !window.LLAuthState.configured) { box.textContent = "Общие записи стены появятся после подключения Firebase."; return; }
+    if (!window.LLAuthState || !window.LLAuthState.configured) { stopWallComments(); box.textContent = "Общие записи стены появятся после подключения Firebase."; return; }
     var entries = authApi() && authApi().wallEntries ? authApi().wallEntries() : [];
     var owner = wallEditOwner();
     var activeEdit = box.contains(document.activeElement) && document.activeElement.matches("[data-wall-text]") ? document.activeElement : null;
     var activeSelection = activeEdit && { start: activeEdit.selectionStart, end: activeEdit.selectionEnd, direction: activeEdit.selectionDirection };
+    var activeComment = box.contains(document.activeElement) && document.activeElement.matches("[data-wall-comment-input]") ? document.activeElement : null;
+    var activeCommentButton = activeComment && activeComment.closest(".post").querySelector("[data-cloud-comments]");
+    var commentSelection = activeCommentButton && {
+      id: activeCommentButton.dataset.cloudComments, collection: wallCommentCollection(activeCommentButton.dataset.collection),
+      uid: wallCommentTarget(activeCommentButton).dataset.commentOwner,
+      start: activeComment.selectionStart, end: activeComment.selectionEnd, direction: activeComment.selectionDirection
+    };
     var channelFilter = document.getElementById("wall-channel-filter");
     if (channelFilter) {
       var selectedChannel = wallChannel;
@@ -921,12 +970,19 @@
       return html + "</div>";
     }).join("") + unlistedEdits + (entries.length ? "" : '<div class="card" style="color:var(--mu)">Публикаций в выбранном канале пока нет.</div>');
     if (activeEdit) focusWallEdit(box, activeEdit.getAttribute("data-wall-kind"), activeEdit.getAttribute("data-wall-text"), activeSelection);
-    if (location.hash === "#wall") watchVisibleComments(box);
+    watchVisibleComments(box);
+    if (commentSelection) {
+      var thread = currentWallCommentTarget(commentSelection.uid, commentSelection.collection, commentSelection.id);
+      var field = thread && thread.querySelector("[data-wall-comment-input]");
+      if (field) { field.focus({ preventScroll: true }); field.setSelectionRange(commentSelection.start, commentSelection.end, commentSelection.direction); }
+    }
     if (window.LLWallDraft) entries.forEach(function (p) { var verdict = document.getElementById("wall-verdict-" + p.id); if (verdict) window.LLWallDraft.bind(verdict, "wall-verdict", p.id); });
   }
 
   rWall = function () {
-    wf = "all"; baseWall(); renderMasterWallComposer();
+    wf = "all"; buildingWall = true;
+    try { baseWall(); } finally { buildingWall = false; }
+    renderMasterWallComposer();
     var filter = document.getElementById("wf");
     if (filter) { filter.hidden = true; var picker = filter.nextElementSibling; if (picker && picker.matches(".channel-picker")) picker.hidden = true; }
     renderChannelFilter(); renderWall();
@@ -1197,7 +1253,32 @@
     if (!target) return;
     target.dataset.open = "true"; target.dataset.commentOwner = wallCommentUid(); syncCommentPreview(button);
     target.innerHTML = '<div style="color:var(--mu);padding:8px">Загружаю ответы…</div>';
-    refreshWallComments(id, target, collection);
+    var entry = commentStreams.get(wallCommentKey(wallCommentUid(), collection, id));
+    if (entry) paintCommentStream(entry);
+    else if (!authApi()?.watchComments) refreshWallComments(id, target, collection);
+  }
+  function paintWallCommentRows(target, id, collection, key, uid, rows) {
+    var results = target.querySelector("[data-wall-comment-results]");
+    if (!results) {
+      target.innerHTML = '<div data-wall-comment-results></div>' +
+        (uid ? '<input id="comment-input-' + esc(id) + '" data-wall-comment-input placeholder="Ответить…" style="width:calc(100% - 110px);margin-top:8px"><button data-cloud-comment-send="' + esc(id) + '" data-collection="' + collection + '">Отправить</button>' : "");
+      results = target.querySelector("[data-wall-comment-results]");
+      var input = target.querySelector("[data-wall-comment-input]");
+      if (input) {
+        var record = wallCommentDraft(key);
+        if (record) { input.value = record.text; input.dataset.commentDraftToken = record.token; }
+        input.addEventListener("input", function () {
+          if (wallCommentUid() !== uid) return;
+          var token = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+          input.dataset.commentDraftToken = token;
+          writeWallCommentDraft(key, input.value.trim() ? { text: input.value, token: token, savedAt: Date.now() } : null);
+        });
+      }
+    }
+    results.innerHTML = rows.map(function (comment) {
+      return '<div class="row"><span><b>' + esc(comment.displayName || "Игрок") + '</b> ' + esc(comment.text || "") + "</span></div>";
+    }).join("");
+    syncWallCommentSend(target, key, uid);
   }
   function refreshWallComments(id, target, collection) {
     var uid = wallCommentUid(), api = authApi();
@@ -1209,27 +1290,7 @@
     }
     api.listComments(id, collection).then(function (rows) {
       if (!isCurrent()) return;
-      var results = target.querySelector("[data-wall-comment-results]");
-      if (!results) {
-        target.innerHTML = '<div data-wall-comment-results></div>' +
-          (uid ? '<input id="comment-input-' + esc(id) + '" data-wall-comment-input placeholder="Ответить…" style="width:calc(100% - 110px);margin-top:8px"><button data-cloud-comment-send="' + esc(id) + '" data-collection="' + collection + '">Отправить</button>' : "");
-        results = target.querySelector("[data-wall-comment-results]");
-        var input = target.querySelector("[data-wall-comment-input]");
-        if (input) {
-          var record = wallCommentDraft(key);
-          if (record) { input.value = record.text; input.dataset.commentDraftToken = record.token; }
-          input.addEventListener("input", function () {
-            if (wallCommentUid() !== uid) return;
-            var token = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-            input.dataset.commentDraftToken = token;
-            writeWallCommentDraft(key, input.value.trim() ? { text: input.value, token: token, savedAt: Date.now() } : null);
-          });
-        }
-      }
-      results.innerHTML = rows.map(function (comment) {
-        return '<div class="row"><span><b>' + esc(comment.displayName || "Игрок") + '</b> ' + esc(comment.text || "") + "</span></div>";
-      }).join("");
-      syncWallCommentSend(target, key, uid);
+      paintWallCommentRows(target, id, collection, key, uid, rows);
     }).catch(function (error) {
       if (!isCurrent()) return;
       var results = target.querySelector("[data-wall-comment-results]") || target;
@@ -1268,7 +1329,7 @@
         if (currentInput && currentInput.value === original && (currentInput.dataset.commentDraftToken || "") === token) {
           currentInput.value = ""; delete currentInput.dataset.commentDraftToken;
         }
-        refreshWallComments(sendId, current, sendCollection);
+        if (!api.watchComments) refreshWallComments(sendId, current, sendCollection);
       }
     } catch (error) {
       if (wallCommentUid() === uid) toast(error.message || "Не удалось отправить ответ.", "error");
@@ -1483,8 +1544,8 @@
     if (event.target.checked) privateMapLayer.addTo(map); else map.removeLayer(privateMapLayer);
   });
   window.addEventListener("ll:private-markers", function (event) { privateMarkers = event.detail || []; drawPrivateMarkers(); if (TOOL === "priv") drawPrivateEditorForm(); });
-  window.addEventListener("ll:wall-data", renderWall);
   window.addEventListener("ll:auth-state", function () {
+    var commentScopeChanged = syncWallCommentScope();
     syncPrivateMarkerAccount();
     var editOwner = wallEditOwner();
     wallEditDrafts.forEach(function (draft, key) { if (draft.owner !== editOwner) wallEditDrafts.delete(key); });
@@ -1494,7 +1555,8 @@
     var composer = document.querySelector('[data-broadcast-composer="true"]');
     if (location.hash === "#wall" && isMasterNow() && !composer) renderMasterWallComposer();
     else if (location.hash === "#wall" && composer &&
-      (!isMasterNow() || composer.dataset.broadcastOwner !== broadcastOwnerUid())) { rWall(); }
+      (!isMasterNow() || composer.dataset.broadcastOwner !== broadcastOwnerUid())) { rWall(); return; }
+    if (commentScopeChanged && location.hash === "#wall") renderWall();
   });
   window.addEventListener("hashchange", function () {
     if (location.hash === "#wall" && isMasterNow()) setTimeout(renderMasterWallComposer, 0);
