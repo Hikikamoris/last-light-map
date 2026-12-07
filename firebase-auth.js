@@ -669,10 +669,16 @@ const api = {
     return onSnapshot(doc(db,"public","gameRules"), snap => callback(snap.exists() ? snap.data().sections : null), onError);
   },
   async saveRules(sections, expected) {
-    if (!db || !["master","owner"].includes(state.profile?.role)) throw new Error("Правила изменяет только мастер.");
+    if (!db || !state.user || !["master","owner"].includes(state.profile?.role)) throw new Error("Правила изменяет только мастер.");
     if (!Array.isArray(sections) || !sections.length || sections.length>100 || sections.some(r => !Array.isArray(r) || r.length!==2 || r.some(v => typeof v!=="string")) || new Blob([JSON.stringify(sections)]).size>500000) throw new Error("Неверный формат или слишком большой объём правил.");
-    const ref=doc(db,"public","gameRules");
-    return runTransaction(db, async tx => {const snap=await tx.get(ref);const current=snap.exists()?snap.data().sections.map(r=>[r.title,r.text]):null;if(JSON.stringify(current)!==JSON.stringify(expected))throw new Error("Правила уже изменил другой мастер. Обновите раздел и повторите.");tx.set(ref,{sections:sections.map(r=>({title:r[0],text:r[1]})),updatedBy:state.user.uid,updatedAt:serverTimestamp()});});
+    const ref=doc(db,"public","gameRules"), author=state.user.uid;
+    return runTransaction(db, async tx => {
+      const snap=await tx.get(ref);
+      if (state.user?.uid !== author || !["master","owner"].includes(state.profile?.role)) throw new Error("Сеанс мастера изменился. Правила не сохранены.");
+      const current=snap.exists()?snap.data().sections.map(r=>[r.title,r.text]):null;
+      if(JSON.stringify(current)!==JSON.stringify(expected))throw new Error("Правила уже изменил другой мастер. Ваш черновик не перезаписал общую версию.");
+      tx.set(ref,{sections:sections.map(r=>({title:r[0],text:r[1]})),updatedBy:author,updatedAt:serverTimestamp()});
+    });
   },
   async uploadRuleMedia(file) {
     if (!db || !["master","owner"].includes(state.profile?.role)) throw new Error("Вложения правил добавляет мастер.");
