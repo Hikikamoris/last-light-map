@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var prefix = "LLARTICLE1\n";
-  var allowed = new Set(["P", "BR", "STRONG", "B", "EM", "I", "U", "S", "STRIKE", "H2", "H3", "BLOCKQUOTE", "UL", "OL", "LI", "A", "IMG", "HR", "TABLE", "COLGROUP", "COL", "TBODY", "TR", "TD", "TH", "VIDEO", "AUDIO", "DIV"]);
+  var allowed = new Set(["P", "BR", "STRONG", "B", "EM", "I", "U", "S", "STRIKE", "H2", "H3", "BLOCKQUOTE", "UL", "OL", "LI", "A", "IMG", "HR", "TABLE", "COLGROUP", "COL", "THEAD", "TBODY", "TFOOT", "TR", "TD", "TH", "VIDEO", "AUDIO", "DIV"]);
   var editorSession = null, selection = null;
   var mediaCache = new Map(), mediaUser = null;
   var expenseKinds = [["food","Еда","порций"],["water","Вода","ед."],["mats","Материалы","ед."],["ammo","Патроны","шт."],["meds","Медикаменты","компл."],["fuel","Топливо","л"],["equipment","Снаряжение","ед."]];
@@ -124,6 +124,18 @@
       if (node.nodeType !== 1 || ["SCRIPT", "STYLE", "IFRAME", "OBJECT"].includes(node.tagName)) return;
       if (!allowed.has(node.tagName)) { Array.from(node.childNodes).forEach(function (child) { append(child, parent); }); return; }
       var element = document.createElement(node.tagName.toLowerCase());
+      if (node.tagName === "OL" || node.tagName === "LI") {
+        var numbering = node.tagName === "OL" ? "start" : "value";
+        var value = node.getAttribute(numbering);
+        if (value !== null && /^[+-]?\d{1,10}$/.test(value.trim()) && Number.isSafeInteger(Number(value))) {
+          element.setAttribute(numbering, String(Number(value)));
+        }
+        if (node.tagName === "OL" && node.hasAttribute("reversed")) element.setAttribute("reversed", "");
+      }
+      if (node.tagName === "TH") {
+        var scope = (node.getAttribute("scope") || "").trim().toLowerCase();
+        if (/^(row|col|rowgroup|colgroup)$/.test(scope)) element.setAttribute("scope", scope);
+      }
       if (["TD", "TH"].includes(node.tagName)) {
         if (/^#[0-9a-f]{6}$/i.test(node.dataset.cellColor || "")) {
           element.dataset.cellColor = node.dataset.cellColor; element.style.backgroundColor = node.dataset.cellColor;
@@ -339,7 +351,30 @@
         for (var file of Array.from(files)) {
           var media = field.dataset.publicRules ? await window.LLAuth.uploadRuleMedia(file) : await window.LLAuth.uploadArticleMedia(file, field.dataset.mediaViewer || "");
           if (!sessionCurrent(session, dialog)) return;
-          if (insertion && body.contains(insertion.commonAncestorContainer)) selection = insertion;
+          // Insert where the upload started, but don't relocate someone who
+          // continued typing or switched fields while the file was in flight.
+          var current = window.getSelection(), focused = document.activeElement;
+          var live = current.rangeCount && body.contains(current.getRangeAt(0).commonAncestorContainer)
+            ? current.getRangeAt(0).cloneRange() : null;
+          var backward = live && !live.collapsed && current.anchorNode === live.endContainer && current.anchorOffset === live.endOffset;
+          var anchor = insertion && body.contains(insertion.commonAncestorContainer) ? insertion : null;
+          var preserve = focused !== body || (live && anchor &&
+            (live.startContainer !== anchor.startContainer || live.startOffset !== anchor.startOffset ||
+             live.endContainer !== anchor.endContainer || live.endOffset !== anchor.endOffset));
+          if (preserve || !anchor) {
+            // Use a block boundary when somebody moved on: inserting inside
+            // the text node would split it and may collapse their live Range.
+            var block = anchor && anchor.endContainer;
+            while (block && block !== body && block.parentNode !== body) block = block.parentNode;
+            selection = document.createRange();
+            if (block && block !== body) selection.setStartAfter(block);
+            else { selection.selectNodeContents(body); selection.collapse(false); }
+            selection.collapse(true);
+          } else {
+            // An attachment is an insertion, not a delayed replacement of
+            // selected text that may already have been edited.
+            selection = anchor.cloneRange(); selection.collapse(false);
+          }
           focusSelection();
           var tag = media.mime.startsWith("image/") ? "img" : media.mime.startsWith("video/") ? "video" : "audio";
           var element = document.createElement(tag);
@@ -348,6 +383,14 @@
           else { element.controls = true; element.preload = "none"; }
           document.execCommand("insertHTML", false, element.outerHTML + "<p><br></p>");
           rememberSelection(); insertion = selection && selection.cloneRange();
+          if (preserve) {
+            if (live && body.contains(live.commonAncestorContainer)) {
+              if (backward) current.setBaseAndExtent(live.endContainer, live.endOffset, live.startContainer, live.startOffset);
+              else { current.removeAllRanges(); current.addRange(live); }
+            }
+            if (focused && focused !== body && dialog.contains(focused)) focused.focus({preventScroll:true});
+            rememberSelection();
+          }
           saveDraft(); hydrateMedia(body);
         }
       } catch (error) {

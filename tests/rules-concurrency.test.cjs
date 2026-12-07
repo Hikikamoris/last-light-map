@@ -50,3 +50,57 @@ test('reader can keep using Rules after another master removes the displayed sec
   assert.match(box.innerHTML,/Первый/);
   assert.match(box.innerHTML,/Остался/);
 });
+
+function rulesDraftEditor(initial, index) {
+  const source=read('rules-editor.js');
+  const handlers={}; let callback, field, submitted;
+  const elements={
+    adm:{addEventListener(key,fn){handlers[key]=fn}},
+    'order-writing-note':{},
+    'order-writing-title':{},
+    'order-writing-dialog':{addEventListener(){}},
+  };
+  const doc={
+    getElementById:id=>elements[id],
+    createElement:()=>({dataset:{},addEventListener(key,fn){this[key]=fn}}),
+    querySelector:()=>({firstChild:{}}),
+  };
+  const api={
+    watchRules(fn){callback=fn},
+    async saveRules(rows){submitted=rows}
+  };
+  const window={LLAuth:api,LLAuthState:{configured:true,user:{uid:'m'}},addEventListener(){}};
+  const state=new Function('window','document','LLAuth','LLArticles','initial','index','sessionStorage',`
+    var location={hash:''}, RS=initial, D={rules:RS}, ar=index, rs=0, at='Правила';
+    var rAdm=()=>{}, rRules=()=>{}, isMaster=()=>true, projectName=v=>v, save=()=>{};
+    `+source+`
+    return { select(index){ar=index} };
+  `)(window,doc,api,{open(f){field=f;return true},parse(){return null}},initial,index,
+    {getItem(){return '[]'},setItem(){},removeItem(){}});
+  function publish(rows) {callback(rows.map(([title,text])=>({title,text})))}
+  publish(initial);
+  return {publish,select:state.select,get submitted(){return submitted},open(){
+    handlers.click({target:{closest:s=>s==='[data-act]'?{dataset:{act:'rsave'}}:null},preventDefault(){},stopImmediatePropagation(){}});
+    return field;
+  }};
+}
+test('a same-tab rules draft reopens after a preceding chapter disappears',()=>{
+  const section=['Экономика','Старый текст'];
+  const f=rulesDraftEditor([['Введение','Текст'],section],1);
+  const draft=f.open();
+  draft.value='Мой черновик';
+  draft.input();
+  f.select(0);
+  f.publish([section]);
+  assert.equal(f.open().value,'Мой черновик');
+});
+test('a rules draft does not move onto an indistinguishable chapter',()=>{
+  const section=['Экономика','Старый текст'];
+  const f=rulesDraftEditor([['Введение','Текст'],section,section],2);
+  const draft=f.open();
+  draft.value='Мой черновик другого раздела';
+  draft.input();
+  f.select(0);
+  f.publish([section,section]);
+  assert.equal(f.open().value,'Старый текст');
+});

@@ -94,12 +94,19 @@
  function openSection(uid){
   var index=ar,base=clone(RS),baseCloud=cloud,section=base[index],field=document.createElement('textarea');
   if(!section)return;
-  var record=drafts(uid).find(function(r){return r.index===index&&same(r.section,section)});
+  var savedDrafts=drafts(uid),sectionUnique=base.filter(function(row){return same(row,section)}).length===1;
+  var record=savedDrafts.find(function(r){return r.index===index&&same(r.section,section)});
+  // Section indices can change when a different chapter is deleted. Resume
+  // only an exact, unambiguous draft; changed chapters still need review.
+  if(!record&&sectionUnique){
+   var matches=savedDrafts.filter(function(r){return same(r.section,section)});
+   if(matches.length===1&&matches[0].sectionUnique===true)record=matches[0];
+  }
   var id=record?.id||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
   field.value=record?.value||section[1];field.dataset.publicRules='1';
   field.addEventListener('input',function(){
    if(owner()!==uid)return;
-   var saved=writeDraft(uid,id,{id:id,index:index,section:section,value:field.value});
+   var saved=writeDraft(uid,id,{id:id,index:index,section:section,sectionUnique:sectionUnique,value:field.value});
    var note=document.getElementById('order-writing-note');
    if(note)note.textContent=saved?'Черновик сохранён в этой вкладке.':'Черновик в памяти. Не обновляйте вкладку.';
   });
