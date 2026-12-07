@@ -9,15 +9,21 @@ const helpers = html.slice(html.indexOf('var APPLICATION_DRAFT_PREFIX='), html.i
 
 function fixture() {
   const drafts = new Map(), state = {user:{uid:'a'}, master:false, broken:false};
+  const pointers = new Map();
   const storage = {
+    get length(){return drafts.size},
+    key(i){return [...drafts.keys()][i] ?? null},
     getItem(key) { if(state.broken)throw Error('unavailable');return drafts.get(key) ?? null; },
     setItem(key,value) { if(state.broken)throw Error('quota');drafts.set(key,value); },
     removeItem(key) { if(state.broken)throw Error('unavailable');drafts.delete(key); }
   };
-  const api = new Function('LLAuthState','localStorage','isMaster',
-    helpers+';return {base:applicationDraftBase,uid:applicationDraftUid,read:readApplicationDraft,save:persistApplicationDraft,remove:removeSentApplicationDraft};'
-  )(state, storage, () => state.master);
-  return {drafts,state,api};
+  function tab(tabPointers=new Map()){
+    const session={getItem:key=>tabPointers.get(key)??null,setItem:(key,value)=>tabPointers.set(key,value)};
+    return new Function('LLAuthState','localStorage','sessionStorage','isMaster',
+      helpers+';return {base:applicationDraftBase,uid:applicationDraftUid,read:readApplicationDraft,copies:applicationDraftCopies,save:persistApplicationDraft,remove:removeSentApplicationDraft};'
+    )(state,storage,session,()=>state.master);
+  }
+  return {drafts,state,api:tab(pointers),tab,pointers};
 }
 function draft(api, n='Local') {
   return {uid:api.uid(),base:api.base(null,null),edited:true,n,l:'Позывной',mem:[{n:'Игрок',bio:'Биография'}]};
@@ -52,4 +58,21 @@ test('submission cleanup does not delete a newer draft; storage failures are non
   assert.doesNotThrow(()=>api.remove(newer));
   assert.equal(api.read(api.uid(),newer.base),null);
   state.broken=false;api.remove(newer);assert.equal(drafts.size,0);
+});
+
+
+test('same-account tabs never overwrite each other, even after resuming the same legacy copy', () => {
+  const {drafts,api,tab,pointers}=fixture();
+  const uid=api.uid(),base=api.base(null,null);
+  drafts.set('lastlight_application_draft_v1:'+uid,JSON.stringify({v:1,base,id:'legacy',n:'Название',l:'Позывной',mem:[{n:'Игрок',bio:'Первая биография'}]}));
+  const otherPointers=new Map(pointers),other=tab(otherPointers);
+  const a=api.read(uid,base),b=other.read(uid,base);
+  a.l='Правка позывного';api.save(a);
+  b.mem[0].bio='Правка биографии';other.save(b);
+  assert.notEqual(a.key,b.key);
+  assert.equal(tab(pointers).read(uid,base).l,'Правка позывного');
+  assert.equal(tab(otherPointers).read(uid,base).mem[0].bio,'Правка биографии');
+  assert.equal(api.copies(uid,base).length,3);
+  api.remove(a);
+  assert.equal(other.read(uid,base).mem[0].bio,'Правка биографии');
 });

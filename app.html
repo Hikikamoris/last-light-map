@@ -242,6 +242,27 @@ function receiveGameClock(next){
  paintClockInputs(next);
 }
 window.addEventListener('ll:game-clock',function(e){if(e.detail)receiveGameClock(e.detail);else if(typeof clock==='function')clock()});
+var turnAdvancePending=false;
+function applyTurnAdvanceResponse(result,baseSquads){
+ var next=result&&result.clock;
+ if(!next||GAME_CLOCK&&Number(next.revision||0)<Number(GAME_CLOCK.revision||0))return false;
+ // World and calendar are delivered independently; do not overwrite a newer
+ // world notification or edits that arrived while the button request ran.
+ if(Array.isArray(result.squads)&&JSON.stringify(D.squads)===baseSquads)D.squads=result.squads;
+ receiveGameClock(next);
+ return true;
+}
+async function advanceTurnFromProfile(button){
+ var owner=visibleClockOwner();
+ if(!owner||turnAdvancePending)return;
+ var snapshot=JSON.stringify(D.squads),base=GAME_CLOCK||legacyGameClock();
+ turnAdvancePending=true;button.disabled=true;
+ try{
+  var result=await LLAuth.advanceGameClock(base);
+  if(owner===visibleClockOwner()&&applyTurnAdvanceResponse(result,snapshot))go();
+ }catch(error){if(owner===visibleClockOwner())authMessage(error)}
+ finally{turnAdvancePending=false;var current=$('nt');if(current)current.disabled=false}
+}
 function bindClockEditor(base){
  if(!$('clock-year')){clockEditor=null;return}
  var ed=clockEditor={owner:visibleClockOwner(),date:{base:base,dirty:false},step:{base:base,dirty:false},busy:false};
@@ -669,7 +690,7 @@ function restoreLocalBackupFile(file){
 $('bell').onclick=function(){alert('Уведомления появятся здесь: вердикты мастера, смена хода, события.')};
 $('prof').onclick=function(){var p=$('pop'),s=me(),u=LLAuthState.user,app=LLAuthState.application;p.classList.toggle('on');
  var status=app&&app.status==='pending'?'Заявка ожидает решения мастера':app&&app.status==='rejected'?'Заявку нужно исправить и отправить повторно':LLAuthState.profile&&LLAuthState.profile.status==='active'?'Отряд одобрен мастером':'Можно смотреть карту, стену и правила',gc=GAME_CLOCK||legacyGameClock();
- p.innerHTML='<b>'+(u?esc(u.displayName||'Игрок'):(s?esc(s.n):'Гость'))+'</b><div style="color:var(--mu);margin:4px 0 10px">'+status+'</div>'+(isMaster()?'<a href="#admin" style="display:block;margin-bottom:8px;color:var(--gd)">'+ico('gear',14)+' Панель мастера</a>':'')+(!LLAuthState.configured?'<div class="auth-note">Google-вход подключится после создания Firebase-проекта и добавления его веб-настроек.</div>':(u?'<button id="auth-signout" style="width:100%;margin-bottom:8px">Выйти из аккаунта Google</button>':'<button class="pr" id="auth-signin" style="width:100%;margin-bottom:8px">Войти через Google</button>'))+(LLAuthState.notice?'<div class="auth-note">'+esc(LLAuthState.notice)+'</div>':'')+(LLAuthState.error?'<div class="auth-note">'+esc(LLAuthState.error)+'</div>':'')+(isMaster()?'<div style="border-top:1px solid var(--bd);padding:10px 0 8px"><b style="font-size:12px">Игровая дата</b><div style="display:grid;grid-template-columns:1fr 1.4fr .8fr;gap:5px;margin-top:6px"><label style="font-size:10px;color:var(--mu)">Год<input id="clock-year" type="number" min="1" max="9999" value="'+gc.year+'" aria-label="Год" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px"></label><label style="font-size:10px;color:var(--mu)">Месяц<select id="clock-month" aria-label="Месяц" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px">'+MONTH_LABELS.map(function(m,i){return'<option value="'+(i+1)+'" '+(gc.month===i+1?'selected':'')+'>'+m+'</option>'}).join('')+'</select></label><label style="font-size:10px;color:var(--mu)">День<input id="clock-day" type="number" min="1" max="31" value="'+gc.day+'" aria-label="День" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px"></label></div><button id="clock-date-save" style="width:100%;margin:6px 0 8px">Задать дату</button><div style="border-top:1px solid var(--bd);padding-top:9px"><b style="font-size:12px">Сколько проходит за ход</b><div style="display:flex;gap:6px;margin-top:6px"><input id="clock-step" type="number" min="1" max="'+(gc.advanceUnit==='months'?12:366)+'" value="'+gc.advanceValue+'" style="width:72px"><select id="clock-unit" style="flex:1"><option value="days" '+(gc.advanceUnit==='days'?'selected':'')+'>дней</option><option value="months" '+(gc.advanceUnit==='months'?'selected':'')+'>месяцев</option></select></div><button id="clock-save" style="width:100%;margin:6px 0 8px">Сохранить период</button><small style="color:var(--mu)">Общая игровая дата изменится при смене хода.</small></div><p id="clock-editor-status" role="status" hidden></p><button type="button" id="clock-editor-refresh" hidden>Загрузить актуальные значения</button><button class="pr" id="nt" style="width:100%;margin:8px 0">Следующий ход ▶</button><button id="turn-undo" style="width:100%;margin-bottom:8px">Сохранённые ходы</button><small>Восстановление общей игры для всех игроков.</small><hr><button id="backup" style="width:100%;margin:6px 0 8px">Скачать локальную копию (JSON)</button><small>Файл содержит данные этого браузера, не полную копию общей игры.</small>'+(!worldSyncReady||worldCloudExists?'<p class="auth-note">Импорт JSON доступен только до появления общей игры.</p>':'<button id="restore-trigger" style="width:100%;margin:6px 0 8px">Восстановить локальную копию (JSON)</button><input id="restore-file" type="file" accept=".json,application/json" style="display:none">')+'<button id="rst" style="width:100%">Сбросить данные этого браузера</button>':'');
+ p.innerHTML='<b>'+(u?esc(u.displayName||'Игрок'):(s?esc(s.n):'Гость'))+'</b><div style="color:var(--mu);margin:4px 0 10px">'+status+'</div>'+(isMaster()?'<a href="#admin" style="display:block;margin-bottom:8px;color:var(--gd)">'+ico('gear',14)+' Панель мастера</a>':'')+(!LLAuthState.configured?'<div class="auth-note">Google-вход подключится после создания Firebase-проекта и добавления его веб-настроек.</div>':(u?'<button id="auth-signout" style="width:100%;margin-bottom:8px">Выйти из аккаунта Google</button>':'<button class="pr" id="auth-signin" style="width:100%;margin-bottom:8px">Войти через Google</button>'))+(LLAuthState.notice?'<div class="auth-note">'+esc(LLAuthState.notice)+'</div>':'')+(LLAuthState.error?'<div class="auth-note">'+esc(LLAuthState.error)+'</div>':'')+(isMaster()?'<div style="border-top:1px solid var(--bd);padding:10px 0 8px"><b style="font-size:12px">Игровая дата</b><div style="display:grid;grid-template-columns:1fr 1.4fr .8fr;gap:5px;margin-top:6px"><label style="font-size:10px;color:var(--mu)">Год<input id="clock-year" type="number" min="1" max="9999" value="'+gc.year+'" aria-label="Год" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px"></label><label style="font-size:10px;color:var(--mu)">Месяц<select id="clock-month" aria-label="Месяц" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px">'+MONTH_LABELS.map(function(m,i){return'<option value="'+(i+1)+'" '+(gc.month===i+1?'selected':'')+'>'+m+'</option>'}).join('')+'</select></label><label style="font-size:10px;color:var(--mu)">День<input id="clock-day" type="number" min="1" max="31" value="'+gc.day+'" aria-label="День" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px"></label></div><button id="clock-date-save" style="width:100%;margin:6px 0 8px">Задать дату</button><div style="border-top:1px solid var(--bd);padding-top:9px"><b style="font-size:12px">Сколько проходит за ход</b><div style="display:flex;gap:6px;margin-top:6px"><input id="clock-step" type="number" min="1" max="'+(gc.advanceUnit==='months'?12:366)+'" value="'+gc.advanceValue+'" style="width:72px"><select id="clock-unit" style="flex:1"><option value="days" '+(gc.advanceUnit==='days'?'selected':'')+'>дней</option><option value="months" '+(gc.advanceUnit==='months'?'selected':'')+'>месяцев</option></select></div><button id="clock-save" style="width:100%;margin:6px 0 8px">Сохранить период</button><small style="color:var(--mu)">Общая игровая дата изменится при смене хода.</small></div><p id="clock-editor-status" role="status" hidden></p><button type="button" id="clock-editor-refresh" hidden>Загрузить актуальные значения</button><button class="pr" id="nt" style="width:100%;margin:8px 0">Следующий ход ▶</button><button id="turn-undo" style="width:100%;margin-bottom:8px">Сохранённые ходы</button><small>Восстановление общей игры для всех игроков.</small><hr><button id="backup" style="width:100%;margin:6px 0 8px">Скачать локальную копию (JSON)</button><small>Файл содержит данные этого браузера, не полную копию общей игры.</small>'+(!worldSyncReady||worldCloudExists?'<p class="auth-note">Импорт JSON доступен только до появления общей игры.</p>':'<button id="restore-trigger" style="width:100%;margin:6px 0 8px">Восстановить локальную копию (JSON)</button><input id="restore-file" type="file" accept=".json,application/json" style="display:none">')+'<button id="rst" style="width:100%">Сбросить локальную копию игры и черновики карты</button>':'');
  if($('auth-signin'))$('auth-signin').onclick=beginGoogleSignIn;
  if($('auth-signout'))$('auth-signout').onclick=function(){window.LLAuth.signOut().catch(authMessage)};
  bindClockEditor(gc);
@@ -678,9 +699,9 @@ $('prof').onclick=function(){var p=$('pop'),s=me(),u=LLAuthState.user,app=LLAuth
   $('restore-trigger').onclick=function(){var blocked=localBackupRestoreBlock();if(blocked){toast(blocked,'error',9000);return}$('restore-file').click()};
   $('restore-file').onchange=function(){var file=this.files[0];this.value='';restoreLocalBackupFile(file)};
  }
- if($('nt'))$('nt').onclick=async function(){var b=this;b.disabled=true;try{var result=await LLAuth.advanceGameClock(GAME_CLOCK||legacyGameClock()),g=result.clock;GAME_CLOCK=g;D.turn=g.turn;D.gameDate={year:g.year,month:g.month,day:g.day};D.squads=result.squads;save();clock();p.classList.remove('on');go()}catch(e){authMessage(e)}finally{if(b.isConnected)b.disabled=false}};
+ if($('nt')){var nextTurn=$('nt');nextTurn.disabled=turnAdvancePending;nextTurn.onclick=function(){return advanceTurnFromProfile(this)}};
  if($('turn-undo'))$('turn-undo').onclick=function(){p.classList.remove('on');LLTurnSaves.open()};
- $('rst').onclick=function(){if(confirm('Удалить все данные в этом браузере?')){try{localStorage.removeItem('lastlight');localStorage.removeItem(MAP_DRAFT_KEY);localStorage.removeItem(OLD_MAP_DRAFT_KEY);mapDraftKeys().forEach(function(key){localStorage.removeItem(key)})}catch(e){storageError(e);return}location.reload()}}};
+ $('rst').onclick=function(){if(confirm('Сбросить локальную копию игры и черновики карты в этом браузере? Общая игра, скачанные файлы, шаблоны значков и другие черновики не изменятся.')){try{localStorage.removeItem('lastlight');localStorage.removeItem(MAP_DRAFT_KEY);localStorage.removeItem(OLD_MAP_DRAFT_KEY);mapDraftKeys().forEach(function(key){localStorage.removeItem(key)})}catch(e){storageError(e);return}location.reload()}}};
 // окно мастера
 var at='Заявки',ar=0;
 var PF=[['r.f','Бойцы'],['r.food','Еда'],['r.water','Вода'],['r.ammo','Патроны'],['r.mats','Материалы'],['r.meds','Медикаменты'],['mor','Мораль'],['lvl','Уровень общины'],['b.farm','Фермы'],['b.well','Колодцы'],['b.shop','Мастерские'],['b.wall','Стены'],['x','X на карте'],['y','Y на карте'],['territoryRadius','Радиус территории']];
@@ -804,7 +825,9 @@ function openSquadApplication(application,player,action){
   var data=new FormData(form);
   errorBox.hidden=true;
   busy=true;
-  submit.disabled=cancel.disabled=true;
+  var locked=Array.from(form.querySelectorAll('input, textarea, select, button')).filter(function(control){return !control.disabled});
+  locked.forEach(function(control){control.disabled=true});
+  submit.textContent='Сохраняем…';
   try{
    var api=window.LLAuth;
    if(!reviewer||!isMaster()||LLAuthState.user?.uid!==reviewer){
@@ -832,8 +855,8 @@ function openSquadApplication(application,player,action){
    stale=error.code==='application-review-stale';
    errorBox.textContent=error.message||'Не удалось сохранить решение по заявке.';
    errorBox.hidden=false;
-   if(stale){refresh.hidden=false;refresh.focus()}
-  }finally{busy=false;submit.disabled=stale;cancel.disabled=false}
+   if(stale)refresh.hidden=false
+  }finally{busy=false;locked.forEach(function(control){control.disabled=false});submit.disabled=stale;submit.textContent=submitText;if(stale&&dialog.open)refresh.focus()}
  };
  dialog.showModal();
  dialog.scrollTop=0;
@@ -906,34 +929,70 @@ function applicationDraftBase(app,legacy){
  if(legacy&&legacy.reg==='rejected')return 'legacy:'+fingerprint([legacy.id,legacy.n||'',legacy.l||'',legacy.rej||'',Array.isArray(legacy.mem)?legacy.mem.map(draftApplicationMember):[]]);
  return 'new';
 }
-function readApplicationDraft(uid,base){
- if(!uid)return null;
+var APPLICATION_DRAFT_COPY_PREFIX='lastlight_application_draft_v2:';
+function applicationDraftPrefix(uid){return APPLICATION_DRAFT_COPY_PREFIX+encodeURIComponent(uid)+':'}
+function applicationDraftPointer(uid,base){return applicationDraftPrefix(uid)+'open:'+encodeURIComponent(base)}
+function applicationDraftCopy(uid,base,key){
+ if(!uid||uid!==applicationDraftUid()||typeof key!=='string'||(key!==APPLICATION_DRAFT_PREFIX+uid&&!key.startsWith(applicationDraftPrefix(uid))))return null;
  try{
-  var item=JSON.parse(localStorage.getItem(APPLICATION_DRAFT_PREFIX+uid)||'null');
+  var item=JSON.parse(localStorage.getItem(key)||'null');
   if(!item||item.v!==1||item.base!==base||typeof item.id!=='string'||typeof item.n!=='string'||typeof item.l!=='string'||!Array.isArray(item.mem)||!item.mem.length||item.mem.length>8)return null;
-  return{uid:uid,base:base,id:item.id,n:item.n.slice(0,80),l:item.l.slice(0,80),mem:item.mem.map(draftApplicationMember),edited:true};
+  return{uid:uid,base:base,key:key,id:item.id,updated:Number(item.updated)||0,n:item.n.slice(0,80),l:item.l.slice(0,80),mem:item.mem.map(draftApplicationMember),edited:true};
  }catch(error){return null}
+}
+function applicationDraftCopies(uid,base){
+ var keys=[APPLICATION_DRAFT_PREFIX+uid],prefix=applicationDraftPrefix(uid);
+ try{for(var i=0;i<localStorage.length;i++){var key=localStorage.key(i);if(key&&key.startsWith(prefix))keys.push(key)}}catch(error){}
+ return keys.map(function(key){return applicationDraftCopy(uid,base,key)}).filter(Boolean).sort(function(a,b){return b.updated-a.updated||b.key.localeCompare(a.key)});
+}
+function rememberOpenApplicationDraft(draft){
+ try{sessionStorage.setItem(applicationDraftPointer(draft.uid,draft.base),draft.key)}catch(error){}
+}
+function readApplicationDraft(uid,base){
+ if(!uid||uid!==applicationDraftUid())return null;
+ try{
+  var key=sessionStorage.getItem(applicationDraftPointer(uid,base));
+  var active=applicationDraftCopy(uid,base,key);
+  if(active)return active;
+ }catch(error){}
+ return applicationDraftCopies(uid,base)[0]||null;
 }
 function persistApplicationDraft(draft){
  if(!draft||draft.sent||!draft.edited||!draft.uid||draft.uid!==applicationDraftUid())return;
+ // A branch belongs to this page's draft object. Reloads and duplicated tabs can
+ // resume the same copy, but their first write always takes a distinct branch.
  var id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+ var key=draft.writeKey||applicationDraftPrefix(draft.uid)+id;
  try{
-  localStorage.setItem(APPLICATION_DRAFT_PREFIX+draft.uid,JSON.stringify({v:1,base:draft.base,id:id,n:draft.n,l:draft.l,mem:draft.mem}));
-  draft.id=id;draft.storageFailed=false;
+  localStorage.setItem(key,JSON.stringify({v:1,base:draft.base,id:id,updated:Date.now(),n:draft.n,l:draft.l,mem:draft.mem}));
+  draft.writeKey=draft.key=key;draft.id=id;draft.storageFailed=false;rememberOpenApplicationDraft(draft);
  }catch(error){draft.storageFailed=true}
  if(typeof document!=='undefined'){
   var notice=document.getElementById('application-draft-storage-status');
   var message=applicationDraftStorageMessage(draft);
   if(notice&&notice.textContent!==message)notice.textContent=message;
+  paintApplicationDraftCopies(draft);
  }
 }
 function applicationDraftStorageMessage(draft){return draft.storageFailed?'Браузер не сохранил последние изменения. Они останутся только в этой вкладке.':''}
+function paintApplicationDraftCopies(draft){
+ var select=document.getElementById('application-draft-copies');
+ if(!select)return;
+ var copies=applicationDraftCopies(draft.uid,draft.base);
+ // Never overwrite what is being typed. Another branch is opened explicitly.
+ select.parentElement.hidden=copies.length<=1&&(!copies.length||copies[0].key===draft.key);
+ select.innerHTML='<option value="">Черновик этой вкладки</option>'+copies.map(function(item,index){
+  var label=(item.n||item.l||'Без названия')+(item.updated?' · копия '+(index+1)+' · '+new Date(item.updated).toLocaleString('ru-RU'):' · прежняя копия')+(item.key===draft.key?' (открыта)':'');
+  return '<option value="'+esc(item.key)+'">'+esc(label)+'</option>';
+ }).join('');
+ select.value=draft.key&&copies.some(function(item){return item.key===draft.key})?draft.key:'';
+ select.disabled=!!draft.storageFailed;
+}
 function removeSentApplicationDraft(draft){
- if(!draft||!draft.uid||!draft.id)return;
- var key=APPLICATION_DRAFT_PREFIX+draft.uid;
+ if(!draft||!draft.uid||!draft.id||!draft.key||draft.storageFailed)return;
  try{
-  var current=JSON.parse(localStorage.getItem(key)||'null');
-  if(current&&current.v===1&&current.base===draft.base&&current.id===draft.id)localStorage.removeItem(key);
+  var current=JSON.parse(localStorage.getItem(draft.key)||'null');
+  if(current&&current.v===1&&current.base===draft.base&&current.id===draft.id)localStorage.removeItem(draft.key);
  }catch(error){}
 }
 function ok(q){return !!q&&(!q.reg||q.reg==='approved')}
@@ -1023,6 +1082,8 @@ function rReg(s){
  var h=heading+dl()+'<form id="squad-application-form" class="card" style="max-width:760px;margin-top:16px">'+
   '<h3>'+(rejected||legacyRejected?'Доработайте заявку':'Заявка на отряд')+'</h3>'+
   '<p style="color:var(--mu);line-height:1.6;margin:6px 0 14px">Опишите главу, за которого будете играть, и каждого участника. По заявке мастер соберёт отряд и закрепит его за вашим аккаунтом.</p>';
+ h+='<fieldset data-application-fields style="border:0;min-width:0;padding:0;margin:0" '+(RD.submitting?'disabled':'')+'>'+
+  '<label class="ds-caption" hidden>Другие копии черновика<select id="application-draft-copies"></select><span>Изменения из разных вкладок хранятся отдельно.</span></label>';
  if(rejected||legacyRejected){
   h+='<div class="vd" style="margin:10px 0"><b>Причина отказа</b>\n'+esc((rejected?app.decisionReason:s.rej)||'не указана')+'</div>';
  }
@@ -1035,23 +1096,38 @@ function rReg(s){
   '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">'+
   '<button type="button" data-ract="madd" '+(RD.mem.length>=8?'disabled':'')+'>+ Добавить участника</button>'+
   '<button type="submit" class="pr" '+(RD.submitting?'disabled':'')+'>'+
-  (RD.submitting?'Отправляем…':'Отправить заявку мастеру')+'</button></div></form>';
+  (RD.submitting?'Отправляем…':'Отправить заявку мастеру')+'</button></div></fieldset></form>';
  $('state').innerHTML=h;
+ paintApplicationDraftCopies(RD);
 }
 function updateApplicationDraftField(draft,input){
  var field=input.getAttribute('data-rf'),memberField=input.getAttribute('data-rm');
- if(field==='n'||field==='l'){draft[field]=input.value;draft.edited=true;return true}
+ if(field==='n'||field==='l'){
+  if(draft[field]===input.value)return false;
+  draft[field]=input.value;draft.edited=true;return true;
+ }
  if(memberField){
   var parts=memberField.split('.'),member=draft.mem[Number(parts[0])],key=parts[1];
   if(member&&['n','age','sex','spec','inv','bio'].indexOf(key)!==-1){
-   member[key]=key==='age'?(Number(input.value)||0):input.value;
-   draft.edited=true;return true;
+   var value=key==='age'?(Number(input.value)||0):input.value;
+   if(member[key]===value)return false;
+   member[key]=value;draft.edited=true;return true;
   }
  }
  return false;
 }
 $('state').addEventListener('input',function(e){
  if(RD&&!RD.submitting&&e.target.closest('#squad-application-form')&&updateApplicationDraftField(RD,e.target))persistApplicationDraft(RD);
+});
+$('state').addEventListener('change',function(e){
+ if(e.target.id!=='application-draft-copies'||!RD||RD.sent||RD.submitting||RD.storageFailed)return;
+ var copy=applicationDraftCopy(RD.uid,RD.base,e.target.value);
+ if(copy){RD=copy;rememberOpenApplicationDraft(RD);rReg(me());$('application-draft-copies')?.focus()}
+ else paintApplicationDraftCopies(RD);
+});
+window.addEventListener('storage',function(e){
+ if(!RD||RD.sent||RD.submitting||RD.uid!==applicationDraftUid())return;
+ if(!e.key||e.key===APPLICATION_DRAFT_PREFIX+RD.uid||e.key.startsWith(applicationDraftPrefix(RD.uid)))paintApplicationDraftCopies(RD);
 });
 $('state').addEventListener('click',function(e){
  var button=e.target.closest('[data-ract]');
@@ -1082,8 +1158,9 @@ $('state').addEventListener('submit',async function(e){
  if(form.id!=='squad-application-form')return;
  e.preventDefault();
  if(!draft||draft.submitting||draft.sent||draft.uid!==applicationDraftUid())return;
- Array.from(form.querySelectorAll('[data-rf],[data-rm]')).forEach(function(input){updateApplicationDraftField(draft,input)});
- persistApplicationDraft(draft);
+ var changed=false;
+ Array.from(form.querySelectorAll('[data-rf],[data-rm]')).forEach(function(input){if(updateApplicationDraftField(draft,input))changed=true});
+ if(changed||draft.storageFailed)persistApplicationDraft(draft);
  var missing=Array.from(form.querySelectorAll('[required]')).find(function(field){return !field.value.trim()});
  if(missing){
   missing.focus();
@@ -1094,6 +1171,8 @@ $('state').addEventListener('submit',async function(e){
  var previousApplication=LLAuthState.application;
  var button=form.querySelector('[type="submit"]');
  draft.submitting=true;
+ var fields=form.querySelector('[data-application-fields]');
+ if(fields)fields.disabled=true;
  button.disabled=true;
  button.textContent='Отправляем…';
  try{
@@ -1115,6 +1194,8 @@ $('state').addEventListener('submit',async function(e){
   draft.submitting=false;
   if(RD===draft&&!draft.sent){
    var currentForm=$('squad-application-form');
+   var currentFields=currentForm&&currentForm.querySelector('[data-application-fields]');
+   if(currentFields)currentFields.disabled=false;
    var currentButton=currentForm&&currentForm.querySelector('[type="submit"]');
    if(currentButton){currentButton.disabled=false;currentButton.textContent='Отправить заявку мастеру'}
   }
@@ -1361,6 +1442,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=20261207-audit-fixes2"></script><script src="./rp-social.js?v=20261207-audit-fixes1"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes1"></script><script src="./squad-settings.js?v=20261207-audit-fixes2"></script><script src="./squad-development.js?v=20261207-audit-fixes2"></script>
+</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=20261207-audit-fixes2"></script><script src="./rp-social.js?v=20261207-audit-fixes3"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes1"></script><script src="./squad-settings.js?v=20261207-audit-fixes2"></script><script src="./squad-development.js?v=20261207-audit-fixes2"></script>
 <script src="./squad-combat.js?v=20261207-audit-fixes1"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261207-audit-fixes2"></script>
 <script src="./turn-saves.js?v=20261207-audit-fixes2"></script><script type="module" src="./firebase-auth.js?v=20261207-rules-media1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>
