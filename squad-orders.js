@@ -4,27 +4,59 @@
   var users = [], aliases = new Map(), directoryLoaded = false, directoryLoading = false, directoryOwner = "";
   var accountUid = LLAuthState.user && LLAuthState.user.uid || "";
 
+  var orderLoad = "idle", orderError = "";
+
   function stop() {
+    // Invalidate callbacks before unsubscribing, including in-flight results.
+    generation++;
     if (stopOrders) stopOrders();
-    stopOrders = null; watchedUid = ""; rows = []; generation++;
+    stopOrders = null; watchedUid = ""; rows = []; orderLoad = "idle"; orderError = "";
   }
-  function watch(uid) {
-    if (watchedUid === uid && stopOrders) return;
-    stop(); watchedUid = uid;
+  function drawCurrentList() {
+    if (location.hash === "#state" && sub === "Приказы") drawPlayerList();
+    if (location.hash === "#admin" && at === "Вердикты") drawMasterList();
+  }
+  function watch(uid, retry) {
+    if (!retry && watchedUid === uid) return;
+    stop(); watchedUid = uid; orderLoad = "loading";
     var version = generation;
-    stopOrders = window.LLAuth.watchPlayerOrders(uid, function (entries) {
+    function failed(error) {
       if (version !== generation) return;
-      rows = entries;
-      if (location.hash === "#state" && sub === "Приказы") drawPlayerList();
-      if (location.hash === "#admin" && at === "Вердикты") drawMasterList();
-    }, function (error) {
-      if (version !== generation) return;
-      var box = document.getElementById("squad-order-list") || document.getElementById("master-order-list");
-      if (box) box.textContent = error.message || "Не удалось загрузить приказы.";
-    });
+      generation++;
+      if (stopOrders) stopOrders();
+      stopOrders = null; rows = []; orderLoad = "error";
+      orderError = error?.message || "Не удалось загрузить приказы.";
+      drawCurrentList();
+    }
+    try {
+      var unsubscribe = window.LLAuth.watchPlayerOrders(uid, function (entries) {
+        if (version !== generation) return;
+        rows = entries; orderLoad = "ready";
+        drawCurrentList();
+      }, failed);
+      if (version === generation) stopOrders = unsubscribe;
+      else if (unsubscribe) unsubscribe();
+    } catch (error) { failed(error); }
   }
+  function drawLoadState(box) {
+    if (orderLoad === "ready") return false;
+    if (orderLoad === "error") {
+      box.innerHTML = '<div class="card"><p role="status">'+esc(orderError)+'</p><button type="button" data-orders-retry>Повторить загрузку</button></div>';
+      box.querySelector("[data-orders-retry]").onclick = function () {
+        var uid = watchedUid;
+        if (!uid || orderLoad !== "error") return;
+        watch(uid, true);
+        drawCurrentList();
+      };
+    } else {
+      box.innerHTML = '<div class="card" role="status">Загружаем приказы…</div>';
+    }
+    return true;
+  }
+  function orderStatus(entry) { return entry.status || "Ожидает вердикта"; }
   function renderText(text) { return window.LLArticles ? window.LLArticles.render(text) : '<div class="pt">'+esc(text || "")+'</div>'; }
   function card(entry, master) {
+    var status = orderStatus(entry);
     var date = entry.createdAt && entry.createdAt.toDate ? entry.createdAt.toDate().toLocaleString("ru-RU") : "Только что";
     var verdict = entry.verdict ? '<div class="vd">'+renderText(entry.verdict)+'</div>' : "";
     var mine = LLAuthState.user && entry.authorUid === LLAuthState.user.uid;
@@ -34,12 +66,12 @@
       '<button type="button" data-squad-order-delete="'+esc(entry.id)+'">Удалить приказ</button></div>' : "";
     if (master) actions += '<button type="button" class="pr" data-article-verdict="'+esc(entry.id)+'">'+(window.LLAuth.isOrderPending(entry) ? "Написать вердикт" : "Редактировать вердикт")+'</button>';
     return '<article class="card post squad-order"><div class="broadcast-head"><b>'+esc(entry.squadName || entry.authorName || "Отряд")+'</b>'+
-      '<small>'+esc(date)+'</small><span class="st '+(entry.status==="Принято"?"ok":entry.status==="Отклонено"?"no":"")+'">'+esc(entry.status || "Ожидает вердикта")+'</span></div>'+
+      '<small>'+esc(date)+'</small><span class="st '+(status==="Принято"?"ok":status==="Отклонено"?"no":"")+'">'+esc(status)+'</span></div>'+
       (entry.imageUrl?'<img class="pim" src="'+esc(entry.imageUrl)+'" alt="">':"")+renderText(entry.text)+verdict+actions+'</article>';
   }
   function drawPlayerList() {
-    var box = document.getElementById("squad-order-list"); if (!box) return;
-    var filtered = rows.filter(function (entry) { return orderFilter === "all" || entry.status === orderFilter; });
+    var box = document.getElementById("squad-order-list"); if (!box || drawLoadState(box)) return;
+    var filtered = rows.filter(function (entry) { return orderFilter === "all" || orderStatus(entry) === orderFilter; });
     box.innerHTML = filtered.map(function (entry) { return card(entry, false); }).join("") || '<div class="card">Приказов с выбранным статусом пока нет.</div>';
   }
   function renderPlayer() {
@@ -100,7 +132,7 @@
     }).finally(function () { directoryLoading = false; });
   }
   function drawMasterList() {
-    var box = document.getElementById("master-order-list"); if (!box) return;
+    var box = document.getElementById("master-order-list"); if (!box || drawLoadState(box)) return;
     box.innerHTML = rows.map(function (entry) { return card(entry, true); }).join("") || '<div class="card">У этого игрока пока нет приказов.</div>';
   }
   function renderMaster() {

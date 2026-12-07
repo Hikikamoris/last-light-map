@@ -291,6 +291,25 @@
     if (entry.rows) paintWallCommentRows(target, entry.id, entry.collection, entry.key, entry.uid, entry.rows);
     else if (entry.error) (target.querySelector("[data-wall-comment-results]") || target).textContent = entry.error;
   }
+  function subscribeWallComment(entry, api) {
+    var generation = (entry.generation || 0) + 1;
+    entry.generation = generation;
+    if (entry.stop) entry.stop();
+    entry.stop = null; entry.rows = null; entry.error = "";
+    function current() {
+      return commentStreams.get(entry.key) === entry && entry.generation === generation && wallCommentUid() === entry.uid;
+    }
+    function failed(error) {
+      if (!current()) return;
+      entry.rows = null; entry.error = error?.message || "Не удалось загрузить ответы."; paintCommentStream(entry);
+    }
+    try {
+      entry.stop = api.watchComments(entry.id, entry.collection, function (rows) {
+        if (!current()) return;
+        entry.rows = rows; entry.error = ""; paintCommentStream(entry);
+      }, failed);
+    } catch (error) { failed(error); }
+  }
   function watchVisibleComments(box) {
     var api = authApi(), uid = wallCommentUid(), visible = new Set(), open = openWallCommentKeys();
     syncWallCommentScope();
@@ -307,13 +326,7 @@
         } else {
           entry = { uid: uid, id: id, collection: collection, key: key, button: button, preview: preview, rows: null, error: "" };
           commentStreams.set(key, entry);
-          entry.stop = api.watchComments(id, collection, function (rows) {
-            if (commentStreams.get(key) !== entry || wallCommentUid() !== uid) return;
-            entry.rows = rows; entry.error = ""; paintCommentStream(entry);
-          }, function (error) {
-            if (commentStreams.get(key) !== entry || wallCommentUid() !== uid) return;
-            entry.rows = null; entry.error = error?.message || "Не удалось загрузить ответы."; paintCommentStream(entry);
-          });
+          subscribeWallComment(entry, api);
         }
       }
       if (open.has(key)) openWallComment(button, id, collection);
@@ -469,6 +482,14 @@
     }).finally(function () { if (isCurrentDirectory()) masterDirectoryBusy = false; });
   }
 
+  function wallChannelOptions(entries) {
+    var values = ["Радиопереговоры", "События", "Слухи", "Объявления"];
+    entries.forEach(function (entry) {
+      if (entry.kind === "broadcast" && entry.channel && !values.includes(entry.channel)) values.push(entry.channel);
+    });
+    if (wallChannel !== "all" && !values.includes(wallChannel)) wallChannel = "all";
+    return values;
+  }
   function renderChannelFilter() {
     var statusFilter = document.getElementById("wf");
     if (!statusFilter) return;
@@ -478,9 +499,8 @@
       anchor.insertAdjacentHTML("afterend", '<label class="fi" style="margin-top:8px">Канал стены<select id="wall-channel-filter"></select></label>');
       current = document.getElementById("wall-channel-filter");
     }
-    var values = ["Радиопереговоры", "События", "Слухи", "Объявления"];
     var entries = authApi() && authApi().wallEntries ? authApi().wallEntries() : [];
-    entries.forEach(function (entry) { if (entry.kind === "broadcast" && entry.channel && values.indexOf(entry.channel) < 0) values.push(entry.channel); });
+    var values = wallChannelOptions(entries);
     current.innerHTML = '<option value="all">Все каналы</option>' + values.map(function (channel) { return '<option value="' + esc(channel) + '">' + esc(channel) + '</option>'; }).join("");
     current.value = wallChannel;
     current.onchange = function () { wallChannel = current.value; renderWall(); };
@@ -927,13 +947,10 @@
       uid: wallCommentTarget(activeCommentButton).dataset.commentOwner,
       start: activeComment.selectionStart, end: activeComment.selectionEnd, direction: activeComment.selectionDirection
     };
-    var channelFilter = document.getElementById("wall-channel-filter");
+    var channelFilter = document.getElementById("wall-channel-filter"), values = wallChannelOptions(entries);
     if (channelFilter) {
-      var selectedChannel = wallChannel;
-      var values = ["Радиопереговоры", "События", "Слухи", "Объявления"];
-      entries.forEach(function (entry) { if (entry.kind === "broadcast" && entry.channel && values.indexOf(entry.channel) < 0) values.push(entry.channel); });
       channelFilter.innerHTML = '<option value="all">Все каналы</option>' + values.map(function (channel) { return '<option value="' + esc(channel) + '">' + esc(channel) + '</option>'; }).join("");
-      channelFilter.value = selectedChannel;
+      channelFilter.value = wallChannel;
       decorateChannelFilter(channelFilter);
     }
     entries = entries.filter(window.playerWallEntryVisible);
@@ -1248,14 +1265,18 @@
       return found || (button.dataset.cloudComments === id && wallCommentCollection(button.dataset.collection) === collection ? wallCommentTarget(button) : null);
     }, null);
   }
-  function openWallComment(button, id, collection) {
+  function openWallComment(button, id, collection, retry) {
     var target = wallCommentTarget(button);
     if (!target) return;
     target.dataset.open = "true"; target.dataset.commentOwner = wallCommentUid(); syncCommentPreview(button);
     target.innerHTML = '<div style="color:var(--mu);padding:8px">Загружаю ответы…</div>';
     var entry = commentStreams.get(wallCommentKey(wallCommentUid(), collection, id));
-    if (entry) paintCommentStream(entry);
-    else if (!authApi()?.watchComments) refreshWallComments(id, target, collection);
+    var api = authApi();
+    if (entry) {
+      // Only a deliberate reopen retries; a background redraw must not spin.
+      if (retry && entry.error && api?.watchComments) subscribeWallComment(entry, api);
+      else paintCommentStream(entry);
+    } else if (!api?.watchComments) refreshWallComments(id, target, collection);
   }
   function paintWallCommentRows(target, id, collection, key, uid, rows) {
     var results = target.querySelector("[data-wall-comment-results]");
@@ -1311,7 +1332,7 @@
         open.delete(openKey); target.dataset.open = "false"; target.dataset.revision = String(Number(target.dataset.revision || 0) + 1);
         target.innerHTML = ""; syncCommentPreview(commentButton); return;
       }
-      open.add(openKey); openWallComment(commentButton, id, collection);
+      open.add(openKey); openWallComment(commentButton, id, collection, true);
       return;
     }
     var sendId = sendButton.dataset.cloudCommentSend, sendCollection = wallCommentCollection(sendButton.dataset.collection),

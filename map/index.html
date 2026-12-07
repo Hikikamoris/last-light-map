@@ -37,6 +37,13 @@ body{height:100vh;height:100dvh}
 </style>
 </head>
 <body>
-<iframe id="app" src="../app.html?v=20261207-economy-save1#map" title="Divide et Impera Последний рассвет — интерактивная карта выживших"></iframe>
+<iframe id="app" src="../app.html?v=20261207-audit-fixes1#map" title="Divide et Impera Последний рассвет — интерактивная карта выживших"></iframe>
+<script>
+if(location.hash) {
+ const frame=document.getElementById("app"),source=new URL(frame.src);
+ source.hash=location.hash;
+ frame.src=source.href;
+}
+</script>
 </body>
 </html>

@@ -45,22 +45,44 @@
   var position=['top','center','bottom'].includes(d.portraitPosition)?d.portraitPosition:'top';
   return '<span class="character-portrait '+(size==='large'?'is-large':'')+'" data-position="'+position+'"><span class="character-portrait-placeholder" aria-hidden="true"><svg viewBox="0 0 64 80" fill="none"><path d="M18 23a14 14 0 1 0 28 0 14 14 0 0 0-28 0Zm-8 48V60c0-12 10-18 22-18s22 6 22 18v11" stroke="currentColor" stroke-width="1.5"/></svg><b>'+esc(initials)+'</b></span>'+(id&&/^portrait_[a-zA-Z0-9]{10,40}$/.test(id)?'<img data-character-portrait="'+esc(id)+'" alt="Портрет: '+esc(m.n)+'" decoding="async" loading="lazy">':'')+'</span>';
  }
- var cache=new Map(),account=null;
+ var cache=new Map(),account=null,requests=new WeakMap();
+ function portraitAccount(){return LLAuthState.user&&LLAuthState.user.uid||''}
  function hydrate(){
   document.querySelectorAll('img[data-character-portrait]').forEach(function(img){
    if(img.dataset.loading||img.getAttribute('src')||!window.LLAuth||!window.LLAuth.readCharacterPortrait)return;
-   var id=img.dataset.characterPortrait,uid=LLAuthState.user&&LLAuthState.user.uid||'',key=uid+':'+id;img.dataset.loading='true';
-   if(!cache.has(key))cache.set(key,window.LLAuth.readCharacterPortrait(id).then(function(blob){return URL.createObjectURL(blob)}));
-   cache.get(key).then(function(url){
-    if(!img.isConnected||uid!==(LLAuthState.user&&LLAuthState.user.uid||''))return;
-    img.onload=function(){img.classList.add('is-ready')};img.onerror=function(){img.classList.remove('is-ready');img.title='Не удалось открыть портрет'};img.src=url;
-   }).catch(function(){cache.delete(key);img.dataset.loading='error';img.title='Портрет временно недоступен'});
+   var id=img.dataset.characterPortrait,uid=portraitAccount(),key=uid+':'+id,token={};
+   img.dataset.loading='true';requests.set(img,token);
+   var pending=cache.get(key);
+   if(!pending){
+    function read(){return window.LLAuth.readCharacterPortrait(id)}
+    pending=Promise.resolve().then(read).catch(function(error){
+     var code=String(error&&error.code||'').replace(/^firestore\//,'');
+     if(!['unavailable','deadline-exceeded'].includes(code)||window.navigator?.onLine===false)throw error;
+     return new Promise(function(resolve){setTimeout(resolve,1500)}).then(function(){
+      if(cache.get(key)!==pending||uid!==portraitAccount())throw error;
+      return read();
+     });
+    }).then(function(blob){return URL.createObjectURL(blob)});
+    cache.set(key,pending);
+    pending.catch(function(){if(cache.get(key)===pending)cache.delete(key)});
+   }
+   function current(){return img.isConnected&&requests.get(img)===token&&uid===portraitAccount()&&img.dataset.characterPortrait===id}
+   pending.then(function(url){
+    if(!current())return;
+    img.onload=function(){if(current()){img.classList.add('is-ready');img.removeAttribute('title')}};
+    img.onerror=function(){if(current()){img.classList.remove('is-ready');img.title='Не удалось открыть портрет'}};
+    img.src=url;
+   }).catch(function(){if(current()){img.dataset.loading='error';img.title='Портрет временно недоступен'}});
   });
  }
  new MutationObserver(hydrate).observe(document.body,{childList:true,subtree:true});
+ window.addEventListener('online',function(){
+  document.querySelectorAll('img[data-character-portrait][data-loading="error"]').forEach(function(img){img.removeAttribute('data-loading')});
+  hydrate();
+ });
  window.addEventListener('ll:auth-state',function(){
-  var uid=LLAuthState.user&&LLAuthState.user.uid||'';
-  if(uid!==account){cache.forEach(function(p){p.then(function(url){URL.revokeObjectURL(url)}).catch(function(){})});cache.clear();account=uid;document.querySelectorAll('img[data-character-portrait]').forEach(function(img){img.removeAttribute('src');img.removeAttribute('data-loading');img.classList.remove('is-ready')});}
+  var uid=portraitAccount();
+  if(uid!==account){cache.forEach(function(p){p.then(function(url){URL.revokeObjectURL(url)}).catch(function(){})});cache.clear();account=uid;document.querySelectorAll('img[data-character-portrait]').forEach(function(img){requests.delete(img);img.onload=img.onerror=null;img.removeAttribute('src');img.removeAttribute('data-loading');img.removeAttribute('title');img.classList.remove('is-ready')});}
   hydrate();
  });
  async function preparePortrait(file){
