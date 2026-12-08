@@ -1,0 +1,76 @@
+const {test}=require('node:test');
+const {join}=require('node:path');
+const executablePath=process.env.LL_CHROMIUM_PATH;
+const playwright=process.env.LL_PLAYWRIGHT_PATH;
+const assert=require('node:assert/strict');
+for(const width of [360,1024])test('squad disclosures, validated names and portrait replacement at '+width+'px',{skip:!executablePath||!playwright,timeout:30000},async t=>{
+ const {chromium}=require(playwright);
+ const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+ t.after(()=>browser.close());
+ const p=await browser.newPage({viewport:{width,height:800}});
+ p.on('pageerror',e=>console.error(e.message));
+ await p.setContent("<main><div id=state></div></main>");
+ await p.addScriptTag({content:`
+ var squadData={id:'a',n:'Север',r:{food:20,water:20,f:1},mem:[{id:'one',n:'Макс'}],dossier:{vehicles:[{id:'v',name:'Фургон'}],events:[{id:'t',turn:1,title:'Переезд'}],combatGroups:[{id:'g',name:'Дозор',status:'active',history:[{turn:1,text:'Выход в дозор',origin:'master'}]}],modifiers:[{id:'m',name:'Усталость'}],settlements:[{id:'s',name:'Депо'}]}};
+ var D={squads:[squadData],me:'a',turn:1,log:[]}, GAME_CLOCK=null, LLAuthState={user:{uid:'master'}},sub='Обзор',BLD={};
+ var writes=[],uploads=[];
+ function esc(v){return String(v??'').replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));}
+ function isMaster(){return true} function isActivePlayer(){return false} function ok(){return true} function me(){return squadData}
+ function rState(){} function toast(){} function save(){} function authMessage(){}
+ var worldSyncReady=true,worldCloudExists=true;
+ var LLAuth={async updateSquadDossier(id,patch){writes.push(patch);return {...squadData,...patch,statsRevision:writes.length}},async uploadCharacterPortrait(blob){uploads.push(await blob.text());return {id:'portrait_abcdefghij'}}};
+ `});
+ for(const name of ['character-equipment.js','squad-development.js','squad-combat.js','squad-dossier.js'])await p.addScriptTag({path:join(__dirname,'..',name)});
+ await p.evaluate(()=>{LLCharacterEquipment.preparePortrait=async f=>{if(f.name==='B.png')throw Error('Не удалось открыть изображение');return new Blob(['A'])};});
+ const setTab=tab=>p.evaluate(tab=>{sub=tab;rState()},tab);
+ const verifyDetails=async (tab,selector,nested)=>{
+ await setTab(tab);const outer=p.locator(selector);await outer.locator(':scope > summary').click();if(nested)await outer.locator(nested+' > summary').click();await p.evaluate(()=>rState());
+ const result=await outer.evaluate((el,nested)=>[el.open,nested?el.querySelector(nested).open:null],nested);
+ assert.deepEqual(result,[true,nested?true:null],tab);
+ };
+ await verifyDetails('Транспорт','#state details',null);
+ await p.evaluate(()=>{squadData.dossier.vehicles.unshift({id:'another',name:'Джип'});rState()});
+ assert.deepEqual(await p.locator('#state details').evaluateAll(nodes=>nodes.map(node=>node.open)),[false,true],'expanded card follows its ID, not its index');
+ await verifyDetails('Хроника','#state details',null);
+ await verifyDetails('Военное дело','.combat-card','.combat-history');
+ await verifyDetails('Модификаторы','.modifier-card',null);
+ await p.evaluate(()=>{LLAuthState.user.uid='another';rState()});
+ assert.equal(await p.locator('.modifier-card').evaluate(node=>node.open),false,'account switch clears expansion');
+ await setTab('Военное дело');
+ await p.getByRole('button',{name:'Сформировать группу'}).click();
+ const combat=p.locator('dialog[open]');
+ await combat.locator('[name=name]').fill('   ');
+ assert.equal(await combat.locator('form').evaluate(f=>f.checkValidity()),true);
+ await combat.getByRole('button',{name:'Сохранить'}).click();
+ await combat.getByText('Введите название.',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>writes.length),0);
+ await combat.locator('[name=name]').fill('  Второй дозор  ');
+ await combat.getByRole('button',{name:'Сохранить'}).click();
+ assert.equal(await p.evaluate(()=>writes.at(-1).dossier.combatGroups.at(-1).name),'Второй дозор');
+ await setTab('Торговля');
+ await p.getByRole('button',{name:'Добавить',exact:true}).click();
+ await p.locator('dialog[open] [data-key=name]').fill('   ');
+ await p.locator('dialog[open]').getByRole('button',{name:'Сохранить'}).click();
+ await p.locator('dialog[open]').getByText('Введите название.',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>writes.length),1);
+ await p.locator('dialog[open]').getByRole('button',{name:'Отмена'}).click();
+ await setTab('Персонал');
+ await p.locator('[data-ds=person]').first().click();
+ await p.locator('[data-ds=edit-member]').first().click();
+ let dlg=p.locator('dialog[open]');
+ let file=dlg.locator('[data-portrait-file]');
+ await file.setInputFiles({name:'A.png',mimeType:'image/png',buffer:Buffer.from('test A')});
+ await dlg.getByText('Фотография готова.',{exact:false}).waitFor();
+ await file.setInputFiles({name:'B.png',mimeType:'image/png',buffer:Buffer.from('test B')});
+ await dlg.getByText('Не удалось открыть изображение').waitFor();
+ await dlg.getByRole('button',{name:'Сохранить'}).click();
+ await dlg.waitFor({state:'hidden'});
+ assert.deepEqual(await p.evaluate(()=>uploads),[],'failed selection must not upload the earlier unsaved selection');
+ assert.equal(await p.evaluate(()=>writes.length),2,'the rest of the profile is saved');
+ await p.locator('[data-ds=edit-member]').first().click();
+ await file.setInputFiles({name:'A.png',mimeType:'image/png',buffer:Buffer.from('test A')});
+ await dlg.getByText('Фотография готова.',{exact:false}).waitFor();
+ await dlg.getByRole('button',{name:'Сохранить'}).click();
+ await dlg.waitFor({state:'hidden'});
+ assert.deepEqual(await p.evaluate(()=>uploads),['A'],'a valid new portrait is still uploaded');
+});
