@@ -2,7 +2,7 @@
  'use strict';
  var TABS=['Приказы','Обзор','Персонал','Склад','Задачи','Транспорт','Хроника','Развитие'];
  var LEGACY=['Поселения','Экономика','Торговля','Дипломатия','Власть','Военное дело','Модификаторы'];
- var BASE=rState,memberSelection=null,selectionSerial=0,taskFilter='all',eventFilter='all',selected=null,editor=null,deleteOwner='',taskRenderScope=null;
+ var BASE=rState,memberSelection=null,selectionSerial=0,taskFilter='all',eventFilter='all',selected=null,editor=null,deleteOwner='',taskRenderScope=null,disclosureScope=null;
  var METRICS=[['cohesion','Сплочённость','Доверие и взаимовыручка'],['discipline','Дисциплина','Исполнение приказов'],['fatigue','Усталость','Накопленное утомление',true],['readiness','Боеготовность','Готовность к опасным ситуациям'],['visibility','Заметность','Риск привлечь внимание',true],['living','Условия проживания','Комфорт и безопасность лагеря']];
  var PHYSICAL=[['health','Здоровье'],['fatigue','Усталость',true],['hunger','Голод',true],['thirst','Жажда',true],['stress','Стресс',true]];
  var SKILLS=[['medicine','Медицина'],['shooting','Стрельба'],['survival','Выживание'],['engineering','Инженерия'],['mechanics','Механика'],['social','Общение']];
@@ -75,20 +75,38 @@
   var list=all.map(function(t,i){return{t:t,i:i}}).filter(function(o){return taskFilter==='all'||taskType(o.t)===taskFilter});
   return '<section class="ds-box">'+title('Задачи и сюжетные линии','add-task','Добавить задачу')+filters('task-filter',taskFilter,{all:'Все',project:'Проекты',personal:'Личные квесты',story:'Сюжет отряда'})+'<div class="ds-tiles" style="margin:0 0 20px">'+['project','personal','story'].map(function(k){return '<div class="ds-tile"><strong>'+all.filter(function(t){return taskType(t)===k}).length+'</strong><span>'+TYPES[k]+'</span></div>'}).join('')+'</div>'+(list.length?list.map(function(o){var t=o.t,key=taskKey(t);return '<article class="ds-box" style="margin-bottom:12px"><div class="ds-heading"><span class="ds-badge">'+e(TYPES[taskType(t)])+'</span><span class="ds-badge '+(t.status==='done'?'good':'')+'">'+e(STATUS[t.status]||STATUS.active)+'</span></div><h3>'+e(t.title)+'</h3><div class="ds-caption">'+e(t.assignees||'Весь отряд')+'</div><p>'+e(t.description)+'</p>'+meter('Уровень выполнения',t.progress,'',false,taskType(t)==='personal'?'skill':'good')+'<details'+(keys.get(key)===1?' data-task-details="'+e(key)+'"':'')+' style="margin-top:15px"><summary>Этапы и подробности</summary><h3>Этапы задачи</h3>'+(arr(t.steps).map(function(st){return '<div class="ds-step"><span class="ds-step-mark" aria-hidden="true">'+(st.status==='done'?'✓':'·')+'</span><span>'+e(st.title)+' <span class="ds-caption">— '+e(STEPS[st.status]||STEPS.next)+'</span></span></div>'}).join('')||'<p>Этапы ещё не заданы.</p>')+'<h3>Условия и расходы</h3><div class="ds-detail-text">'+e(t.costs||'Не указаны')+'</div><h3>Возможный результат</h3><div class="ds-detail-text">'+e(t.result||'Не указан')+'</div></details>'+(isMaster()?'<div class="ds-actions">'+button('Редактировать','edit-task',o.i)+button('Удалить','remove-task',o.i)+'</div>':'')+'</article>'}).join(''):empty('Задач в этой категории пока нет.'))+'</section>';
  }
- function vehicles(s){
-  var list=arr(data(s).vehicles),fuel=(data(s).stock||{}).fuel;
-  return '<section class="ds-box">'+title('Транспорт отряда','add-vehicle','Добавить транспорт')+(list.length?list.map(function(v,i){return '<details><summary><b>'+e(v.name)+'</b><br><span class="ds-caption">'+e(v.availability||'Доступность не указана')+'</span></summary><p>'+e(v.description)+'</p>'+meter('Техническое состояние',v.condition)+'<dl class="ds-keyvals"><dt>Топливо на складе</dt><dd>'+value(fuel)+' л</dd><dt>Грузоподъёмность</dt><dd>'+e(v.capacity||'Не указана')+'</dd><dt>Водитель</dt><dd>'+e(v.driver||'Не назначен')+'</dd><dt>Примечания</dt><dd>'+e(v.notes||'—')+'</dd></dl>'+(isMaster()?'<div class="ds-actions">'+button('Редактировать','edit-vehicle',i)+button('Удалить','remove-vehicle',i)+'</div>':'')+'</details>'}).join(''):empty('Транспорт пока не добавлен.'))+'</section>';
+ // Restore only uniquely identified cards within the same tab, account and squad.
+ function disclosureAttrs(records,kind,legacy){
+  var keys=records.map(function(record){
+   var id=String(record.id??'').trim();
+   return JSON.stringify([kind,id?'id':'legacy',id||legacy(record)]);
+  }),counts=new Map();
+  keys.forEach(function(key){counts.set(key,(counts.get(key)||0)+1)});
+  return function(index){var key=keys[index];return counts.get(key)===1?' data-ds-disclosure="'+e(key)+'"':''};
  }
- function chronicle(s){var list=arr(data(s).events).map(function(t,i){return{t:t,i:i}}).sort(function(a,b){return Number(b.t.turn||0)-Number(a.t.turn||0)||b.i-a.i}).filter(function(o){return eventFilter==='all'||eventCategory(o.t)===eventFilter});return '<section class="ds-box">'+title('Хроника отряда','add-event','Добавить событие')+filters('event-filter',eventFilter,{all:'Все события',personal:'Персональные',squad:'Отряд',story:'Сюжетные'})+(list.length?list.map(function(o){var t=o.t;return '<details><summary><span class="ds-caption">Ход '+e(t.turn||'—')+(t.time?' · '+e(t.time):'')+' · '+e(CATEGORIES[eventCategory(t)])+'</span><br><b>'+e(t.title)+'</b></summary><div class="ds-detail-text">'+e(t.text||'Подробности не добавлены.')+'</div>'+(isMaster()?'<div class="ds-actions">'+button('Редактировать','edit-event',o.i)+button('Удалить','remove-event',o.i)+'</div>':'')+'</details>'}).join(''):empty('Событий в этой категории пока нет.'))+(arr(data(s).squadHistory||D.log).length?'<details style="margin-top:22px"><summary>Прежний журнал проекта</summary><div class="ds-detail-text">'+arr(data(s).squadHistory||D.log).map(e).join('<br>')+'</div></details>':'')+(isMaster()?'<button data-squad-history>Редактировать журнал отряда</button>':'')+'</section>'}
+ function captureDisclosures(page,scope,previous){
+  return scope&&scope===previous?new Set(Array.from(page.querySelectorAll('details[data-ds-disclosure][open]'),function(node){return node.dataset.dsDisclosure})):null;
+ }
+ function restoreDisclosures(page,keys){
+  if(keys&&keys.size)page.querySelectorAll('details[data-ds-disclosure]').forEach(function(node){node.open=keys.has(node.dataset.dsDisclosure)});
+ }
+ function vehicles(s){
+  var list=arr(data(s).vehicles),fuel=(data(s).stock||{}).fuel,details=disclosureAttrs(list,'vehicle',function(v){return v.name||''});
+  return '<section class="ds-box">'+title('Транспорт отряда','add-vehicle','Добавить транспорт')+(list.length?list.map(function(v,i){return '<details'+details(i)+'><summary><b>'+e(v.name)+'</b><br><span class="ds-caption">'+e(v.availability||'Доступность не указана')+'</span></summary><p>'+e(v.description)+'</p>'+meter('Техническое состояние',v.condition)+'<dl class="ds-keyvals"><dt>Топливо на складе</dt><dd>'+value(fuel)+' л</dd><dt>Грузоподъёмность</dt><dd>'+e(v.capacity||'Не указана')+'</dd><dt>Водитель</dt><dd>'+e(v.driver||'Не назначен')+'</dd><dt>Примечания</dt><dd>'+e(v.notes||'—')+'</dd></dl>'+(isMaster()?'<div class="ds-actions">'+button('Редактировать','edit-vehicle',i)+button('Удалить','remove-vehicle',i)+'</div>':'')+'</details>'}).join(''):empty('Транспорт пока не добавлен.'))+'</section>';
+ }
+ function chronicle(s){var entries=arr(data(s).events),details=disclosureAttrs(entries,'event',function(v){return [v.title||'',v.turn??null]});var list=entries.map(function(t,i){return{t:t,i:i}}).sort(function(a,b){return Number(b.t.turn||0)-Number(a.t.turn||0)||b.i-a.i}).filter(function(o){return eventFilter==='all'||eventCategory(o.t)===eventFilter});return '<section class="ds-box">'+title('Хроника отряда','add-event','Добавить событие')+filters('event-filter',eventFilter,{all:'Все события',personal:'Персональные',squad:'Отряд',story:'Сюжетные'})+(list.length?list.map(function(o){var t=o.t;return '<details'+details(o.i)+'><summary><span class="ds-caption">Ход '+e(t.turn||'—')+(t.time?' · '+e(t.time):'')+' · '+e(CATEGORIES[eventCategory(t)])+'</span><br><b>'+e(t.title)+'</b></summary><div class="ds-detail-text">'+e(t.text||'Подробности не добавлены.')+'</div>'+(isMaster()?'<div class="ds-actions">'+button('Редактировать','edit-event',o.i)+button('Удалить','remove-event',o.i)+'</div>':'')+'</details>'}).join(''):empty('Событий в этой категории пока нет.'))+(arr(data(s).squadHistory||D.log).length?'<details data-ds-disclosure="legacy-journal" style="margin-top:22px"><summary>Прежний журнал проекта</summary><div class="ds-detail-text">'+arr(data(s).squadHistory||D.log).map(e).join('<br>')+'</div></details>':'')+(isMaster()?'<button data-squad-history>Редактировать журнал отряда</button>':'')+'</section>'}
  function render(){
-  var priorTaskScope=taskRenderScope;taskRenderScope=null;var s=squad();if(isMaster()&&!s){document.getElementById('state').innerHTML='<div class="ds"><section class="ds-box"><h1>Отряды</h1><p>Создайте первый отряд, затем добавьте участников и заполните его показатели.</p><button type="button" class="pr" data-squad-settings="create">Создать отряд</button></section></div>';return}if((!isActivePlayer()&&!isMaster())||!ok(s)){document.getElementById('state').classList.remove('ds');BASE();return}
+  var priorTaskScope=taskRenderScope,priorDisclosure=disclosureScope;taskRenderScope=null;disclosureScope=null;var s=squad();if(isMaster()&&!s){document.getElementById('state').innerHTML='<div class="ds"><section class="ds-box"><h1>Отряды</h1><p>Создайте первый отряд, затем добавьте участников и заполните его показатели.</p><button type="button" class="pr" data-squad-settings="create">Создать отряд</button></section></div>';return}if((!isActivePlayer()&&!isMaster())||!ok(s)){document.getElementById('state').classList.remove('ds');BASE();return}
    if(isMaster())D.me=s.id;
   if(sub!=='Приказы'&&window.LLSquadOrders)window.LLSquadOrders.refresh();
   if(sub==='Бойцы')sub='Персонал';if(sub==='Журнал')sub='Хроника';
   var legacy=LEGACY.indexOf(sub)>=0,active=legacy?'Развитие':sub;
   if(sub==='Развитие'){sub='Поселения';legacy=true;active='Развитие'}
+  var page=document.getElementById('state');
+  disclosureScope=['Хроника','Транспорт','Военное дело','Модификаторы'].includes(sub)?JSON.stringify([sub,viewOwner(),isMaster(),String(s.id)]):null;
+  var openDetails=captureDisclosures(page,disclosureScope,priorDisclosure);
   var developed=legacy&&window.LLDevelopment?LLDevelopment.render(s,sub):null;
-  if(developed!==null&&developed!==false){document.getElementById('state').classList.remove('ds');document.getElementById('state').innerHTML='<div class="ds">'+hero(s)+tabs(active)+'<div class="ds-filters">'+LEGACY.map(function(t){return '<button data-s="'+t+'" class="'+(sub===t?'on':'')+'">'+t+'</button>'}).join('')+'</div>'+developed+'</div>';return}
+  if(developed!==null&&developed!==false){document.getElementById('state').classList.remove('ds');document.getElementById('state').innerHTML='<div class="ds">'+hero(s)+tabs(active)+'<div class="ds-filters">'+LEGACY.map(function(t){return '<button data-s="'+t+'" class="'+(sub===t?'on':'')+'">'+t+'</button>'}).join('')+'</div>'+developed+'</div>';restoreDisclosures(page,openDetails);return}
   if(sub==='Приказы'||legacy){
    BASE();var box=document.getElementById('state'),old=box.querySelector('.tabs');if(!old)return;
    if(legacy){old.outerHTML=tabs(active)+'<div class="ds-filters">'+LEGACY.map(function(t){return '<button data-s="'+t+'" class="'+(sub===t?'on':'')+'">'+t+'</button>'}).join('')+'</div>';}else old.outerHTML=tabs(active);
@@ -96,12 +114,13 @@
    box.insertAdjacentHTML('afterbegin',hero(s));box.classList.add('ds');return;
   }
   document.getElementById('state').classList.remove('ds');
-  var page=document.getElementById('state'),oldPerson=page.querySelector('[data-ds-person-key]');
+  var oldPerson=page.querySelector('[data-ds-person-key]');
   var personKey=oldPerson&&oldPerson.dataset.dsPersonKey,openSlots=oldPerson?Array.from(oldPerson.querySelectorAll('[data-gear-slot][open]'),function(slot){return slot.dataset.gearSlot}):[];
   taskRenderScope=sub==='Задачи'?JSON.stringify([viewOwner(),isMaster(),String(s.id)]):null;
   var openTasks=taskRenderScope&&taskRenderScope===priorTaskScope?new Set(Array.from(page.querySelectorAll('details[data-task-details][open]'),function(node){return node.dataset.taskDetails})):null;
   var view=sub==='Персонал'?personnel(s):sub==='Склад'?stock(s):sub==='Задачи'?tasks(s):sub==='Транспорт'?vehicles(s):sub==='Хроника'?chronicle(s):overview(s);
   page.innerHTML='<div class="ds">'+hero(s)+tabs(active)+view+'</div>';
+  restoreDisclosures(page,openDetails);
   if(openTasks&&openTasks.size)page.querySelectorAll('details[data-task-details]').forEach(function(node){node.open=openTasks.has(node.dataset.taskDetails)});
   var newPerson=page.querySelector('[data-ds-person-key]');
   if(newPerson&&newPerson.dataset.dsPersonKey===personKey)newPerson.querySelectorAll('[data-gear-slot]').forEach(function(slot){slot.open=openSlots.includes(slot.dataset.gearSlot)});
@@ -188,6 +207,11 @@
  dialog.addEventListener('submit',async function(ev){
   ev.preventDefault();if(!editor||!dialog.open||!dossierActor()||editor.actor!==dossierActor()||dialog.dataset.saving==='true'||!dialog.querySelector('form').reportValidity())return;if(editor.portraitBusy){dialog.querySelector('.ds-form-error').textContent='Дождитесь подготовки фотографии.';return}
   var entity=collect(),source=editor.source,patch={},kind=editor.kind;
+  var nameField={member:'n',vehicle:'name',task:'title',event:'title'}[kind];
+  if(nameField&&!entity[nameField]){
+   dialog.querySelector('.ds-form-error').textContent=kind==='member'?'Введите имя участника.':'Введите название записи.';
+   dialog.querySelector('[name="'+nameField+'"]').focus();return;
+  }
   if(kind==='overview'){if(num(get(entity,'dossier.capacity'))!==null&&Number(entity.dossier.capacity)<roster(source).length){dialog.querySelector('.ds-form-error').textContent='Вместимость меньше текущего состава.';return}patch={dossier:entity.dossier,mor:entity.mor};}
   else if(kind==='stock'){patch={r:entity.r,dossier:entity.dossier||{}};}
   else if(kind==='member'){var members=clone(roster(source));if(editor.index==null){entity.id=uid();members.push(entity)}else members[editor.index]=entity;patch={mem:members};}
@@ -221,13 +245,15 @@
  dialog.addEventListener('change',async function(ev){
   if(ev.target.matches('[data-portrait-position]')){updatePortraitPreview();return}
   if(!ev.target.matches('[data-portrait-file]')||!ev.target.files[0]||!isMaster())return;
-  var session=editor,request=(session.portraitRequest||0)+1;session.portraitRequest=request;session.portraitBusy=true;
+  var session=editor,request=(session.portraitRequest||0)+1,file=ev.target.files[0];session.portraitRequest=request;session.portraitBusy=true;
+  // A new selection replaces any unsaved selection, even if decoding fails.
+  ev.target.value='';session.portraitBlob=null;releasePortraitPreview();updatePortraitPreview();
   dialog.querySelector('[data-portrait-message]').textContent='Подготавливаю фотографию…';
   try{
-   var blob=await LLCharacterEquipment.preparePortrait(ev.target.files[0]);
+   var blob=await LLCharacterEquipment.preparePortrait(file);
    if(editor!==session||session.portraitRequest!==request||!dialog.open||session.actor!==dossierActor())return;
    releasePortraitPreview();session.portraitBlob=blob;session.portraitPreview=URL.createObjectURL(blob);updatePortraitPreview();dialog.querySelector('[data-portrait-message]').textContent='Фотография готова. Сохраните карточку.';
-  }catch(error){if(editor===session&&session.portraitRequest===request&&dialog.open)dialog.querySelector('[data-portrait-message]').textContent=error.message}
+  }catch(error){if(editor===session&&session.portraitRequest===request&&dialog.open)dialog.querySelector('[data-portrait-message]').textContent=error.message+' Новый портрет не применён.'}
   finally{if(editor===session&&session.portraitRequest===request)session.portraitBusy=false}
  });
  var confirmDialog=document.createElement('dialog');confirmDialog.className='ds-dialog';confirmDialog.setAttribute('aria-label','Удалить запись');document.body.append(confirmDialog);
@@ -275,6 +301,6 @@
   if(dialog.open&&(!actor||!editor||editor.actor!==actor)){releasePortraitPreview();dialog.close()}
   if(confirmDialog.open&&(!actor||deleteOwner!==actor))confirmDialog.close();
  });
- window.LLSquadDossier={render:render,roster:roster,squad:squad,select:function(id){selected=id;D.me=id;memberSelection=null}};
+ window.LLSquadDossier={render:render,roster:roster,squad:squad,disclosureAttrs:disclosureAttrs,select:function(id){selected=id;D.me=id;memberSelection=null}};
  if(location.hash==='#state')render();
 }());
