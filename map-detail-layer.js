@@ -5,6 +5,50 @@
   var base = new URL("./assets/maps/detail/", script && script.src || document.baseURI);
   // Keep the asset cache valid when only this loader changes.
   var version = "?v=20261122-map-seams1";
+  var originals = new WeakMap();
+  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=20261208-fast-map1",script&&script.src||document.baseURI).href;
+  var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
+  var ORIGINAL_ZOOM=.75;
+
+  // Paint a lightweight overview before asking for the full raster.
+  function attachBase(map,bounds) {
+    if(originals.has(map))return originals.get(map);
+    var overview=window.L.imageOverlay(overviewUrl,bounds,{className:"map-base-overview",alt:"Обзор карты"});
+    var full=null,overviewReady=false,fallback=false,retryAt=0,stopped=false;
+    function refresh(){
+      var el=map.getContainer();
+      if(stopped||full||(!overviewReady&&!fallback)||(!fallback&&map.getZoom()<ORIGINAL_ZOOM)||Date.now()<retryAt||!el.clientWidth||!el.clientHeight)return;
+      var layer=window.L.imageOverlay(originalUrl,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
+      full=layer;
+      layer.once("load",function(){
+        if(stopped||full!==layer)return;
+        layer.setOpacity(1);
+        map.removeLayer(overview);
+      });
+      layer.once("error",function(){
+        if(stopped||full!==layer)return;
+        map.removeLayer(layer);
+        full=null;
+        retryAt=Date.now()+15000;
+      });
+      layer.addTo(map);
+    }
+    function online(){retryAt=0;refresh();}
+    overview.once("load",function(){overviewReady=true;refresh();});
+    overview.once("error",function(){fallback=true;refresh();});
+    map.on("zoomend resize",refresh);
+    window.addEventListener("online",online);
+    map.once("unload",function(){
+      stopped=true;
+      map.off("zoomend resize",refresh);
+      window.removeEventListener("online",online);
+      originals.delete(map);
+    });
+    originals.set(map,overview);
+    overview.addTo(map);
+    return overview;
+  }
+
   var attached = new WeakMap();
   var COLUMNS = 8, ROWS = 5, MIN_ZOOM = 2, CACHE_SIZE = 12, MAX_REQUESTS = 4;
   var TILE_CORE_WIDTH = 1280, TILE_CORE_HEIGHT = 1144;
@@ -202,5 +246,5 @@
     return controller;
   }
 
-  window.LLMapDetail = { attach: attach };
+  window.LLMapDetail = { attach: attach, attachBase: attachBase };
 }());
