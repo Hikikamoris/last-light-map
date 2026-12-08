@@ -751,6 +751,69 @@ const api = {
       return updated;
     });
   },
+  async setSquadTerritoryVisible(squadId, visible, expectedVisible) {
+    const master = state.user?.uid;
+    checkClockEditor(master);
+    if (!db || squadId == null || typeof visible !== "boolean" || typeof expectedVisible !== "boolean") {
+      throw new Error("Выберите отряд и действие с его территорией.");
+    }
+    const ref = doc(db, "public", "world");
+    return runTransaction(db, async tx => {
+      const current = await tx.get(ref);
+      checkClockEditor(master);
+      const world = current.exists() ? current.data() : null;
+      if (!Array.isArray(world?.squads) || typeof world.mapJson !== "string") throw new Error("Не удалось загрузить общую карту.");
+      const matches = world.squads.filter(s => s?.id != null && String(s.id) === String(squadId));
+      if (matches.length !== 1) throw new Error("Отряд больше не существует или его номер не уникален.");
+      const squad = matches[0], currentlyVisible = squad.territoryHidden !== true;
+      if (currentlyVisible !== expectedVisible) throw new Error("Видимость территории уже изменили. Обновите карту и попробуйте снова.");
+      if (visible === currentlyVisible) return { squads: world.squads, mapJson: world.mapJson };
+      const updated = { ...squad, statsRevision: Number(squad.statsRevision || 0) + 1 };
+      if (visible) delete updated.territoryHidden; else updated.territoryHidden = true;
+      const squads = world.squads.map(s => s === squad ? updated : s);
+      tx.update(ref, { squads, updatedBy: master, updatedAt: serverTimestamp() });
+      return { squads, mapJson: world.mapJson };
+    });
+  },
+  async deleteSquad(squadId, expected) {
+    const master = state.user?.uid;
+    checkClockEditor(master);
+    if (!db || !expected || expected.id == null || String(expected.id) !== String(squadId)) {
+      throw new Error("Сначала откройте настройки нужного отряда.");
+    }
+    const saveId = "turnSave_" + crypto.randomUUID();
+    const worldRef = doc(db, "public", "world"), clockRef = doc(db, "public", "gameClock");
+    const indexRef = doc(db, "public", "turnSaves");
+    const stable = value => Array.isArray(value) ? value.map(stable) :
+      value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map(key => [key,stable(value[key])])) : value;
+    return runTransaction(db, async tx => {
+      const current = await tx.get(worldRef), clock = await tx.get(clockRef), index = await tx.get(indexRef);
+      checkClockEditor(master);
+      const world = current.exists() ? current.data() : null;
+      if (!Array.isArray(world?.squads) || typeof world.mapJson !== "string") throw new Error("Не удалось загрузить общую карту.");
+      const matches = world.squads.filter(s => s?.id != null && String(s.id) === String(squadId));
+      if (matches.length !== 1) throw new Error("Отряд уже удалён или его номер не уникален.");
+      const squad = matches[0];
+      if (JSON.stringify(stable(squad)) !== JSON.stringify(stable(expected))) {
+        throw new Error("Отряд изменился. Откройте настройки заново и проверьте данные перед удалением.");
+      }
+      if (!clock.exists()) throw new Error("Задайте общую игровую дату в профиле, чтобы создать сохранение перед удалением.");
+      const map = JSON.parse(world.mapJson);
+      if (!map || !Array.isArray(map.zones)) throw new Error("Не удалось прочитать территории на общей карте.");
+      const squads = world.squads.filter(s => s !== squad);
+      const zones = map.zones.filter(z => !(z?.t === "terr" && z.squadId != null && String(z.squadId) === String(squadId)));
+      const mapJson = zones.length === map.zones.length ? world.mapJson : JSON.stringify({ ...map, zones });
+      writeTurnSave(tx, index.exists() ? index.data() : {}, world, clock.data(), "squad-delete", saveId);
+      tx.update(worldRef, { squads, mapJson, updatedBy: master, updatedAt: serverTimestamp() });
+      if (squad.ownerUid) {
+        const other = squads.find(s => s?.ownerUid === squad.ownerUid);
+        tx.update(doc(db, "users", squad.ownerUid), {
+          status: other ? "active" : "visitor", squadId: other ? String(other.id) : "", updatedBy: master, updatedAt: serverTimestamp()
+        });
+      }
+      return { squads, mapJson };
+    });
+  },
   async updateSquadDossier(squadId, patch, expected) {
     if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Изменять статистику может только мастер.");
     const reviewer = state.user.uid;

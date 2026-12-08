@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const fs=require('node:fs');
 const path=require('node:path');
-const app=fs.readFileSync(path.join(__dirname,'..','app.html'),'utf8');
+const app=fs.readFileSync(path.join(__dirname,'..','app.html'),'utf8').replace(/\r\n/g,'\n');
 const clip=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)+a.length));
 
 function profile(){
