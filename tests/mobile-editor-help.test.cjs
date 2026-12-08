@@ -40,19 +40,46 @@ test('map editor help is optional on touch screens and drawing controls remain u
       assert.equal(await panel.isVisible(),true);
       assert.equal(await tooltip.isVisible(),true);
       assert.equal(await toggle.isVisible(),false);
+      assert.equal(await frame.locator('#emap .leaflet-control-zoom-in').isVisible(),true);
     }else{
       const zoom=frame.locator('#emap .leaflet-control-zoom-in');
       assert.equal(await panel.isVisible(),false);
+      assert.equal(await zoom.isVisible(),true);
       assert.equal(await tooltip.isVisible(),false);
       assert.equal(await toggle.textContent(),'Подсказка');
       await toggle.tap();
       assert.equal(await toggle.getAttribute('aria-expanded'),'true');
       assert.match(await panel.locator('.editor-touch-hint').innerText(),/Нажмите на объект/);
-      const rect=await panel.boundingBox(),zoomRect=await zoom.boundingBox();
+      const rect=await panel.boundingBox();
       assert.ok(rect.height<viewport.height*.4);
-      assert.ok(rect.y+rect.height<=zoomRect.y||rect.x+rect.width<=zoomRect.x);
+      assert.equal(await zoom.isVisible(),false);
+      assert.ok(rect.width>viewport.width-20);
       await toggle.tap();
       assert.equal(await panel.isVisible(),false);
+      assert.equal(await zoom.isVisible(),true);
+      await frame.locator('[data-t=pt]').tap();
+      await inside.evaluate(()=>{
+        D.pts.push({id:'mobile-test',t:'post',n:'Пробный значок',d:'Описание значка',x:640,y:350});
+        pick('pts','mobile-test');
+      });
+      assert.equal(await toggle.textContent(),'Свойства');
+      await toggle.tap();
+      const description=panel.locator('textarea[data-ip=d]');
+      await description.fill('Строка 1\nСтрока 2');
+      assert.equal(await description.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await zoom.isVisible(),false);
+      if(viewport.height===800){
+        // Simulate the smaller content viewport presented by an on-screen keyboard.
+        await page.setViewportSize({width:viewport.width,height:390});
+        assert.equal(await description.evaluate(el=>document.activeElement===el),true);
+        assert.equal(await zoom.isVisible(),false);
+        await description.press('End');
+        await description.press('X');
+        assert.equal(await inside.evaluate(()=>D.pts.find(p=>p.id==='mobile-test').d),'Строка 1\nСтрока 2X');
+        await page.setViewportSize(viewport);
+      }
+      await toggle.tap();
+      assert.equal(await zoom.isVisible(),true);
       await frame.locator('[data-t=line]').tap();
       assert.equal(await toggle.textContent(),'Настройки');
       assert.equal(await panel.isVisible(),false);

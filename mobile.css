@@ -71,10 +71,12 @@ html,body{overflow-x:hidden;scrollbar-color:#625638 #141510;scrollbar-width:thin
  .etools button{flex:0 0 44px;width:44px;height:42px;min-height:42px;padding:0}
  .etools hr{flex:0 0 1px;height:34px;width:1px;margin:3px 2px;border-top:0;border-left:1px solid var(--bd)}
  #emapw{position:absolute;inset:0;min-width:0}
- .einsp{position:absolute;left:8px;right:62px;top:56px;bottom:auto;width:auto;max-height:min(38vh,330px,max(0px,calc(100% - 130px)));padding:12px;border:1px solid #756536;border-radius:14px;background:#171914f5;box-shadow:0 12px 32px #000b;z-index:940;overscroll-behavior:contain}
+ .einsp{position:absolute;left:8px;right:8px;top:56px;bottom:auto;width:auto;max-height:min(38vh,330px,max(0px,calc(100% - 130px)));padding:12px;border:1px solid #756536;border-radius:14px;background:#171914f5;box-shadow:0 12px 32px #000b;z-index:940;overscroll-behavior:contain}
  .einsp h3{font-size:13px}
  .einsp .fi{font-size:11px}
  .ebody:not(.editor-panel-open) .einsp,#ehint,.editor-desktop-hint{display:none}
+ /* Keep zoom controls out of the editor drawer, including when a touch keyboard is open. */
+ .ebody.editor-panel-open #emap .leaflet-control-zoom{display:none}
  .editor-touch-hint{display:block}
  .editor-mobile-controls{position:absolute;left:8px;right:8px;top:7px;z-index:945;display:flex;align-items:center;gap:6px;pointer-events:none}
  .editor-mobile-controls button{pointer-events:auto;min-height:44px;padding:5px 10px;white-space:nowrap;background:#171914f5}
