@@ -15,10 +15,17 @@
     if(originals.has(map))return originals.get(map);
     var overview=window.L.imageOverlay(overviewUrl,bounds,{className:"map-base-overview",alt:"Обзор карты"});
     var full=null,overviewReady=false,fallback=false,retryAt=0,stopped=false;
+    var retryTimer=null,autoRetryUsed=false,failures=0;
+    function clearBaseRetry(){
+      if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
+    }
     function refresh(){
       var el=map.getContainer();
       if(stopped||full||(!overviewReady&&!fallback)||(!fallback&&map.getZoom()<ORIGINAL_ZOOM)||Date.now()<retryAt||!el.clientWidth||!el.clientHeight)return;
-      var layer=window.L.imageOverlay(originalUrl,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
+      clearBaseRetry();
+      // A retry can bypass a cached error without changing normal cache reuse.
+      var url=failures?originalUrl+"&retry="+Date.now()+"-"+failures:originalUrl;
+      var layer=window.L.imageOverlay(url,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
       full=layer;
       layer.once("load",function(){
         if(stopped||full!==layer)return;
@@ -29,17 +36,24 @@
         if(stopped||full!==layer)return;
         map.removeLayer(layer);
         full=null;
+        failures++;
         retryAt=Date.now()+15000;
+        // Retry once without input. Persistent failures wait for a later map
+        // interaction or a reconnect, rather than downloading in a loop.
+        if(!autoRetryUsed){
+          autoRetryUsed=true;
+          retryTimer=setTimeout(function(){retryTimer=null;retryAt=0;refresh();},15000);
+        }
       });
       layer.addTo(map);
     }
-    function online(){retryAt=0;refresh();}
+    function online(){clearBaseRetry();autoRetryUsed=false;retryAt=0;refresh();}
     overview.once("load",function(){overviewReady=true;refresh();});
     overview.once("error",function(){fallback=true;refresh();});
     map.on("zoomend resize",refresh);
     window.addEventListener("online",online);
     map.once("unload",function(){
-      stopped=true;
+      stopped=true;clearBaseRetry();
       map.off("zoomend resize",refresh);
       window.removeEventListener("online",online);
       originals.delete(map);

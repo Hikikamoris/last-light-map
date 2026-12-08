@@ -12,9 +12,10 @@ test('cold map opens with the light raster and keeps it until the original is re
   const {chromium}=require(playwright);
   const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
   t.after(()=>browser.close());
-  for(const [width,failedOverview] of [[360,false],[1024,true]]){
+  for(const [width,failedOverview,needsRetry] of [[360,false,false],[1024,true,false],[360,false,true],[360,true,true]]){
     const page=await browser.newPage({viewport:{width,height:800}});
     page.setDefaultTimeout(4500);
+    if(needsRetry)await page.clock.install();
     const errors=[],requested=[];
     page.on('pageerror',e=>errors.push(e.message));
     let releaseOriginal,releaseFonts,overviewRequests=0,originalRequests=0;
@@ -25,7 +26,9 @@ test('cold map opens with the light raster and keeps it until the original is re
       if(url.hostname==='fonts.googleapis.com'){await fonts;return r.fulfill({body:'',contentType:'text/css'});}
       if(url.origin!==app)return r.abort();
       if(path.endsWith('/active-restored.webp')){
-        originalRequests++;await original;return r.fulfill({body:png,contentType:'image/png'});
+        const request=++originalRequests;await original;
+        if(needsRetry&&request===1)return r.fulfill({status:503});
+        return r.fulfill({body:png,contentType:'image/png'});
       }
       if(path.endsWith('/active-overview-1920.webp')){
         overviewRequests++;
@@ -55,9 +58,15 @@ test('cold map opens with the light raster and keeps it until the original is re
         await full.waitFor({state:'attached'});
       }
       releaseOriginal();
+      if(needsRetry){
+        await full.waitFor({state:'detached'});
+        if(!failedOverview)assert.equal(await overview.count(),1);
+        assert.equal(originalRequests,1);
+        await page.clock.fastForward(15100);
+      }
       await inside.waitForFunction(()=>{const img=document.querySelector('#map .map-base-full');return img?.naturalWidth===1&&img.style.opacity==='1';});
       assert.equal(await overview.count(),0);
-      assert.equal(originalRequests,1);
+      assert.equal(originalRequests,needsRetry?2:1);
       assert.deepEqual(errors,[]);
     }finally{
       releaseOriginal();
