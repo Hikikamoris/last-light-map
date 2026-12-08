@@ -1,0 +1,95 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+const {readFile}=require('node:fs/promises');
+const {join,extname}=require('node:path');
+const executablePath=process.env.LL_CHROMIUM_PATH;
+const playwright=process.env.LL_PLAYWRIGHT_PATH;
+const leaflet=process.env.LL_LEAFLET_PATH;
+const app='http://last-light.test';
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCHcAAAAASUVORK5CYII=','base64');
+const types={'.html':'text/html;charset=utf-8','.css':'text/css;charset=utf-8','.js':'application/javascript;charset=utf-8'};
+test('map editor help is optional on touch screens and drawing controls remain usable', {skip:!executablePath||!playwright||!leaflet,timeout:35000}, async t=>{
+  const {chromium}=require(playwright);
+  const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  for(const viewport of [{width:360,height:800},{width:667,height:375},{width:1024,height:800}]){
+    const mobile=viewport.width<=700;
+    const page=await browser.newPage({viewport,hasTouch:mobile});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(4500);
+    await page.route('**/*',async r=>{
+      const url=new URL(r.request().url()),path=url.pathname;
+      if(url.hostname==='cdnjs.cloudflare.com'&&path.endsWith('/leaflet.js'))return r.fulfill({path:join(leaflet,'leaflet.js'),contentType:'application/javascript'});
+      if(url.origin!==app)return r.abort();
+      if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
+      if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'});
+      const file=path.endsWith('/')?path+'index.html':path;
+      try{return r.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]})}
+      catch{return r.fulfill({status:404})}
+    });
+    await page.goto(app+'/');
+    const frame=page.frameLocator('#app');
+    await frame.locator('#v-map.on #map').waitFor();
+    const inside=page.frames().find(f=>f.url().includes('app.html'));
+    await inside.evaluate(()=>{LLAuthState.user={uid:'specimen'};LLAuthState.profile={role:'owner'};location.hash='#editor'});
+    await frame.locator('#v-editor.on #emap .leaflet-map-pane').waitFor({state:'attached'});
+    const panel=frame.locator('#einsp'),toggle=frame.locator('#editor-panel-toggle'),tooltip=frame.locator('#ehint');
+    if(!mobile){
+      assert.equal(await panel.isVisible(),true);
+      assert.equal(await tooltip.isVisible(),true);
+      assert.equal(await toggle.isVisible(),false);
+    }else{
+      const zoom=frame.locator('#emap .leaflet-control-zoom-in');
+      assert.equal(await panel.isVisible(),false);
+      assert.equal(await tooltip.isVisible(),false);
+      assert.equal(await toggle.textContent(),'Подсказка');
+      await toggle.tap();
+      assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      assert.match(await panel.locator('.editor-touch-hint').innerText(),/Нажмите на объект/);
+      const rect=await panel.boundingBox(),zoomRect=await zoom.boundingBox();
+      assert.ok(rect.height<viewport.height*.4);
+      assert.ok(rect.y+rect.height<=zoomRect.y||rect.x+rect.width<=zoomRect.x);
+      await toggle.tap();
+      assert.equal(await panel.isVisible(),false);
+      await frame.locator('[data-t=line]').tap();
+      assert.equal(await toggle.textContent(),'Настройки');
+      assert.equal(await panel.isVisible(),false);
+      const finish=frame.locator('#editor-draw-actions [data-ia=fin]');
+      assert.equal(await finish.isVisible(),true);
+      const map=await frame.locator('#emap').boundingBox();
+      const points=await inside.evaluate(()=>{
+        const rect=document.querySelector('#emap').getBoundingClientRect();
+        const pts=[];
+        for(const y of [.37,.44,.51,.58])for(const x of [.25,.35,.55,.65,.75]){
+          const dx=rect.width*x,dy=rect.height*y;
+          if(document.elementFromPoint(rect.x+dx,rect.y+dy)?.matches('#emap .leaflet-image-layer'))pts.push([dx,dy]);
+        }
+        const first=pts[0];
+        return first?[first,pts.find(([x,y])=>Math.hypot(x-first[0],y-first[1])>60)]:[];
+      });
+      assert.equal(points.filter(Boolean).length,2);
+      await page.touchscreen.tap(map.x+points[0][0],map.y+points[0][1]);
+      await inside.waitForFunction(()=>dpts.length===1);
+      await page.waitForTimeout(425); // Avoid Leaflet's double-tap gesture.
+      await page.touchscreen.tap(map.x+points[1][0],map.y+points[1][1]);
+      await inside.waitForFunction(()=>dpts.length===2);
+      assert.equal(await inside.evaluate(()=>dpts.length),2);
+      const count=await inside.evaluate(()=>D.lines.length);
+      await finish.tap();
+      assert.equal(await inside.evaluate(()=>D.lines.length),count+1);
+      assert.equal(await panel.isVisible(),false);
+      await frame.locator('[data-t=sel]').tap();
+      assert.equal(await finish.isVisible(),false);
+      await toggle.tap();
+      await inside.evaluate(()=>{location.hash='#map'});
+      await frame.locator('#v-map.on').waitFor();
+      await inside.evaluate(()=>{location.hash='#editor'});
+      await frame.locator('#v-editor.on').waitFor();
+      assert.equal(await panel.isVisible(),false);
+    }
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
