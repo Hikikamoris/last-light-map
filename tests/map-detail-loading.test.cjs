@@ -109,3 +109,73 @@ test('hidden map queues no more tiles and resumes on return; destroy cancels cal
   assert.equal(h.visible.size, 0);
   assert.equal(h.timers.size, 0);
 });
+
+function baseFixture(){
+  let now=0,zoom=1,visible=true,serial=0;
+  const attempts=[],timers=new Map(),events=new Map(),listeners=new Map(),layers=new Set();
+  const map={
+    getContainer:()=>({clientWidth:360,clientHeight:visible?500:0}),getZoom:()=>zoom,
+    on(names,fn){for(const name of names.split(' '))events.set(name,fn);},off(){},
+    once(name,fn){events.set(name,fn);},removeLayer(layer){layers.delete(layer);}
+  };
+  const window={L:{imageOverlay(url,bounds,opts){
+    const hooks=new Map();
+    const layer={url,opts,opacity:opts.opacity,once(name,fn){hooks.set(name,fn);},
+      addTo(){attempts.push(this);layers.add(this);},setOpacity(value){this.opacity=value;},
+      fire(name){const fn=hooks.get(name);hooks.delete(name);fn?.();}};
+    return layer;
+  }},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)};
+  runInNewContext(source,{URL,document:{baseURI:'http://local/'},window,
+    Date:{now:()=>now},setTimeout(fn,delay){timers.set(++serial,{fn,at:now+delay});return serial;},
+    clearTimeout(id){timers.delete(id);}});
+  const overview=window.LLMapDetail.attachBase(map,[[0,0],[715,1280]]);
+  return {attempts,layers,overview,timers,
+    zoom(n){zoom=n;events.get('zoomend')();},show(on){visible=on;events.get('resize')();},
+    online(){listeners.get('online')?.();},unload(){events.get('unload')();},
+    tick(ms){now+=ms;for(const [id,t] of timers){if(t.at<=now){timers.delete(id);t.fn();}}}
+  };
+}
+
+test('the base image recovers on its own after one failure, even if the overview failed too',()=>{
+  for(const overviewWorks of [true,false]){
+    const f=baseFixture();
+    if(!overviewWorks)f.zoom(0);
+    f.overview.fire(overviewWorks?'load':'error');
+    f.attempts[1].fire('error');
+    f.tick(14999);
+    assert.equal(f.attempts.length,2);
+    f.tick(1);
+    assert.equal(f.attempts.length,3);
+    assert.notEqual(f.attempts[2].url,f.attempts[1].url);
+    assert.equal(f.attempts[2].opacity,0);
+    assert.equal(f.layers.has(f.overview),true);
+    f.attempts[2].fire('load');
+    assert.equal(f.attempts[2].opacity,1);
+    assert.equal(f.layers.has(f.overview),false);
+  }
+});
+
+test('the base image does not spin on errors or retry an invisible or zoomed-out map',()=>{
+  const f=baseFixture();
+  f.overview.fire('load');
+  f.attempts[1].fire('error');
+  f.zoom(0);
+  f.tick(15000);
+  assert.equal(f.attempts.length,2);
+  f.show(false);
+  f.zoom(1);
+  assert.equal(f.attempts.length,2);
+  f.show(true);
+  assert.equal(f.attempts.length,3);
+  f.attempts[2].fire('error');
+  f.tick(60000);
+  assert.equal(f.attempts.length,3);
+  f.online();
+  assert.equal(f.attempts.length,4);
+  f.attempts[3].fire('error');
+  assert.equal(f.timers.size,1);
+  f.unload();
+  f.tick(60000);
+  assert.equal(f.attempts.length,4);
+  assert.equal(f.timers.size,0);
+});
