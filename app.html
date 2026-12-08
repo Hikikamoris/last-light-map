@@ -222,6 +222,27 @@ function legacyGameClock(){var t=D.turn-1,s=((t%4)+4)%4;return{turn:D.turn,year:
 function daysInCalendarMonth(y,m){if(m===2)return y%4===0&&(y%100!==0||y%400===0)?29:28;return[4,6,9,11].indexOf(m)>=0?30:31}
 function updateClockDayLimit(){var y=$('clock-year'),m=$('clock-month'),d=$('clock-day');if(!y||!m||!d)return;var max=daysInCalendarMonth(Number(y.value)||1,Number(m.value)||1);d.max=max;if(Number(d.value)>max)d.value=max}
 var clockEditor=null;
+var CLOCK_GROUPS={date:['clock-year','clock-month','clock-day'],step:['clock-step','clock-unit']};
+function profileClockDraft(){
+ var ed=clockEditor;
+ if(!ed||ed.owner!==visibleClockOwner()||!$('clock-year'))return null;
+ var draft={};
+ Object.keys(CLOCK_GROUPS).forEach(function(kind){
+  if(ed[kind].dirty)draft[kind]={base:ed[kind].base,values:CLOCK_GROUPS[kind].map(function(id){return $(id).value})};
+ });
+ return draft;
+}
+function restoreProfileClockDraft(draft,current){
+ if(!draft||!clockEditor)return;
+ Object.keys(draft).forEach(function(kind){
+  var part=draft[kind];
+  clockEditor[kind]={dirty:true,base:part.base};
+  CLOCK_GROUPS[kind].forEach(function(id,i){$(id).value=part.values[i]});
+ });
+ $('clock-day').max=daysInCalendarMonth(Number($('clock-year').value)||1,Number($('clock-month').value)||1);
+ $('clock-step').max=$('clock-unit').value==='months'?12:366;
+ paintClockInputs(current);
+}
 function visibleClockOwner(){return isMaster()&&LLAuthState.user?LLAuthState.user.uid:''}
 function clockRevisionKey(g){return JSON.stringify([g.turn,g.year,g.month,g.day,g.advanceValue,g.advanceUnit,g.revision||0])}
 function updateClockStepLimit(){var n=$('clock-step'),u=$('clock-unit');if(!n||!u)return;var max=u.value==='months'?12:366;n.max=max;if(Number(n.value)>max)n.value=max}
@@ -688,12 +709,16 @@ function restoreLocalBackupFile(file){
  reader.readAsText(file);
 }
 $('bell').onclick=function(){alert('Уведомления появятся здесь: вердикты мастера, смена хода, события.')};
-$('prof').onclick=function(){var p=$('pop'),s=me(),u=LLAuthState.user,app=LLAuthState.application;p.classList.toggle('on');
+$('prof').onclick=function(){var p=$('pop'),s=me(),u=LLAuthState.user,app=LLAuthState.application;
+ if(!p.classList.toggle('on'))return;
+ // Reopening during a save must keep the same form and its pending operation.
+ if(clockEditor?.busy&&clockEditor.owner===visibleClockOwner())return;
+ var clockDraft=profileClockDraft();
  var status=app&&app.status==='pending'?'Заявка ожидает решения мастера':app&&app.status==='rejected'?'Заявку нужно исправить и отправить повторно':LLAuthState.profile&&LLAuthState.profile.status==='active'?'Отряд одобрен мастером':'Можно смотреть карту, стену и правила',gc=GAME_CLOCK||legacyGameClock();
  p.innerHTML='<b>'+(u?esc(u.displayName||'Игрок'):(s?esc(s.n):'Гость'))+'</b><div style="color:var(--mu);margin:4px 0 10px">'+status+'</div>'+(isMaster()?'<a href="#admin" style="display:block;margin-bottom:8px;color:var(--gd)">'+ico('gear',14)+' Панель мастера</a>':'')+(!LLAuthState.configured?'<div class="auth-note">Google-вход подключится после создания Firebase-проекта и добавления его веб-настроек.</div>':(u?'<button id="auth-signout" style="width:100%;margin-bottom:8px">Выйти из аккаунта Google</button>':'<button class="pr" id="auth-signin" style="width:100%;margin-bottom:8px">Войти через Google</button>'))+(LLAuthState.notice?'<div class="auth-note">'+esc(LLAuthState.notice)+'</div>':'')+(LLAuthState.error?'<div class="auth-note">'+esc(LLAuthState.error)+'</div>':'')+(isMaster()?'<div style="border-top:1px solid var(--bd);padding:10px 0 8px"><b style="font-size:12px">Игровая дата</b><div style="display:grid;grid-template-columns:1fr 1.4fr .8fr;gap:5px;margin-top:6px"><label style="font-size:10px;color:var(--mu)">Год<input id="clock-year" type="number" min="1" max="9999" value="'+gc.year+'" aria-label="Год" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px"></label><label style="font-size:10px;color:var(--mu)">Месяц<select id="clock-month" aria-label="Месяц" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px">'+MONTH_LABELS.map(function(m,i){return'<option value="'+(i+1)+'" '+(gc.month===i+1?'selected':'')+'>'+m+'</option>'}).join('')+'</select></label><label style="font-size:10px;color:var(--mu)">День<input id="clock-day" type="number" min="1" max="31" value="'+gc.day+'" aria-label="День" style="display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:3px;padding:6px 4px"></label></div><button id="clock-date-save" style="width:100%;margin:6px 0 8px">Задать дату</button><div style="border-top:1px solid var(--bd);padding-top:9px"><b style="font-size:12px">Сколько проходит за ход</b><div style="display:flex;gap:6px;margin-top:6px"><input id="clock-step" type="number" min="1" max="'+(gc.advanceUnit==='months'?12:366)+'" value="'+gc.advanceValue+'" style="width:72px"><select id="clock-unit" style="flex:1"><option value="days" '+(gc.advanceUnit==='days'?'selected':'')+'>дней</option><option value="months" '+(gc.advanceUnit==='months'?'selected':'')+'>месяцев</option></select></div><button id="clock-save" style="width:100%;margin:6px 0 8px">Сохранить период</button><small style="color:var(--mu)">Общая игровая дата изменится при смене хода.</small></div><p id="clock-editor-status" role="status" hidden></p><button type="button" id="clock-editor-refresh" hidden>Загрузить актуальные значения</button><button class="pr" id="nt" style="width:100%;margin:8px 0">Следующий ход ▶</button><button id="turn-undo" style="width:100%;margin-bottom:8px">Сохранённые ходы</button><small>Восстановление общей игры для всех игроков.</small><hr><button id="backup" style="width:100%;margin:6px 0 8px">Скачать локальную копию (JSON)</button><small>Файл содержит данные этого браузера, не полную копию общей игры.</small>'+(!worldSyncReady||worldCloudExists?'<p class="auth-note">Импорт JSON доступен только до появления общей игры.</p>':'<button id="restore-trigger" style="width:100%;margin:6px 0 8px">Восстановить локальную копию (JSON)</button><input id="restore-file" type="file" accept=".json,application/json" style="display:none">')+'<button id="rst" style="width:100%">Сбросить локальную копию игры и черновики карты</button>':'');
  if($('auth-signin'))$('auth-signin').onclick=beginGoogleSignIn;
  if($('auth-signout'))$('auth-signout').onclick=function(){window.LLAuth.signOut().catch(authMessage)};
- bindClockEditor(gc);
+ bindClockEditor(gc);restoreProfileClockDraft(clockDraft,gc);
  if($('backup'))$('backup').onclick=function(){try{var url=URL.createObjectURL(new Blob([JSON.stringify(D,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='divide-et-impera-backup-turn-'+D.turn+'.json';a.click();setTimeout(function(){URL.revokeObjectURL(url)},1200);toast('Локальная копия JSON скачана.','ok')}catch(e){toast('Не удалось создать резервную копию.','error',9000)}};
  if($('restore-trigger')&&$('restore-file')){
   $('restore-trigger').onclick=function(){var blocked=localBackupRestoreBlock();if(blocked){toast(blocked,'error',9000);return}$('restore-file').click()};
@@ -1444,4 +1469,4 @@ L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOu
 clock();drawMap();drawLeg();go();
 </script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=20261207-audit-fixes2"></script><script src="./rp-social.js?v=20261207-audit-fixes3"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes4"></script><script src="./squad-settings.js?v=20261207-audit-fixes2"></script><script src="./squad-development.js?v=20261207-audit-fixes4"></script>
 <script src="./squad-combat.js?v=20261207-audit-fixes4"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261207-audit-fixes2"></script>
-<script src="./turn-saves.js?v=20261207-audit-fixes2"></script><script type="module" src="./firebase-auth.js?v=20261207-rules-media1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>
+<script src="./turn-saves.js?v=20261208-clock-audit1"></script><script type="module" src="./firebase-auth.js?v=20261208-clock-audit1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>

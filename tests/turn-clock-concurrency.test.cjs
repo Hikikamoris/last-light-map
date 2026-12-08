@@ -136,3 +136,13 @@ test('Firestore emulator: simultaneous restore attempts from two masters apply o
     assert.equal((await getDoc(doc(a.database,clockKey))).data().revision,1);
   } finally { await env.cleanup(); }
 });
+
+test('fractional date or period values are rejected, not silently truncated',async()=>{
+  for(const [method,args] of [
+    ['saveGameDate',[1.9,3,1]],['saveGameDate',[8,3,1.9]],['saveGameClockStep',[2.7,'days']],
+  ]){
+    const {api,docs}=setup();
+    await assert.rejects(()=>api[method](...args,initial),/Укажите|В этом месяце/);
+    assert.deepEqual(docs.get(clockKey),initial);
+  }
+});

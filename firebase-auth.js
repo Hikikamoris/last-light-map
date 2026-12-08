@@ -553,8 +553,8 @@ const api = {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Настраивать игровое время может только мастер.");
     const advanceUnit = unit === "months" ? "months" : "days";
     const max = advanceUnit === "months" ? 12 : 366;
-    const advanceValue = Math.floor(Number(value));
-    if (!Number.isFinite(advanceValue) || advanceValue < 1 || advanceValue > max) {
+    const advanceValue = Number(value);
+    if (!Number.isInteger(advanceValue) || advanceValue < 1 || advanceValue > max) {
       throw new Error(advanceUnit === "months" ? "Укажите от 1 до 12 месяцев." : "Укажите от 1 до 366 дней.");
     }
     const reviewer = state.user?.uid, ref = doc(db, "public", "gameClock");
@@ -570,9 +570,9 @@ const api = {
   },
   async saveGameDate(year, month, day, fallback) {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Менять игровую дату может только мастер.");
-    const gameYear = Math.floor(Number(year));
-    const gameMonth = Math.floor(Number(month));
-    const gameDay = Math.floor(Number(day));
+    const gameYear = Number(year);
+    const gameMonth = Number(month);
+    const gameDay = Number(day);
     if (!Number.isInteger(gameYear) || gameYear < 1 || gameYear > 9999) throw new Error("Укажите год от 1 до 9999.");
     if (!Number.isInteger(gameMonth) || gameMonth < 1 || gameMonth > 12) throw new Error("Выберите месяц от января до декабря.");
     const maxDay = daysInMonth(gameYear, gameMonth);
