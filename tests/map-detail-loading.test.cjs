@@ -21,6 +21,7 @@ function fixture() {
       return { getWest:() => w, getEast:() => e, getSouth:() => s, getNorth:() => n };
     },
     on(names, fn) { for(const name of names.split(' ')) events.set(name, fn); },
+    fire() {},
     once(name, fn) { events.set(name, fn); },
     off(names) { for(const name of names.split(' ')) events.delete(name); },
     whenReady(fn) { fn(); },
@@ -52,7 +53,9 @@ function fixture() {
   runInNewContext(source, context);
   return { attempts, overlays, visible, timers, status,
     controller: context.window.LLMapDetail.attach(map),
+    ready: () => context.window.LLMapDetail.isTerrainReady(map),
     move(next) { bounds = next; events.get('moveend')(); },
+    drag(next) { bounds = next; },
     show(on) { host.clientHeight = on ? 600 : 0; sizeChanged?.(); },
     zoom(next) { zoom = next; events.get('zoomend')(); },
     disconnected: () => disconnected,
@@ -63,6 +66,19 @@ function fixture() {
   };
 }
 const origin = [1,150,600,700], next = [161,310,600,700];
+
+test('detail readiness checks the current viewport, including a tile exposed mid-drag', () => {
+  const h = fixture();
+  assert.equal(h.ready(), false);
+  h.attempts[0].resolve(true);
+  assert.equal(h.ready(), true);
+  const both = [1,310,600,700];
+  h.drag(both);
+  assert.equal(h.ready(), false);
+  h.move(both);
+  h.attempts[1].resolve(true);
+  assert.equal(h.ready(), true);
+});
 
 test('the overlay uses the already loaded image, including after panning away and back', () => {
   const h = fixture();
@@ -116,6 +132,7 @@ function baseFixture(){
   const map={
     getContainer:()=>({clientWidth:360,clientHeight:visible?500:0}),getZoom:()=>zoom,
     on(names,fn){for(const name of names.split(' '))events.set(name,fn);},off(){},
+    fire(){},
     once(name,fn){events.set(name,fn);},removeLayer(layer){layers.delete(layer);}
   };
   const window={L:{imageOverlay(url,bounds,opts){
@@ -130,11 +147,24 @@ function baseFixture(){
     clearTimeout(id){timers.delete(id);}});
   const overview=window.LLMapDetail.attachBase(map,[[0,0],[715,1280]]);
   return {attempts,layers,overview,timers,
+    ready:()=>window.LLMapDetail.isTerrainReady(map),
     zoom(n){zoom=n;events.get('zoomend')();},show(on){visible=on;events.get('resize')();},
     online(){listeners.get('online')?.();},unload(){events.get('unload')();},
     tick(ms){now+=ms;for(const [id,t] of timers){if(t.at<=now){timers.delete(id);t.fn();}}}
   };
 }
+
+test('the overview is enough far out, but closer views wait for the full base image',()=>{
+  const h=baseFixture();
+  h.zoom(.5);
+  assert.equal(h.ready(),false);
+  h.overview.fire('load');
+  assert.equal(h.ready(),true);
+  h.zoom(1);
+  assert.equal(h.ready(),false);
+  h.attempts[1].fire('load');
+  assert.equal(h.ready(),true);
+});
 
 test('the base image recovers on its own after one failure, even if the overview failed too',()=>{
   for(const overviewWorks of [true,false]){

@@ -170,6 +170,7 @@
     ground.style.zIndex = '412';
     air.style.zIndex = '416';
     ground.style.pointerEvents = air.style.pointerEvents = 'none';
+    ground.style.visibility = air.style.visibility = 'hidden';
 
     const tiles = damage.map((rect, i) => ({
       bounds: boundsOf(rect),
@@ -178,7 +179,7 @@
       retryAt: 0
     }));
     const plumes = sources.map(plumeSpec);
-    let visible = true, timer = 0, active = [];
+    let visible = true, zooming = false, terrainVisible = false, timer = 0, active = [];
 
     function stop() {
       clearTimeout(timer);
@@ -187,22 +188,38 @@
 
     function frame() {
       timer = 0;
-      if (document.hidden || !visible || !active.length) return;
+      if (!terrainVisible || !active.length) return;
       const still = motion.matches || map.getZoom() < 0;
       const time = still ? 3.2 : performance.now()/1000 + 3.2;
       active.forEach(({paint})=>paint(time));
       if (!still) timer = setTimeout(frame, 44);
     }
 
-    function terrainReady() {
+    function canShowMap() {
+      return visible && !document.hidden && node.clientWidth > 0 && node.clientHeight > 0;
+    }
+
+    function hasBaseImage() {
       return [...node.querySelectorAll('img.map-base-overview,img.map-base-full')]
         .some(image=>image.complete&&image.naturalWidth);
     }
 
+    function syncTerrainVisibility() {
+      const ready = !zooming && canShowMap() && window.LLMapDetail.isTerrainReady(map);
+      if (ready === terrainVisible) return;
+      terrainVisible = ready;
+      ground.style.visibility = air.style.visibility = ready ? 'visible' : 'hidden';
+      stop();
+      if (ready) frame();
+    }
+
     function refresh() {
-      if (!visible || document.hidden || !node.clientWidth || !node.clientHeight || !terrainReady()) {
+      // Start fetching the small artwork as soon as there is a base image.
+      // The panes stay hidden until the renderer's current detail level is ready.
+      if (!canShowMap() || (!hasBaseImage() && !window.LLMapDetail.isTerrainReady(map))) {
         active = [];
         stop();
+        syncTerrainVisibility();
         return;
       }
       const view = map.getBounds();
@@ -222,11 +239,18 @@
       active = plumes.filter(plume => view.intersects(plume.bounds));
       active.forEach(plume => { if (!plume.paint) plume.paint = createPlume(map, plume); });
       stop();
-      frame();
+      syncTerrainVisibility();
+      if (!timer) frame();
     }
 
-    function onLoad(event) {
-      if (event.target.matches && event.target.matches('img.map-base-overview,img.map-base-full')) refresh();
+    function onZoomStart() {
+      zooming = true;
+      syncTerrainVisibility();
+    }
+
+    function onZoomEnd() {
+      zooming = false;
+      refresh();
     }
 
     const observer = new IntersectionObserver(entries=>{
@@ -234,15 +258,19 @@
       refresh();
     });
     observer.observe(node);
-    node.addEventListener('load', onLoad, true);
-    map.on('moveend zoomend resize', refresh);
+    map.on('moveend resize ll:terrain-change', refresh);
+    map.on('move', syncTerrainVisibility);
+    map.on('zoomstart', onZoomStart);
+    map.on('zoomend', onZoomEnd);
     motion.addEventListener('change', refresh);
     document.addEventListener('visibilitychange', refresh);
     map.once('unload',()=>{
       stop();
       observer.disconnect();
-      node.removeEventListener('load', onLoad, true);
-      map.off('moveend zoomend resize', refresh);
+      map.off('moveend resize ll:terrain-change', refresh);
+      map.off('move', syncTerrainVisibility);
+      map.off('zoomstart', onZoomStart);
+      map.off('zoomend', onZoomEnd);
       motion.removeEventListener('change', refresh);
       document.removeEventListener('visibilitychange', refresh);
     });

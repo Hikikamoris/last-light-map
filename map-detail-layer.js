@@ -10,18 +10,23 @@
   var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
   var ORIGINAL_ZOOM=.75;
 
+  function notifyTerrainChanged(map) {
+    map.fire("ll:terrain-change");
+  }
+
   // Paint a lightweight overview before asking for the full raster.
   function attachBase(map,bounds) {
-    if(originals.has(map))return originals.get(map);
+    if(originals.has(map))return originals.get(map).overview;
     var overview=window.L.imageOverlay(overviewUrl,bounds,{className:"map-base-overview",alt:"Обзор карты"});
-    var full=null,overviewReady=false,fallback=false,retryAt=0,stopped=false;
+    var baseState={overview:overview, overviewReady:false, fullReady:false};
+    var full=null,fallback=false,retryAt=0,stopped=false;
     var retryTimer=null,autoRetryUsed=false,failures=0;
     function clearBaseRetry(){
       if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
     }
     function refresh(){
       var el=map.getContainer();
-      if(stopped||full||(!overviewReady&&!fallback)||(!fallback&&map.getZoom()<ORIGINAL_ZOOM)||Date.now()<retryAt||!el.clientWidth||!el.clientHeight)return;
+      if(stopped||full||(!baseState.overviewReady&&!fallback)||(!fallback&&map.getZoom()<ORIGINAL_ZOOM)||Date.now()<retryAt||!el.clientWidth||!el.clientHeight)return;
       clearBaseRetry();
       // A retry can bypass a cached error without changing normal cache reuse.
       var url=failures?originalUrl+"&retry="+Date.now()+"-"+failures:originalUrl;
@@ -30,7 +35,9 @@
       layer.once("load",function(){
         if(stopped||full!==layer)return;
         layer.setOpacity(1);
+        baseState.fullReady=true;
         map.removeLayer(overview);
+        notifyTerrainChanged(map);
       });
       layer.once("error",function(){
         if(stopped||full!==layer)return;
@@ -48,7 +55,7 @@
       layer.addTo(map);
     }
     function online(){clearBaseRetry();autoRetryUsed=false;retryAt=0;refresh();}
-    overview.once("load",function(){overviewReady=true;refresh();});
+    overview.once("load",function(){baseState.overviewReady=true;refresh();notifyTerrainChanged(map);});
     overview.once("error",function(){fallback=true;refresh();});
     map.on("zoomend resize",refresh);
     window.addEventListener("online",online);
@@ -58,7 +65,7 @@
       window.removeEventListener("online",online);
       originals.delete(map);
     });
-    originals.set(map,overview);
+    originals.set(map,baseState);
     overview.addTo(map);
     return overview;
   }
@@ -91,10 +98,39 @@
 
     function isVisible() { return container.clientWidth > 0 && container.clientHeight > 0; }
 
+    function tileRange(bounds) {
+      var left = bounds.getWest(), right = bounds.getEast();
+      var top = height - bounds.getNorth(), bottom = height - bounds.getSouth();
+      if (right <= 0 || left >= width || bottom <= 0 || top >= height) return null;
+      return {
+        firstColumn: Math.max(0, Math.floor(left / tileWidth)),
+        lastColumn: Math.min(COLUMNS - 1, Math.ceil(right / tileWidth) - 1),
+        firstRow: Math.max(0, Math.floor(top / tileHeight)),
+        lastRow: Math.min(ROWS - 1, Math.ceil(bottom / tileHeight) - 1),
+        cx: (left + right) / 2, cy: (top + bottom) / 2
+      };
+    }
+
+    // Check the actual view. During a drag the request queue can still
+    // describe the previous view while a new strip of terrain is exposed.
+    function coversViewport() {
+      if (disposed || !started || !isVisible() || map.getZoom() < MIN_ZOOM) return false;
+      var range = tileRange(map.getBounds());
+      if (!range) return false;
+      for (var row = range.firstRow; row <= range.lastRow; row++) {
+        for (var column = range.firstColumn; column <= range.lastColumn; column++) {
+          var record = records.get("r" + row + "c" + column);
+          if (!record || record.state !== "ready" || !record.overlay) return false;
+        }
+      }
+      return true;
+    }
+
     function updateStatus() {
       var pending = false;
       wanted.forEach(function (id) { var record = records.get(id); if (record && (record.state === "queued" || record.state === "loading")) pending = true; });
       status.hidden = !isVisible() || !pending || map.getZoom() < MIN_ZOOM;
+      notifyTerrainChanged(map);
     }
 
     function hide(record) {
@@ -113,6 +149,7 @@
         if (record.overlay !== overlay) return;
         hide(record);
         markFailed(record);
+        updateStatus();
         scheduleRetry();
       });
       record.overlay = overlay;
@@ -183,19 +220,12 @@
 
     function refresh() {
       if (disposed || !started) return;
-      var next = [], bounds;
+      var next = [];
       if (isVisible() && map.getZoom() >= MIN_ZOOM) {
-        bounds = map.getBounds();
-        var left = bounds.getWest(), right = bounds.getEast();
-        var top = height - bounds.getNorth(), bottom = height - bounds.getSouth();
-        if (right > 0 && left < width && bottom > 0 && top < height) {
-          var firstColumn = Math.max(0, Math.floor(left / tileWidth));
-          var lastColumn = Math.min(COLUMNS - 1, Math.ceil(right / tileWidth) - 1);
-          var firstRow = Math.max(0, Math.floor(top / tileHeight));
-          var lastRow = Math.min(ROWS - 1, Math.ceil(bottom / tileHeight) - 1);
-          var cx = (left + right) / 2, cy = (top + bottom) / 2;
-          for (var row = firstRow; row <= lastRow; row++) {
-            for (var column = firstColumn; column <= lastColumn; column++) {
+        var range = tileRange(map.getBounds());
+        if (range) {
+          for (var row = range.firstRow; row <= range.lastRow; row++) {
+            for (var column = range.firstColumn; column <= range.lastColumn; column++) {
               var id = "r" + row + "c" + column;
               var record = records.get(id);
               if (!record) {
@@ -211,7 +241,7 @@
                 records.set(id, record);
               }
               if (record.state === "failed" && Date.now() >= record.retryAfter) record.state = "queued";
-              record.distance = Math.pow((column + .5) * tileWidth - cx, 2) + Math.pow((row + .5) * tileHeight - cy, 2);
+              record.distance = Math.pow((column + .5) * tileWidth - range.cx, 2) + Math.pow((row + .5) * tileHeight - range.cy, 2);
               record.used = ++clock;
               next.push(record);
             }
@@ -253,12 +283,20 @@
       attached.delete(map);
     }
 
-    var controller = { refresh: refresh, destroy: destroy };
+    var controller = { refresh: refresh, destroy: destroy, coversViewport: coversViewport };
     attached.set(map, controller);
     map.once("unload", destroy);
     map.whenReady(start);
     return controller;
   }
 
-  window.LLMapDetail = { attach: attach, attachBase: attachBase };
+  function isTerrainReady(map) {
+    var zoom = map.getZoom();
+    if (zoom >= MIN_ZOOM) return !!attached.get(map)?.coversViewport();
+    var state = originals.get(map);
+    if (!state) return false;
+    return state.fullReady || (zoom < ORIGINAL_ZOOM && state.overviewReady);
+  }
+
+  window.LLMapDetail = { attach: attach, attachBase: attachBase, isTerrainReady: isTerrainReady };
 }());
