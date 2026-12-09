@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const columns = 'АБВГДЕЖЗИК';
+  const sectorAssetVersions = {'r-1c1':'v6', 'r5c5':'v5', 'r5c6':'v5'};
   const sectors = new Map();
   const views = new Map();
   let published = new Map();
@@ -114,7 +115,7 @@
     waiting.push(async () => {
       if (!current()) return;
       try {
-        const assetVersion=(id==='r-1c1'||id==='r5c5'||id==='r5c6')?'v5':'v4';
+        const assetVersion=sectorAssetVersions[id]||'v4';
         const response = await fetch('./assets/recon/'+assetVersion+'/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
@@ -181,7 +182,7 @@
         :side==='north'?L.latLngBounds([n===1?665:687.5,n*160],[715,(n+1)*160])
         :side==='west'?L.latLngBounds([715-(n+1)*143,0],[715-n*143,27.5])
         :L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
-      const seamVersion=side==='north'&&n===1?'seams-v5':'seams-v4';
+      const seamVersion=side==='north'&&n===1?'seams-v6':'seams-v4';
       L.imageOverlay('./assets/recon/'+seamVersion+'/'+side+n+'.webp',bounds,{pane:'reconSeams',interactive:false}).addTo(map);
     }
     views.set(map,view);map.whenReady(()=>{view.ready=true;render(view)});map.on('moveend zoomend resize',()=>syncImages(view));
