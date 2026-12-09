@@ -3,22 +3,9 @@
   'use strict';
   if (!window.L) return;
 
-  const bounds = L.latLngBounds([0, 0], [715, 1280]);
   const worldPerPixel = 1280 / 1920;
+  const mapHeight = 715;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const layers = new WeakMap();
-  const shorelineUrl = new URL('./assets/atmosphere/shoreline.png', document.currentScript.src);
-  let shoreline;
-
-  function loadShoreline() {
-    if (!shoreline) shoreline = new Promise(resolve => {
-      const mask = new Image();
-      mask.onload = () => resolve(mask);
-      mask.onerror = () => resolve(null);
-      mask.src = shorelineUrl.href;
-    });
-    return shoreline;
-  }
 
   const craters = [
     [454, 417, 6.2], [470, 404, 4.3], [491, 396, 8.5], [512, 405, 3.9],
@@ -42,11 +29,11 @@
     [890, 908, 67, 1, 2], [897, 911, 164, 1.35, 1], [884, 905, 36, .93, 4]
   ];
   const fires = [
-    { x: 624, y: 501, size: 1.05, phase: 1.2 },
-    { x: 927, y: 655, size: .85, phase: 7.1 },
-    { x: 552, y: 614, size: .52, phase: 3.7 }
+    { x: 624, y: 501, plume: .95, flame: 1, phase: 1.2 },
+    { x: 927, y: 655, plume: .68, flame: .73, phase: 7.1 },
+    { x: 551.1, y: 615.3, plume: .52, flame: .6, phase: 3.7 }
   ];
-  const paint = ['#97968a', '#ada58e', '#785044', '#566467', '#6d745a'];
+  const paint = ['#818077', '#a39c88', '#67564a', '#5a6060', '#6e705d'];
 
   function randomFrom(seed) {
     return function () {
@@ -104,53 +91,35 @@
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(bearing * Math.PI / 180);
-    ctx.scale(scale, scale);
+    // Match the real vehicles and roads in the full detail raster at this scale.
     const truck = scale >= 1.27;
-    if ([0, 13, 20, 24].includes(index)) {
-      spot(ctx, -2, 0, 8, 2.8, -.1, '#28262070');
-      ctx.fillStyle = '#221f1a89';
-      ctx.fillRect(-10, -.85, 9, .35);
-      ctx.fillRect(-9, .8, 8, .32);
-    }
-    spot(ctx, .7, .7, 3.55, 1.6, .04, '#13120ebd');
-    ctx.fillStyle = '#23211e';
-    ctx.fillRect(-3.25, -1.31, 6.4, 2.62);
+    const halfLength = truck ? 1.78 + (scale - 1.27) * 1.7 : 1.18 * scale;
+    const halfWidth = truck ? .63 : .48;
+    ctx.beginPath();
+    ctx.roundRect(-halfLength + .13, -halfWidth + .14, halfLength * 2, halfWidth * 2, .18);
+    ctx.fillStyle = '#1717138c';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(-halfLength, -halfWidth, halfLength * 2, halfWidth * 2, truck ? .08 : .28);
     ctx.fillStyle = paint[color];
-    ctx.fillRect(-2.99, -1.12, 5.86, 2.24);
-    ctx.fillStyle = '#30373a';
-    ctx.fillRect(1.0, -.92, .78, 1.84);
+    ctx.fill();
+    ctx.fillStyle = '#363b37';
     if (truck) {
-      ctx.fillStyle = '#c5bdab';
-      ctx.fillRect(-3.04, -1.23, 3.6, 2.46);
-      ctx.fillStyle = '#958d7d';
-      ctx.fillRect(-2.96, .67, 3.4, .43);
+      ctx.fillRect(halfLength - .41, -.39, .17, .78);
+      ctx.fillStyle = '#9a9487';
+      ctx.fillRect(-halfLength + .07, -.55, halfLength * 1.32, 1.1);
+      ctx.fillStyle = '#cdc1a442';
+      ctx.fillRect(-halfLength + .13, -.54, halfLength * 1.27, .16);
     } else {
-      ctx.fillRect(-1.78, -.93, .7, 1.86);
-      ctx.fillStyle = '#ccc1a76e';
-      ctx.fillRect(-.96, -.95, 1.79, .37);
+      ctx.fillRect(halfLength * .35, -.36, .23, .72);
+      ctx.fillRect(-halfLength * .53, -.33, .16, .66);
+      ctx.fillStyle = '#bfbaa44d';
+      ctx.fillRect(-halfLength * .31, -.28, halfLength * .55, .31);
     }
-    ctx.fillStyle = '#c1a98b';
-    ctx.fillRect(2.53, -.97, .36, .48);
-    ctx.fillRect(2.53, .49, .36, .48);
-    ctx.fillStyle = '#7e5041';
-    ctx.fillRect(-2.98, -.97, .36, .38);
-    ctx.fillRect(-2.98, .59, .36, .38);
-    ctx.restore();
-  }
-
-  function stains(ctx, x, y, spread, seed, count) {
-    const random = randomFrom(seed);
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(random() * 6);
-    ctx.scale(1, .72);
-    for (let i = 0; i < count; i++) {
-      const angle = random() * Math.PI * 2;
-      const distance = Math.pow(random(), 1.65) * spread;
-      const px = Math.cos(angle) * distance, py = Math.sin(angle) * distance;
-      const radius = (.23 + random() * .83) * Math.max(1, spread * .13);
-      halo(ctx, px, py, radius, [[0, '#6e1914a8'], [.52, '#6519116b'], [1, '#57201300']]);
-      spot(ctx, px, py, radius * .36, radius * .15, angle, '#5f17138c');
+    const random = randomFrom(2121 + index);
+    for (let i = 0; i < 8; i++) {
+      spot(ctx, (random() - .5) * halfLength * 1.45, (random() - .5) * halfWidth * 1.3,
+        .035 + random() * .09, .045, .1, i % 2 ? '#372b244b' : '#a3957c3d');
     }
     ctx.restore();
   }
@@ -171,64 +140,76 @@
   }
 
   let smokeTextures;
-  function fire(ctx, { x, y, size, phase }, time) {
+  function drawFire(ctx, source, time) {
+    const { x, y, plume, flame, phase } = source;
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(size, size);
     if (!smokeTextures) smokeTextures = [17, 211, 909].map(smokeTexture);
-    for (let i = 11; i >= 0; i--) {
-      const age = ((time + phase + i * .74) % 8.88) / 8.88;
-      const drift = 68 * age ** 1.4;
-      const lift = -49 * age ** .8 + Math.sin(age * 7 + i) * 5 * age;
-      const diameter = 9 + 55 * age ** .7;
-      ctx.globalAlpha = Math.min(age * 12, 1) * (1 - age) ** .75;
-      ctx.drawImage(smokeTextures[i % 3], drift - diameter / 2, lift - diameter / 2, diameter, diameter);
-    }
-    const flicker = Math.sin(time * 17 + phase) * .16 + Math.sin(time * 31 + phase) * .08;
-    ctx.globalAlpha = .81 + flicker * .65;
-    halo(ctx, 0, 0, 9, [[0, '#ffe8a7ef'], [.18, '#ffa33cdc'], [.37, '#eb641f88'], [.68, '#9f391b2d'], [1, '#b1461c00']]);
-    for (let i = 0; i < 3; i++) {
-      const tongue = Math.sin(time * (9 + i) + phase + i);
-      spot(ctx, (i - 1) * 1.35, -.85 - tongue * .42, .83, 1.7 + tongue * .42, .24,
-        i === 1 ? '#ffe7ab' : '#ed822a');
-    }
+
+    // Embers stay on the ground. Only the smoke drifts with the wind.
+    ctx.save();
+    ctx.scale(flame, flame);
     for (let i = 0; i < 5; i++) {
-      const age = (time * .77 + i / 5 + phase) % 1;
-      ctx.globalAlpha = (1 - age) * .75;
-      spot(ctx, age * (5 + i), -age * (6 + i), .39, .39, 0, '#ffd686');
+      const flicker = .55 + Math.sin(time * (9 + i * 1.7) + phase + i * 2) * .24;
+      const xOffset = (i - 2) * .55;
+      ctx.globalAlpha = flicker;
+      halo(ctx, xOffset, -.18, 1.05, [[0, '#d89155e6'], [.34, '#ba5e2fa9'], [.72, '#863a202e'], [1, '#863a2000']]);
+      spot(ctx, xOffset - .06, -.22 - flicker * .19, .17, .28 + flicker * .3, .22, '#edd0a0bc');
+    }
+    ctx.restore();
+
+    ctx.scale(plume, plume);
+    for (let i = 10; i >= 0; i--) {
+      const age = ((time + phase + i * .87) % 9.57) / 9.57;
+      const drift = 59 * age ** 1.35;
+      const lift = -41 * age ** .83 + Math.sin(age * 6 + i) * 4 * age;
+      const diameter = 4.6 + 42 * age ** .8;
+      ctx.globalAlpha = Math.min(age * 19 + .13, 1) * (1 - age) ** 1.08 * .76;
+      ctx.drawImage(smokeTextures[i % 3], drift - diameter / 2, lift - diameter / 2, diameter, diameter);
     }
     ctx.restore();
   }
 
-  function sceneGround(ctx, hazards, water) {
-    hazards.points.forEach(([x, y]) => stains(ctx, x, y, 30, Math.round(x * 211 + y * 17), 94));
-    hazards.zones.forEach(path => {
-      ctx.save();
-      ctx.beginPath();
-      path.forEach(([x, y]) => ctx.lineTo(x, y));
-      ctx.closePath();
-      ctx.clip();
-      const xs = path.map(([x]) => x), ys = path.map(([, y]) => y);
-      const left = Math.max(0, Math.min(...xs)), right = Math.min(1920, Math.max(...xs));
-      const top = Math.max(0, Math.min(...ys)), bottom = Math.min(715 / worldPerPixel, Math.max(...ys));
-      const seed = Math.round(left * 29 + top * 115);
-      const random = randomFrom(seed);
-      const count = Math.min(22, Math.max(3, Math.round((right - left) * (bottom - top) / 2300)));
-      for (let i = 0; i < count; i++) {
-        stains(ctx, left + random() * (right - left), top + random() * (bottom - top), 14 + random() * 12, seed + i, 23);
-      }
-      ctx.restore();
-    });
-    if (water) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.drawImage(water, 0, 0, 1920, 715 / worldPerPixel);
-      ctx.globalCompositeOperation = 'source-over';
-    }
+  function drawGround(ctx) {
     craters.forEach((entry, index) => crater(ctx, entry, index));
-    fires.forEach(({ x, y, size }) => {
-      halo(ctx, x, y, size * 14, [[0, '#19130eda'], [.48, '#261e1885'], [1, '#281b1400']]);
+    fires.forEach(({ x, y, flame }) => {
+      halo(ctx, x, y, flame * 5.5, [[0, '#221e18bb'], [.45, '#28211967'], [1, '#28211900']]);
     });
     cars.forEach((entry, index) => car(ctx, entry, index));
+  }
+
+  // Let Leaflet position each surface just like the terrain image, including
+  // during pinch zoom and inertial dragging. The bitmap is never viewport-relative.
+  const CanvasOverlay = L.ImageOverlay.extend({
+    _initImage() {
+      const canvas = this._image = this._url;
+      if (this._zoomAnimated) canvas.classList.add('leaflet-zoom-animated');
+    }
+  });
+
+  function makeSurface(map, rect, name, resolution) {
+    const [left, top, right, bottom] = rect;
+    const bounds = L.latLngBounds(
+      [mapHeight - bottom * worldPerPixel, left * worldPerPixel],
+      [mapHeight - top * worldPerPixel, right * worldPerPixel]
+    );
+    const canvas = document.createElement('canvas');
+    canvas.className = 'map-aftermath-surface ' + name;
+    canvas.width = Math.ceil((right - left) * resolution);
+    canvas.height = Math.ceil((bottom - top) * resolution);
+    canvas.setAttribute('aria-hidden', 'true');
+    new CanvasOverlay(canvas, bounds, { pane: 'mapAftermath' }).addTo(map);
+    const ctx = canvas.getContext('2d');
+    const scaleX = canvas.width / (right - left), scaleY = canvas.height / (bottom - top);
+    return {
+      bounds,
+      paint(draw) {
+        ctx.resetTransform();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.setTransform(scaleX, 0, 0, scaleY, -left * scaleX, -top * scaleY);
+        draw(ctx);
+      }
+    };
   }
 
   function attach(map) {
@@ -238,149 +219,61 @@
     pane.style.zIndex = '413';
     pane.style.pointerEvents = 'none';
 
-    function makeLayer(name) {
-      const canvas = document.createElement('canvas');
-      canvas.className = 'leaflet-zoom-hide ' + name;
-      canvas.setAttribute('aria-hidden', 'true');
-      canvas.style.cssText = 'position:absolute;pointer-events:none';
-      pane.append(canvas);
-      return { canvas, ctx: canvas.getContext('2d') };
-    }
+    // These bounds cover all of the ground art, including loose debris.
+    const ground = makeSurface(map, [252, 372, 992, 925], 'map-aftermath-ground', 3);
+    ground.paint(drawGround);
 
-    const ground = makeLayer('map-aftermath-ground');
-    const air = makeLayer('map-aftermath-fire');
-    const surfaces = [ground, air];
-    let hazards = { points: [], zones: [] }, signature = '';
-    let dirty = true, visible = true, zooming = false, frame = 0, timer = 0;
-    let projection, water, onscreenFires = [];
+    const air = fires.map(source => {
+      const { x, y, plume } = source;
+      const surface = makeSurface(map, [x - 16 * plume, y - 66 * plume, x + 86 * plume, y + 8 * plume],
+        'map-aftermath-fire', 4);
+      return { source, surface };
+    });
 
-    function paintSurface(layer, draw) {
-      const { ctx, canvas } = layer;
-      const { x, y, scale } = projection;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(scale, scale);
-      ctx.beginPath();
-      ctx.rect(0, 0, 1920, 715 / worldPerPixel);
-      ctx.clip();
-      draw(ctx);
-      ctx.restore();
-    }
+    let timer = 0, visible = true;
+    let onscreen = [];
 
-    function layout() {
-      const size = map.getSize();
-      const ratio = Math.min(devicePixelRatio || 1, 1.5, 1400 / size.x, 950 / size.y);
-      const anchor = map.containerPointToLayerPoint([0, 0]);
-      const origin = map.latLngToContainerPoint(bounds.getNorthWest());
-      const scale = map.options.crs.scale(map.getZoom()) * worldPerPixel;
-      projection = { x: origin.x * ratio, y: origin.y * ratio, scale: scale * ratio };
-
-      surfaces.forEach(({ canvas }) => {
-        const width = Math.max(1, Math.round(size.x * ratio)), height = Math.max(1, Math.round(size.y * ratio));
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
-        }
-        canvas.style.width = size.x + 'px';
-        canvas.style.height = size.y + 'px';
-        L.DomUtil.setPosition(canvas, anchor);
-      });
-      onscreenFires = fires.filter(({ x, y }) => {
-        const px = origin.x + x * scale, py = origin.y + y * scale;
-        return px + 115 * scale > 0 && px - 20 * scale < size.x &&
-          py + 20 * scale > 0 && py - 70 * scale < size.y;
-      });
-      paintSurface(ground, ctx => sceneGround(ctx, hazards, water));
-      dirty = false;
-    }
-
-    function active() {
-      return visible && !zooming && !document.hidden && container.clientWidth && container.clientHeight;
-    }
-
-    function render() {
-      frame = 0;
-      if (!active()) return;
-      if (dirty) layout();
-      const time = motion.matches ? 2.5 : performance.now() / 1000;
-      paintSurface(air, ctx => onscreenFires.forEach(source => fire(ctx, source, time)));
-      if (!motion.matches && onscreenFires.length) {
-        timer = setTimeout(() => { timer = 0; wake(); }, 48);
-      }
-    }
-
-    function wake() {
+    function stop() {
       clearTimeout(timer);
       timer = 0;
-      if (!frame && active()) frame = requestAnimationFrame(render);
     }
-
-    function invalidate() { dirty = true; wake(); }
-    function beginZoom() { zooming = true; wake(); }
-    function finishZoom() { zooming = false; invalidate(); }
+    function active() {
+      return visible && !document.hidden && container.clientWidth && container.clientHeight && onscreen.length;
+    }
+    function paint(time) {
+      onscreen.forEach(({ surface, source }) => surface.paint(ctx => drawFire(ctx, source, time)));
+    }
+    function tick() {
+      timer = 0;
+      if (!active() || motion.matches) return;
+      paint(performance.now() / 1000);
+      timer = setTimeout(tick, 50);
+    }
+    function refresh() {
+      const view = map.getBounds();
+      onscreen = air.filter(({ surface }) => view.intersects(surface.bounds));
+      if (!active()) { stop(); return; }
+      if (motion.matches) { stop(); paint(2.5); return; }
+      if (!timer) tick();
+    }
 
     const observer = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
-      invalidate();
+      refresh();
     });
     observer.observe(container);
-    map.on('move resize viewreset', invalidate);
-    map.on('zoomstart', beginZoom);
-    map.on('zoomend', finishZoom);
-    motion.addEventListener('change', wake);
-    document.addEventListener('visibilitychange', wake);
+    map.on('moveend zoomend resize', refresh);
+    motion.addEventListener('change', refresh);
+    document.addEventListener('visibilitychange', refresh);
     map.once('unload', () => {
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
+      stop();
       observer.disconnect();
-      motion.removeEventListener('change', wake);
-      document.removeEventListener('visibilitychange', wake);
-      layers.delete(map);
+      map.off('moveend zoomend resize', refresh);
+      motion.removeEventListener('change', refresh);
+      document.removeEventListener('visibilitychange', refresh);
     });
-
-    layers.set(map, function (next) {
-      const key = JSON.stringify(next);
-      if (key === signature) return;
-      signature = key;
-      hazards = next;
-      invalidate();
-    });
-    loadShoreline().then(mask => {
-      if (!mask || !layers.has(map)) return;
-      water = mask;
-      invalidate();
-    });
-    wake();
+    refresh();
   }
 
-  function infectedPoint(point) {
-    if (point.t === 'horde') return true;
-    const tags = Array.isArray(point.tags) ? point.tags : String(point.tags || '').split(/[,;\n]+/);
-    return tags.some(tag => /^(зараж|орда(?:\s|$)|очень опасно|смертельно)/i.test(String(tag).trim()));
-  }
-
-  function referencePoint(x, y) { return [x / worldPerPixel, y / worldPerPixel]; }
-  function coordinate(value) {
-    return (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') &&
-      Number.isFinite(Number(value));
-  }
-  function inPublicMap(point) {
-    return point && coordinate(point.x) && coordinate(point.y) &&
-      point.x >= 0 && point.x <= 1280 && point.y >= 0 && point.y <= 715;
-  }
-
-  function setHazards(map, points, zones) {
-    const update = layers.get(map);
-    if (!update) return;
-    update({
-      points: points.filter(point => inPublicMap(point) && infectedPoint(point)).map(({ x, y }) => referencePoint(x, y)),
-      zones: zones.filter(zone => zone && zone.t === 'infect' && Array.isArray(zone.pts) &&
-        zone.pts.length >= 3 && zone.pts.every(pair => pair && coordinate(pair[0]) && coordinate(pair[1])))
-        .map(zone => zone.pts.map(([x, y]) => referencePoint(x, y)))
-    });
-  }
-
-  window.LLMapAftermath = { setHazards };
   L.Map.addInitHook(function () { this.whenReady(() => attach(this)); });
 }());
