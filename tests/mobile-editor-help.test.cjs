@@ -57,7 +57,48 @@ test('map editor help is optional on touch screens and drawing controls remain u
       await toggle.tap();
       assert.equal(await panel.isVisible(),false);
       assert.equal(await zoom.isVisible(),true);
-      await frame.locator('[data-t=pt]').tap();
+      const pointTool=frame.locator('[data-t=pt]');
+      await pointTool.tap();
+      await toggle.tap();
+      const toolColor=panel.locator('#pt-color'),toolCaption=panel.locator('#pt-caption');
+      await toolColor.fill('#3c802f');
+      await toolCaption.fill('Новая точка');
+      await toggle.tap();
+      const pointCount=await inside.evaluate(()=>D.pts.length);
+      const pointMap=await frame.locator('#emap').boundingBox();
+      const pointPosition=await inside.evaluate(()=>{
+        const rect=EM.getContainer().getBoundingClientRect();
+        for(const y of [.44,.51,.58])for(const x of [.25,.35,.55,.65,.75]){
+          const dx=rect.width*x,dy=rect.height*y;
+          if(document.elementFromPoint(rect.x+dx,rect.y+dy)?.matches('#emap .leaflet-image-layer'))return [dx,dy];
+        }
+        throw new Error('No visible map surface for placing an icon');
+      });
+      await page.touchscreen.tap(pointMap.x+pointPosition[0],pointMap.y+pointPosition[1]);
+      await inside.waitForFunction(count=>D.pts.length===count+1,pointCount);
+      await toggle.tap();
+      const editColor=panel.locator('input[data-ip=c]'),editCaption=panel.locator('input[data-ip=caption]');
+      assert.equal(await panel.locator('input[type=color]').count(),1);
+      assert.equal(await toolCaption.count(),0);
+      assert.equal(await editColor.inputValue(),'#3c802f');
+      assert.equal(await editCaption.inputValue(),'Новая точка');
+      await editColor.fill('#2050aa');
+      await editCaption.fill('Правка');
+      const marker=frame.locator('#emap .pin-wrap').filter({hasText:'Правка'});
+      await marker.waitFor();
+      assert.equal(await marker.locator('.pin').evaluate(el=>el.style.getPropertyValue('--pin-color')),'#2050aa');
+      assert.deepEqual(await inside.evaluate(()=>[SO().c,SO().caption,PT_COLOR,PT_CAPTION]),['#2050aa','Правка','#3c802f','Новая точка']);
+      await toggle.tap();
+      await marker.tap();
+      await toggle.tap();
+      assert.equal(await panel.locator('input[type=color]').count(),1);
+      assert.equal(await editColor.inputValue(),'#2050aa');
+      await frame.locator('#save-toast').waitFor({state:'hidden',timeout:8500});
+      await pointTool.tap();
+      assert.equal(await panel.locator('input[type=color]').count(),1);
+      assert.equal(await toolColor.inputValue(),'#3c802f');
+      assert.equal(await toolCaption.inputValue(),'Новая точка');
+      await toggle.tap();
       await inside.evaluate(()=>{
         D.pts.push({id:'mobile-test',t:'post',n:'Пробный значок',d:'Описание значка',x:640,y:350});
         pick('pts','mobile-test');

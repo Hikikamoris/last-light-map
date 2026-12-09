@@ -1047,11 +1047,11 @@
     baseInsp();
     updateRangeTree(document.getElementById("einsp"));
     if (typeof EM === "undefined" || !EM) return;
-    if (SELO && SELO.k === "pts") {
+    var point = SELO && SELO.k === "pts" ? SO() : null;
+    if (point) {
       var panel = document.getElementById("einsp");
-      if (panel) panel.insertAdjacentHTML("beforeend", '<label class="fi">Цвет значка<input data-ip="c" type="color" value="' + esc(/^#[0-9a-f]{6}$/i.test(String(SO().c || "")) ? SO().c : "#e2b94a") + '"></label><label class="fi">Короткая подпись на карте<input data-ip="caption" maxlength="48" value="' + esc(SO().caption || "") + '" placeholder="Необязательно"></label>');
-    }
-    if (TOOL === "pt") {
+      if (panel) panel.insertAdjacentHTML("beforeend", '<label class="fi">Цвет значка<input data-ip="c" type="color" value="' + esc(/^#[0-9a-f]{6}$/i.test(String(point.c || "")) ? point.c : "#e2b94a") + '"></label><label class="fi">Короткая подпись на карте<input data-ip="caption" maxlength="48" value="' + esc(point.caption || "") + '" placeholder="Необязательно"></label>');
+    } else if (TOOL === "pt") {
       var panel2 = document.getElementById("einsp");
       if (panel2) panel2.insertAdjacentHTML("beforeend", '<label class="fi">Цвет значка<input id="pt-color" type="color" value="' + esc(PT_COLOR) + '"></label><label class="fi">Короткая подпись на карте<input id="pt-caption" maxlength="48" value="' + esc(PT_CAPTION) + '" placeholder="Необязательно"></label><div class="private-form-note">Можно выбрать любой значок из набора Divide et Impera Последний рассвет и добавить короткую подпись.</div>');
     }
