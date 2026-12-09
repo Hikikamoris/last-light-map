@@ -173,7 +173,7 @@
 
     const tiles = damage.map((rect, i) => ({
       bounds: boundsOf(rect),
-      url: new URL('damage-' + String(i+1).padStart(2,'0') + '.webp?v=2', terrain).href,
+      url: new URL('damage-' + String(i+1).padStart(2,'0') + '.webp?v=3-hd', terrain).href,
       layer: null,
       retryAt: 0
     }));
