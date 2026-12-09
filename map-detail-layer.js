@@ -111,11 +111,11 @@
       };
     }
 
-    // Check the actual view. During a drag the request queue can still
-    // describe the previous view while a new strip of terrain is exposed.
-    function coversViewport() {
+    // A decoration only needs the detail tiles beneath its own bounds.
+    // A pending request elsewhere in the viewport does not affect it.
+    function coversBounds(bounds) {
       if (disposed || !started || !isVisible() || map.getZoom() < MIN_ZOOM) return false;
-      var range = tileRange(map.getBounds());
+      var range = tileRange(bounds);
       if (!range) return false;
       for (var row = range.firstRow; row <= range.lastRow; row++) {
         for (var column = range.firstColumn; column <= range.lastColumn; column++) {
@@ -283,20 +283,19 @@
       attached.delete(map);
     }
 
-    var controller = { refresh: refresh, destroy: destroy, coversViewport: coversViewport };
+    var controller = { refresh: refresh, destroy: destroy, coversBounds: coversBounds };
     attached.set(map, controller);
     map.once("unload", destroy);
     map.whenReady(start);
     return controller;
   }
 
-  function isTerrainReady(map) {
-    var zoom = map.getZoom();
-    if (zoom >= MIN_ZOOM) return !!attached.get(map)?.coversViewport();
+  function terrainLevelAt(map, bounds) {
+    if (bounds && attached.get(map)?.coversBounds(bounds)) return 2;
     var state = originals.get(map);
-    if (!state) return false;
-    return state.fullReady || (zoom < ORIGINAL_ZOOM && state.overviewReady);
+    if (state?.fullReady) return 1;
+    return state?.overviewReady ? 0 : -1;
   }
 
-  window.LLMapDetail = { attach: attach, attachBase: attachBase, isTerrainReady: isTerrainReady };
+  window.LLMapDetail = { attach: attach, attachBase: attachBase, terrainLevelAt: terrainLevelAt };
 }());

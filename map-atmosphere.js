@@ -90,10 +90,10 @@
     const sectors = new Map();
     const baseRegion = { bounds: oldBounds, mask: null };
     let wave, cloud, crest, viewport, scale, pixelsPerUnit, origin, ratio, extent;
-    let visible = true, zooming = false, disposed = false, timer = null, dirty = true;
+    let visible = true, moving = false, zooming = false, disposed = false, timer = null, dirty = true;
     let activeRegions = [];
     function active() {
-      return !disposed && visible && !zooming && !document.hidden && !reducedMotion.matches &&
+      return !disposed && visible && !document.hidden && !reducedMotion.matches &&
         container.offsetWidth > 0 && container.offsetHeight > 0;
     }
     function stop() {
@@ -182,6 +182,7 @@
     function tick() {
       timer = null;
       if (!active()) { clear(); return; }
+      if (moving || zooming) return;
       if (dirty) layout();
       clear();
       const seconds = performance.now() / 1000;
@@ -201,6 +202,7 @@
     let loading = false;
     function wake() {
       if (!active()) { stop(); clear(); return; }
+      if (moving || zooming) { stop(); return; }
       if (!loading) {
         loading = true;
         loadTextures().then(([shoreline, waves, sprite]) => {
@@ -217,7 +219,11 @@
     }
 
     function layoutChanged() { dirty = true; wake(); }
-    function zoomStart() { zooming = true; wake(); }
+    // The pan pane carries the existing frame along with the map. No
+    // viewport-sized compositing or mask rebuild is needed during a drag.
+    function moveStart() { moving = true; stop(); }
+    function moveEnd() { moving = false; layoutChanged(); }
+    function zoomStart() { zooming = true; stop(); clear(); }
     function zoomEnd() { zooming = false; layoutChanged(); }
     function addSector(layer) {
       if (!(layer instanceof L.ImageOverlay) || !layer.options.className?.split(/\s+/).includes(authorizedTerrainClass) || sectors.has(layer)) return;
@@ -255,7 +261,9 @@
       layoutChanged();
     });
     observer.observe(container);
-    map.on('move resize viewreset', layoutChanged);
+    map.on('resize viewreset', layoutChanged);
+    map.on('movestart', moveStart);
+    map.on('moveend', moveEnd);
     map.on('zoomstart', zoomStart);
     map.on('zoomend', zoomEnd);
     map.on('layeradd', onAdd);

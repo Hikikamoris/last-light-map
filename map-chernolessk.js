@@ -145,7 +145,7 @@
 
   function createPlume(map, {source, rect, bounds}) {
     const [left, top, right, bottom] = rect;
-    const res = 3;
+    const res = matchMedia('(pointer: coarse)').matches ? 1.65 : 3;
     const canvas = bitmap(Math.ceil((right-left)*res), Math.ceil((bottom-top)*res));
     canvas.className = 'chernolessk-plume';
     canvas.dataset.smokeOnly = String(!source.heat);
@@ -170,111 +170,131 @@
     ground.style.zIndex = '412';
     air.style.zIndex = '416';
     ground.style.pointerEvents = air.style.pointerEvents = 'none';
-    ground.style.visibility = air.style.visibility = 'hidden';
 
+    const variants = ['-overview.webp?v=1', '-base.webp?v=1', '.webp?v=3-hd'];
     const tiles = damage.map((rect, i) => ({
       bounds: boundsOf(rect),
-      url: new URL('damage-' + String(i+1).padStart(2,'0') + '.webp?v=3-hd', terrain).href,
-      layer: null,
-      retryAt: 0
+      prefix: 'damage-' + String(i + 1).padStart(2, '0'),
+      versions: variants.map(() => ({ loading: false, photo: null, retryAt: 0 })),
+      selected: -1,
+      layer: null
     }));
     const plumes = sources.map(plumeSpec);
-    let visible = true, zooming = false, terrainVisible = false, timer = 0, active = [];
+    const interval = matchMedia('(pointer: coarse)').matches ? 68 : 44;
+    let visible = true, moving = false, zooming = false, disposed = false;
+    let timer = 0, scheduled = 0, active = [];
 
     function stop() {
       clearTimeout(timer);
       timer = 0;
     }
 
+    function canRender() {
+      return !disposed && visible && !document.hidden && node.clientWidth > 0 && node.clientHeight > 0;
+    }
+
     function frame() {
       timer = 0;
-      if (!terrainVisible || !active.length) return;
+      if (moving || zooming || !canRender() || !active.length) return;
       const still = motion.matches || map.getZoom() < 0;
-      const time = still ? 3.2 : performance.now()/1000 + 3.2;
-      active.forEach(({paint})=>paint(time));
-      if (!still) timer = setTimeout(frame, 44);
+      const time = still ? 3.2 : performance.now() / 1000 + 3.2;
+      active.forEach(({ paint }) => paint(time));
+      if (!still) timer = setTimeout(frame, interval);
     }
 
-    function canShowMap() {
-      return visible && !document.hidden && node.clientWidth > 0 && node.clientHeight > 0;
+    function requestVersion(tile, level) {
+      const version = tile.versions[level];
+      if (version.loading || version.photo || Date.now() < version.retryAt) return;
+      const photo = new Image();
+      photo.decoding = 'async';
+      photo.fetchPriority = 'low';
+      version.loading = true;
+      photo.onload = () => {
+        version.loading = false;
+        version.photo = photo;
+        scheduleRefresh();
+      };
+      photo.onerror = () => {
+        version.loading = false;
+        version.retryAt = Date.now() + 5000;
+      };
+      photo.src = new URL(tile.prefix + variants[level], terrain).href;
     }
 
-    function hasBaseImage() {
-      return [...node.querySelectorAll('img.map-base-overview,img.map-base-full')]
-        .some(image=>image.complete&&image.naturalWidth);
-    }
+    function updateTile(tile, level) {
+      if (level < 0) return;
+      requestVersion(tile, level);
+      // Cache a cheap fallback. When leaving detailed imagery the same
+      // destruction can stay visible at the resolution of the base raster.
+      if (level > 0) requestVersion(tile, 0);
 
-    function syncTerrainVisibility() {
-      const ready = !zooming && canShowMap() && window.LLMapDetail.isTerrainReady(map);
-      if (ready === terrainVisible) return;
-      terrainVisible = ready;
-      ground.style.visibility = air.style.visibility = ready ? 'visible' : 'hidden';
-      stop();
-      if (ready) frame();
+      let selected = level;
+      while (selected >= 0 && !tile.versions[selected].photo) selected--;
+      if (selected < 0 || selected === tile.selected) return;
+      const previous = tile.layer;
+      const image = tile.versions[selected].photo;
+      image.dataset.terrainLevel = String(selected);
+      tile.layer = L.imageOverlay(image, tile.bounds, {
+        pane: 'chernolesskGround', className: 'chernolessk-damage', alt: ''
+      }).addTo(map);
+      tile.selected = selected;
+      if (previous) map.removeLayer(previous);
     }
 
     function refresh() {
-      // Start fetching the small artwork as soon as there is a base image.
-      // The panes stay hidden until the renderer's current detail level is ready.
-      if (!canShowMap() || (!hasBaseImage() && !window.LLMapDetail.isTerrainReady(map))) {
-        active = [];
-        stop();
-        syncTerrainVisibility();
-        return;
-      }
+      scheduled = 0;
+      if (moving || zooming || !canRender()) { stop(); return; }
       const view = map.getBounds();
-      tiles.forEach(tile=>{
-        if (tile.layer || Date.now() < tile.retryAt || !view.intersects(tile.bounds)) return;
-        const layer = L.imageOverlay(tile.url, tile.bounds, {
-          pane: 'chernolesskGround', className: 'chernolessk-damage', alt: ''
-        });
-        tile.layer = layer;
-        layer.once('error', () => {
-          map.removeLayer(layer);
-          tile.layer = null;
-          tile.retryAt = Date.now() + 5000;
-        });
-        layer.addTo(map);
+      const quality = window.LLMapDetail.terrainLevelAt;
+      tiles.forEach(tile => {
+        if (view.intersects(tile.bounds)) updateTile(tile, quality(map, tile.bounds));
       });
-      active = plumes.filter(plume => view.intersects(plume.bounds));
+      if (quality(map) >= 0) {
+        active = plumes.filter(plume => view.intersects(plume.bounds));
+      } else {
+        active = plumes.filter(plume => view.intersects(plume.bounds) && quality(map, plume.bounds) >= 0);
+      }
       active.forEach(plume => { if (!plume.paint) plume.paint = createPlume(map, plume); });
-      stop();
-      syncTerrainVisibility();
       if (!timer) frame();
     }
 
-    function onZoomStart() {
-      zooming = true;
-      syncTerrainVisibility();
+    function scheduleRefresh() {
+      if (disposed || scheduled) return;
+      scheduled = requestAnimationFrame(refresh);
     }
 
-    function onZoomEnd() {
-      zooming = false;
-      refresh();
-    }
+    function onMoveStart() { moving = true; stop(); }
+    function onMoveEnd() { moving = false; scheduleRefresh(); }
+    function onZoomStart() { zooming = true; stop(); }
+    function onZoomEnd() { zooming = false; scheduleRefresh(); }
 
-    const observer = new IntersectionObserver(entries=>{
+    const observer = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
-      refresh();
+      if (!visible) stop();
+      scheduleRefresh();
     });
     observer.observe(node);
-    map.on('moveend resize ll:terrain-change', refresh);
-    map.on('move', syncTerrainVisibility);
+    map.on('resize ll:terrain-change', scheduleRefresh);
+    map.on('movestart', onMoveStart);
+    map.on('moveend', onMoveEnd);
     map.on('zoomstart', onZoomStart);
     map.on('zoomend', onZoomEnd);
-    motion.addEventListener('change', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    map.once('unload',()=>{
+    motion.addEventListener('change', scheduleRefresh);
+    document.addEventListener('visibilitychange', scheduleRefresh);
+    map.once('unload', () => {
+      disposed = true;
       stop();
+      if (scheduled) cancelAnimationFrame(scheduled);
       observer.disconnect();
-      map.off('moveend resize ll:terrain-change', refresh);
-      map.off('move', syncTerrainVisibility);
+      map.off('resize ll:terrain-change', scheduleRefresh);
+      map.off('movestart', onMoveStart);
+      map.off('moveend', onMoveEnd);
       map.off('zoomstart', onZoomStart);
       map.off('zoomend', onZoomEnd);
-      motion.removeEventListener('change', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      motion.removeEventListener('change', scheduleRefresh);
+      document.removeEventListener('visibilitychange', scheduleRefresh);
     });
-    refresh();
+    scheduleRefresh();
   }
 
   L.Map.addInitHook(function () { this.whenReady(() => attach(this)); });
