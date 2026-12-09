@@ -297,5 +297,59 @@
     return state?.overviewReady ? 0 : -1;
   }
 
-  window.LLMapDetail = { attach: attach, attachBase: attachBase, terrainLevelAt: terrainLevelAt };
+  function createTerrainArtwork(map, paneName, className, artwork, scheduleRefresh) {
+    const pane = map.createPane(paneName);
+    pane.style.zIndex = "412";
+    pane.style.pointerEvents = "none";
+    const tiles = artwork.map(({ bounds, urls }) => ({
+      bounds,
+      versions: urls.map(url => ({ url, loading: false, photo: null, retryAt: 0 })),
+      selected: -1,
+      layer: null
+    }));
+
+    function requestVersion(version) {
+      if (version.loading || version.photo || Date.now() < version.retryAt) return;
+      const photo = new Image();
+      photo.decoding = "async";
+      photo.fetchPriority = "low";
+      version.loading = true;
+      photo.onload = () => {
+        version.loading = false;
+        version.photo = photo;
+        scheduleRefresh();
+      };
+      photo.onerror = () => {
+        version.loading = false;
+        version.retryAt = Date.now() + 5000;
+      };
+      photo.src = version.url;
+    }
+
+    function updateTile(tile) {
+      const level = terrainLevelAt(map, tile.bounds);
+      if (level < 0) return;
+      requestVersion(tile.versions[level]);
+      if (level > 0) requestVersion(tile.versions[0]);
+      let selected = level;
+      while (selected >= 0 && !tile.versions[selected].photo) selected--;
+      if (selected < 0 || selected === tile.selected) return;
+      const previous = tile.layer;
+      const image = tile.versions[selected].photo;
+      image.dataset.terrainLevel = String(selected);
+      tile.layer = L.imageOverlay(image, tile.bounds, {
+        pane: paneName, className, alt: ""
+      }).addTo(map);
+      tile.selected = selected;
+      if (previous) map.removeLayer(previous);
+    }
+
+    return function refreshArtwork(view) {
+      tiles.forEach(tile => {
+        if (view.intersects(tile.bounds)) updateTile(tile);
+      });
+    };
+  }
+
+  window.LLMapDetail = { attach, attachBase, terrainLevelAt, createTerrainArtwork };
 }());

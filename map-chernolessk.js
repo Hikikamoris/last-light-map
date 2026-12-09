@@ -165,20 +165,18 @@
   function attach(map) {
     const node = map.getContainer();
     if (node.id !== 'map' && node.id !== 'emap') return;
-    const ground = map.createPane('chernolesskGround');
     const air = map.createPane('chernolesskAtmosphere');
-    ground.style.zIndex = '412';
     air.style.zIndex = '416';
-    ground.style.pointerEvents = air.style.pointerEvents = 'none';
+    air.style.pointerEvents = 'none';
 
     const variants = ['-overview.webp?v=1', '-base.webp?v=1', '.webp?v=3-hd'];
     const tiles = damage.map((rect, i) => ({
       bounds: boundsOf(rect),
-      prefix: 'damage-' + String(i + 1).padStart(2, '0'),
-      versions: variants.map(() => ({ loading: false, photo: null, retryAt: 0 })),
-      selected: -1,
-      layer: null
+      urls: variants.map(suffix => new URL('damage-' + String(i + 1).padStart(2, '0') + suffix, terrain).href)
     }));
+    const refreshArtwork = window.LLMapDetail.createTerrainArtwork(
+      map, 'chernolesskGround', 'chernolessk-damage', tiles, scheduleRefresh
+    );
     const plumes = sources.map(plumeSpec);
     const interval = matchMedia('(pointer: coarse)').matches ? 68 : 44;
     let visible = true, moving = false, zooming = false, disposed = false;
@@ -202,53 +200,12 @@
       if (!still) timer = setTimeout(frame, interval);
     }
 
-    function requestVersion(tile, level) {
-      const version = tile.versions[level];
-      if (version.loading || version.photo || Date.now() < version.retryAt) return;
-      const photo = new Image();
-      photo.decoding = 'async';
-      photo.fetchPriority = 'low';
-      version.loading = true;
-      photo.onload = () => {
-        version.loading = false;
-        version.photo = photo;
-        scheduleRefresh();
-      };
-      photo.onerror = () => {
-        version.loading = false;
-        version.retryAt = Date.now() + 5000;
-      };
-      photo.src = new URL(tile.prefix + variants[level], terrain).href;
-    }
-
-    function updateTile(tile, level) {
-      if (level < 0) return;
-      requestVersion(tile, level);
-      // Cache a cheap fallback. When leaving detailed imagery the same
-      // destruction can stay visible at the resolution of the base raster.
-      if (level > 0) requestVersion(tile, 0);
-
-      let selected = level;
-      while (selected >= 0 && !tile.versions[selected].photo) selected--;
-      if (selected < 0 || selected === tile.selected) return;
-      const previous = tile.layer;
-      const image = tile.versions[selected].photo;
-      image.dataset.terrainLevel = String(selected);
-      tile.layer = L.imageOverlay(image, tile.bounds, {
-        pane: 'chernolesskGround', className: 'chernolessk-damage', alt: ''
-      }).addTo(map);
-      tile.selected = selected;
-      if (previous) map.removeLayer(previous);
-    }
-
     function refresh() {
       scheduled = 0;
       if (moving || zooming || !canRender()) { stop(); return; }
       const view = map.getBounds();
       const quality = window.LLMapDetail.terrainLevelAt;
-      tiles.forEach(tile => {
-        if (view.intersects(tile.bounds)) updateTile(tile, quality(map, tile.bounds));
-      });
+      refreshArtwork(view);
       if (quality(map) >= 0) {
         active = plumes.filter(plume => view.intersects(plume.bounds));
       } else {
