@@ -7,7 +7,7 @@
   const bounds = L.latLngBounds(
     [715 - 400.308, 1008.667], [715 - 326.685, 1092.371]
   );
-  const urls = ['overview', 'base', 'detail'].map(name => new URL(name + '.webp?v=1', terrain).href);
+  const urls = ['overview', 'base', 'detail'].map(name => new URL(name + '.webp?v=2', terrain).href);
 
   function attach(map) {
     const node = map.getContainer();

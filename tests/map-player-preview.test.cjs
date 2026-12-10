@@ -83,11 +83,21 @@ for (const width of [360, 1024]) {
     await frame.locator('#map .leaflet-reconFog-pane').waitFor({state:'attached'});
     const inside = page.frames().find(frame => frame.url().includes('app.html'));
     async function visible() {
-      return inside.evaluate(() => ({
-        fog:document.querySelectorAll('#map .recon-unknown').length,
-        terrain:document.querySelectorAll('#map .recon-terrain').length,
-        pins:[...document.querySelectorAll('#map .pin-caption')].map(e=>e.textContent).sort()
-      }));
+      return inside.evaluate(async () => {
+        const image = new Image();
+        image.src = document.querySelector('#recon-mask-map image').getAttribute('href');
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image,0,0);
+        return {
+          fog:[200,280,360].map(x=>ctx.getImageData(x,36,1,1).data[3]),
+          terrain:document.querySelectorAll('#map .recon-terrain').length,
+          pins:[...document.querySelectorAll('#map .pin-caption')].map(e=>e.textContent).sort()
+        };
+      });
     }
     await inside.evaluate(() => {
       fixture.auth('alice','player'); fixture.snapshots('alice');
@@ -96,7 +106,7 @@ for (const width of [360, 1024]) {
     assert.equal(await panel.isVisible(),false);
     await frame.locator('#map .recon-terrain').first().waitFor({state:'attached'});
     const playerView = await visible();
-    assert.ok(playerView.fog > 0);
+    assert.deepEqual(playerView.fog,[0,255,255]);
     assert.equal(playerView.terrain,1);
     assert.ok(playerView.pins.includes('Разведка Алисы'));
     assert.ok(playerView.pins.includes('Личная Алисы'));
@@ -135,6 +145,7 @@ for (const width of [360, 1024]) {
       fixture.watchers[1].receive(fixture.marks);
     });
     const bobView = await visible();
+    assert.deepEqual(bobView.fog,[255,0,255]);
     assert.ok(bobView.pins.includes('Разведка Бориса'));
     assert.ok(bobView.pins.includes('Личная Бориса'));
     assert.ok(!bobView.pins.includes('Личная Алисы'));

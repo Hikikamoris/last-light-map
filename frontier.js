@@ -22,8 +22,7 @@
     }
   }
   const bounds = L.latLngBounds([-143,-160], [858,1440]);
-  // A seamless cloud texture shared by all concealed polygons. It is generated
-  // entirely from noise and contains no samples of the underlying land.
+  // The same moving cloud texture covers the entire concealed area.
   const fogTexture = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="384" height="288" viewBox="0 0 384 288">' +
     '<filter id="mist" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">' +
@@ -31,7 +30,7 @@
     '<feColorMatrix type="matrix" values=".10 .13 .10 0 .070  .11 .14 .10 0 .083  .11 .14 .11 0 .081  0 0 0 0 1"/>' +
     '</filter><rect width="100%" height="100%" fill="#323935"/><rect width="100%" height="100%" filter="url(#mist)"/></svg>');
   const drifting = new Set();
-  let driftX = 0, driftY = 0, driftVx = .07, driftVy = .025, driftFrame = 0;
+  let driftX = 0, driftY = 0, driftVx = .17, driftVy = .06, driftFrame = 0, lastMistPaint = -Infinity;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   let pendingMistFrame = null;
   function mistAllowed() { return !still.matches && !document.hidden; }
@@ -43,46 +42,100 @@
       pendingMistFrame = null;
     }
   }
-  function moveMist() {
+  function moveMist(now) {
     pendingMistFrame = null;
     if (!mistAllowed()) return;
+    syncMist();
+    if (now - lastMistPaint < 42) return;
+    lastMistPaint = now;
     driftFrame++;
     if (driftFrame % 80 === 0) {
-      driftVx = Math.max(-.13,Math.min(.13,driftVx+(Math.random()-.5)*.045));
-      driftVy = Math.max(-.11,Math.min(.11,driftVy+(Math.random()-.5)*.04));
+      driftVx = Math.max(.07,Math.min(.28,driftVx+(Math.random()-.5)*.07));
+      driftVy = Math.max(-.12,Math.min(.16,driftVy+(Math.random()-.5)*.06));
     }
     driftX += driftVx;
     driftY += driftVy;
     for (const view of drifting) {
-      if (!view.ready || !view.map.getContainer().offsetWidth) continue;
-      const svg=view.map.getPanes().reconFog.querySelector('svg');
-      const pattern=svg?.querySelector('#recon-mist-' + (view.editor?'master':'map'));
-      if(pattern)pattern.setAttribute('patternTransform','translate('+driftX.toFixed(2)+' '+driftY.toFixed(2)+')');
+      if (!view.ready || view.moving || !view.map.getContainer().offsetWidth) continue;
+      view.fogPattern?.setAttribute('patternTransform','translate('+driftX.toFixed(2)+' '+driftY.toFixed(2)+')');
     }
-    syncMist();
   }
   document.addEventListener('visibilitychange', syncMist);
   still.addEventListener('change', syncMist);
   syncMist();
-  function shadeFog(view, shape) {
-    const svg = shape.getElement()?.ownerSVGElement;
-    if (!svg) return;
+  function shadeFog(view) {
+    const shape = L.rectangle(bounds,{pane:'reconFog',interactive:false,stroke:false,
+      fill:true,fillOpacity:1,fillColor:'#323935',noClip:true,className:'recon-mist'}).addTo(view.map);
+    const element = shape.getElement();
     const ns = 'http://www.w3.org/2000/svg';
-    const id = 'recon-mist-' + (view.editor ? 'master' : 'map');
-    if (!svg.querySelector('#' + id)) {
-      const defs = document.createElementNS(ns,'defs');
-      const pattern = document.createElementNS(ns,'pattern');
-      pattern.id = id;
-      pattern.setAttribute('patternUnits','userSpaceOnUse');
-      pattern.setAttribute('width','384');
-      pattern.setAttribute('height','288');
-      const image = document.createElementNS(ns,'image');
-      image.setAttribute('width','384');
-      image.setAttribute('height','288');
-      image.setAttributeNS('http://www.w3.org/1999/xlink','href',fogTexture);
-      pattern.append(image); defs.append(pattern); svg.prepend(defs);
+    const suffix = view.editor ? 'master' : 'map';
+    const defs = document.createElementNS(ns,'defs');
+    const pattern = document.createElementNS(ns,'pattern');
+    pattern.id = 'recon-mist-' + suffix;
+    pattern.setAttribute('patternUnits','userSpaceOnUse');
+    pattern.setAttribute('width','384');
+    pattern.setAttribute('height','288');
+    const texture = document.createElementNS(ns,'image');
+    texture.setAttribute('width','384');
+    texture.setAttribute('height','288');
+    texture.setAttribute('href',fogTexture);
+    pattern.append(texture);
+    const mask = document.createElementNS(ns,'mask');
+    mask.id = 'recon-mask-' + suffix;
+    mask.setAttribute('maskContentUnits','objectBoundingBox');
+    mask.setAttribute('mask-type','alpha');
+    const alpha = document.createElementNS(ns,'image');
+    alpha.setAttribute('width','1');
+    alpha.setAttribute('height','1');
+    alpha.setAttribute('preserveAspectRatio','none');
+    mask.append(alpha);
+    defs.append(pattern,mask);
+    element.ownerSVGElement.prepend(defs);
+    element.setAttribute('mask','url(#'+mask.id+')');
+    shape.setStyle({fillColor:'url(#'+pattern.id+') #323935'});
+    view.fogPattern = pattern;
+    view.fogMask = alpha;
+  }
+  function updateFog(view) {
+    const closed = Array.from(sectors.values()).filter(({id}) => !visibleSector(view,id));
+    const access = closed.map(({id}) => id).join('|');
+    if (access === view.fogAccess) return;
+    const canvas = document.createElement('canvas');
+    const step = 2;
+    const width = canvas.width = 800, height = canvas.height = 501;
+    const ctx = canvas.getContext('2d');
+    const data = ctx.createImageData(width,height);
+    const maxFade = 40;
+    // Paint the union of closed sectors. The fade extends onto visible
+    // ground, so even a fully concealed corner never has a transparent seam.
+    for (const {west,top} of closed) {
+      const startRow = Math.max(0,Math.floor((top+143-maxFade)/step));
+      const endRow = Math.min(height,Math.ceil((top+286+maxFade)/step));
+      const startCol = Math.max(0,Math.floor((west+160-maxFade)/step));
+      const endCol = Math.min(width,Math.ceil((west+320+maxFade)/step));
+      for (let row = startRow; row < endRow; row++) {
+        const y = (row+.5)*1001/height-143;
+        const dy = Math.max(top-y,y-top-143,0);
+        for (let col = startCol; col < endCol; col++) {
+          const x = (col+.5)*step-160;
+          const dx = Math.max(west-x,x-west-160,0);
+          const index = (row*width+col)*4+3;
+          if (data.data[index] === 255) continue;
+          if (dx === 0 && dy === 0) {
+            data.data[index] = 255;
+            continue;
+          }
+          const distance = Math.sqrt(dx*dx+dy*dy);
+          if (distance >= maxFade) continue;
+          const fade = 29 + 6*Math.sin(x*.077+y*.043) + 4*Math.sin(x*.18-y*.105);
+          const t = Math.max(0,1-distance/fade);
+          data.data[index] = Math.max(data.data[index],255*t*t*(3-2*t));
+        }
+      }
     }
-    shape.setStyle({fillColor:'url(#' + id + ') #323935'});
+    ctx.putImageData(data,0,0);
+    view.fogMask.setAttribute('href',canvas.toDataURL());
+    view.fogAccess = access;
   }
   function sectorAt(x,y) {
     if (x >= 0 && x <= 1280 && y >= 0 && y <= 715) return null;
@@ -153,27 +206,13 @@
   }
   function render(view) {
     if (!view.ready) return;
-    view.fog.clearLayers();
+    updateFog(view);
+    view.sectorGrid?.clearLayers();
     view.marks.clearLayers();
     for(const sector of sectors.values()){
       const data=visibleSector(view,sector.id);
-      if(!data || view.editor){
-        const shape=L.rectangle(sector.bounds,{pane:'reconFog',interactive:false,stroke:view.editor,weight:1,color:'#c4b789',opacity:.55,
-          fill:true,fillColor:'#242925',fillOpacity:data?0:1,className:data?'recon-edge':'recon-unknown'}).addTo(view.fog);
-        if(!data)shadeFog(view,shape);
-        if(!data) {
-          const fades=[];
-          const r=Number(sector.id.match(/^r(-?\d+)c/)[1]);
-          const c=Number(sector.id.match(/c(-?\d+)$/)[1]);
-          const open=id=>!sectors.has(id)||visibleSector(view,id);
-          if(open('r'+r+'c'+(c-1)))fades.push('linear-gradient(to right, transparent, black 12%)');
-          if(open('r'+r+'c'+(c+1)))fades.push('linear-gradient(to left, transparent, black 12%)');
-          if(open('r'+(r-1)+'c'+c))fades.push('linear-gradient(to bottom, transparent, black 12%)');
-          if(open('r'+(r+1)+'c'+c))fades.push('linear-gradient(to top, transparent, black 12%)');
-          const element=shape.getElement();
-          if(element&&fades.length){element.style.maskImage=fades.join(',');element.style.maskComposite='intersect';}
-        }
-      }
+      if(view.editor)L.rectangle(sector.bounds,{pane:'reconFog',interactive:false,weight:1,color:'#c4b789',
+        opacity:.55,fill:false,className:data?'recon-edge':'recon-unknown'}).addTo(view.sectorGrid);
       if(!data) continue;
       for(const pin of data.markers||[]){
         if(sectorAt(pin.x,pin.y)?.id!==sector.id) continue;
@@ -212,7 +251,8 @@
     const pane=map.createPane('reconTerrain');pane.style.zIndex=409;pane.style.pointerEvents='none';
     const seamPane=map.createPane('reconSeams');seamPane.style.zIndex=411;seamPane.style.pointerEvents='none';
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
-    const view={map,editor,images:new Map(),fog:L.layerGroup().addTo(map),marks:L.layerGroup().addTo(map)};
+    const view={map,editor,images:new Map(),marks:L.layerGroup().addTo(map)};
+    if(editor)view.sectorGrid=L.layerGroup().addTo(map);
     for (const [side,n] of [...Array.from({length:8},(_,n)=>['north',n]),...Array.from({length:8},(_,n)=>['south',n]),...Array.from({length:5},(_,n)=>['west',n]),...Array.from({length:5},(_,n)=>['east',n])]) {
       const bounds=side==='south'?L.latLngBounds([0,n*160],[27.5,(n+1)*160])
         :side==='north'?L.latLngBounds([n===1?665:687.5,n*160],[715,(n+1)*160])
@@ -221,8 +261,12 @@
       const seamVersion=side==='north'&&n===1?'seams-v6':'seams-v4';
       addSeam(map,'./assets/recon/'+seamVersion+'/'+side+n+'.webp',bounds);
     }
-    views.set(map,view);map.whenReady(()=>{view.ready=true;render(view)});map.on('moveend zoomend resize',()=>syncImages(view));
+    views.set(map,view);map.whenReady(()=>{shadeFog(view);view.ready=true;render(view)});
+    map.on('movestart',()=>{view.moving=true;});
+    map.on('moveend',()=>{view.moving=false;});
+    map.on('moveend zoomend resize',()=>syncImages(view));
     drifting.add(view);
+    map.once('unload',()=>{drifting.delete(view);views.delete(map);});
     if(!editor){
       map.on('click', e=>{
         const sector=sectorAt(e.latlng.lng,715-e.latlng.lat);
