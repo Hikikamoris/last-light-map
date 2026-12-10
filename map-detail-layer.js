@@ -17,7 +17,7 @@
   // Paint a lightweight overview before asking for the full raster.
   function attachBase(map,bounds) {
     if(originals.has(map))return originals.get(map).overview;
-    var overview=window.L.imageOverlay(overviewUrl,bounds,{className:"map-base-overview",alt:"Обзор карты"});
+    var overview=window.L.imageOverlay(overviewUrl,bounds,{opacity:0,className:"map-base-overview",alt:"Обзор карты"});
     var baseState={overview:overview, overviewReady:false, fullReady:false};
     var full=null,fallback=false,retryAt=0,stopped=false;
     var retryTimer=null,autoRetryUsed=false,failures=0;
@@ -55,8 +55,8 @@
       layer.addTo(map);
     }
     function online(){clearBaseRetry();autoRetryUsed=false;retryAt=0;refresh();}
-    overview.once("load",function(){baseState.overviewReady=true;refresh();notifyTerrainChanged(map);});
-    overview.once("error",function(){fallback=true;refresh();});
+    overview.once("load",function(){if(stopped)return;overview.setOpacity(1);baseState.overviewReady=true;refresh();notifyTerrainChanged(map);});
+    overview.once("error",function(){if(stopped)return;map.removeLayer(overview);fallback=true;refresh();});
     map.on("zoomend resize",refresh);
     window.addEventListener("online",online);
     map.once("unload",function(){

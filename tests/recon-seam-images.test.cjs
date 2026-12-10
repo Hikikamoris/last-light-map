@@ -57,3 +57,57 @@ test('a failed map-edge image never shows a broken rectangle and retries only on
   assert.deepEqual(seen,{north0:2,north1:2});
   assert.deepEqual(errors,[]);
 });
+
+test('a revealed sector with invalid image bytes is removed and can recover after a pan', {
+  skip: !executablePath || !playwright,
+  timeout: 20000
+}, async t => {
+  const { chromium } = require(playwright);
+  const browser = await chromium.launch({ executablePath, args:['--no-sandbox','--disable-dev-shm-usage'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: {width:360,height:800}, hasTouch:true });
+  await page.addInitScript(() => {
+    window.LLRecon = {
+      watch(update) { update([{id:'r-1c1',markers:[]}]); return () => {}; },
+      decrypt(_id, bytes) { return bytes; }
+    };
+  });
+  const errors = [];
+  let attempts = 0;
+  let restored = false;
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url()), path = url.pathname;
+    if (url.origin !== origin) return route.abort();
+    if (/firebase-(auth|config)\.js$/.test(path)) return route.fulfill({body:'',contentType:'application/javascript'});
+    if (path.endsWith('/r-1c1.small.bin')) {
+      attempts++;
+      return route.fulfill({body:restored ? pixel : 'invalid image',contentType:'application/octet-stream'});
+    }
+    if (path.startsWith('/assets/') || path.endsWith('.ico')) return route.fulfill({body:pixel,contentType:'image/png'});
+    const file = path.endsWith('/') ? path + 'index.html' : path;
+    try { return route.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]}); }
+    catch { return route.fulfill({status:404}); }
+  });
+  await page.goto(origin+'/map/', {waitUntil:'domcontentloaded'});
+  const selector = '#map .recon-terrain';
+  const frame = page.frameLocator('#app');
+  await frame.locator('#map .leaflet-map-pane').waitFor({state:'attached'});
+  const inside = page.frames().find(frame => frame.url().includes('app.html'));
+  await inside.evaluate(() => map.setView([795,240],0,{animate:false}));
+  await inside.waitForFunction(() => {
+    const img = document.querySelector('#map .recon-terrain');
+    return (img?.complete && !img.naturalWidth) || /Участок не загрузился/.test(document.querySelector('#save-toast').textContent);
+  });
+  assert.ok(attempts >= 1);
+  assert.equal(await frame.locator(selector).count(),0,'invalid sector image must not leave a broken rectangle');
+  const before = attempts;
+  restored = true;
+  await inside.evaluate(() => map.panBy([10,0],{animate:false}));
+  await inside.waitForFunction(() => {
+    const img = document.querySelector('#map .recon-terrain');
+    return img?.naturalWidth > 0 && img.style.opacity === '1';
+  });
+  assert.equal(attempts,before+1);
+  assert.deepEqual(errors,[]);
+});

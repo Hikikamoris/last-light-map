@@ -56,6 +56,7 @@ test('cold map opens with the light raster and keeps it until the original is re
         assert.equal(await full.evaluate(e=>e.style.opacity),'0');
       }else{
         await full.waitFor({state:'attached'});
+        assert.equal(await overview.count(),0,'failed overview must not leave a broken image while the full map is loading');
       }
       releaseOriginal();
       if(needsRetry){
