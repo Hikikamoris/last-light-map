@@ -170,3 +170,52 @@ test('the mobile map retries failed high-zoom details immediately when the brows
   assert.equal(tileAttempts.length,originalCount+1,'ready neighboring detail tiles are not fetched again');
   assert.match(tileAttempts.at(-1),/[?&]retry=/);
 });
+
+test('stalled raster requests do not block the rest of the detailed map', {skip:!executablePath||!playwright,timeout:22000}, async t=>{
+  const {chromium}=require(playwright);
+  const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:360,height:1000},hasTouch:true});
+  await page.clock.install();
+  const tiles=[];
+  let release;
+  const stalled=new Promise(resolve=>{release=resolve;});
+  let onFour;
+  const firstFour=new Promise(resolve=>{onFour=resolve;});
+  await page.route('**/*',async r=>{
+    const url=new URL(r.request().url()),path=url.pathname;
+    if(url.origin!==app)return r.abort();
+    if(/\/assets\/maps\/detail\/r\d+c\d+\.webp$/.test(path)){
+      tiles.push(path);
+      if(tiles.length<=4){
+        if(tiles.length===4)onFour();
+        await stalled;
+        return r.abort().catch(()=>{});
+      }
+      return r.fulfill({body:png,contentType:'image/png'});
+    }
+    if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'});
+    if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
+    const file=path.endsWith('/')?path+'index.html':path;
+    try{return r.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]})}
+    catch{return r.fulfill({status:404})}
+  });
+  try{
+    await page.goto(app+'/map/',{waitUntil:'domcontentloaded'});
+    await page.frameLocator('#app').locator('#map .leaflet-map-pane').waitFor({state:'attached'});
+    const inside=page.frames().find(f=>f.url().includes('app.html'));
+    await inside.waitForFunction(()=>document.querySelector('#map .map-base-overview')?.naturalWidth===1);
+    await inside.evaluate(()=>map.setView([357.5,480],2,{animate:false}));
+    await firstFour;
+    await inside.waitForFunction(()=>document.querySelector('#map .map-base-full')?.style.opacity==='1');
+    assert.equal(tiles.length,4);
+    await page.clock.fastForward(45500);
+    await inside.waitForFunction(()=>document.querySelector('#map .map-detail-tile')?.naturalWidth===1,null,{timeout:3500});
+    assert.ok(tiles.length>4);
+    assert.ok(tiles.slice(4).every(path=>!tiles.slice(0,4).includes(path)),'pending neighbors load before the stalled images retry');
+    assert.equal(await inside.locator('#map .map-base-full').evaluate(img=>img.style.opacity),'1');
+  }finally{
+    release();
+    await page.close();
+  }
+});

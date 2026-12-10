@@ -42,9 +42,10 @@ function fixture() {
     } } },
     Image: class {
       set src(value) { this.url = value; attempts.push(this); }
+      removeAttribute(name) { assert.equal(name, 'src'); this.cancelled = true; }
       resolve(ok) {
         this.naturalWidth = this.naturalHeight = ok ? 1280 : 0;
-        if(ok) this.onload(); else this.onerror();
+        if(ok) this.onload?.(); else this.onerror?.();
       }
     },
     Date: { now() { return now; } },
@@ -164,6 +165,35 @@ test('a background tab defers the reconnect retry until it is visible', () => {
   assert.equal(h.attempts.length, 2);
   h.controller.destroy();
   assert.equal(h.listening(), 0);
+});
+
+test('four stalled detail requests time out and let the next tile load', () => {
+  const h = fixture();
+  h.move([1,790,600,700]);
+  assert.equal(h.attempts.length, 4);
+  const oldOnload = h.attempts[0].onload;
+  h.tick(44999);
+  assert.equal(h.attempts.length, 4);
+  h.tick(1);
+  assert.equal(h.attempts.length, 5);
+  assert.ok(h.attempts.slice(0,4).every(photo => photo.cancelled));
+  h.attempts[0].naturalWidth = h.attempts[0].naturalHeight = 1280;
+  oldOnload();
+  assert.equal(h.visible.size, 0, 'a late callback is ignored');
+  h.attempts[4].resolve(true);
+  assert.equal(h.visible.size, 1);
+  h.online();
+  assert.equal(h.attempts.length, 9);
+  assert.ok(h.attempts.slice(5).every(photo => /[?&]retry=/.test(photo.url)));
+});
+
+test('unloading the map cancels a stalled image and its timeout', () => {
+  const h = fixture();
+  h.controller.destroy();
+  assert.equal(h.attempts[0].cancelled, true);
+  assert.equal(h.timers.size, 0);
+  h.tick(100000);
+  assert.equal(h.attempts.length, 1);
 });
 
 function baseFixture(){
