@@ -61,7 +61,7 @@ test('closed neighbours share an opaque corner and feather over known terrain', 
   const update = runInNewContext(source + '\nupdateFog', {
     sectors:closed,
     published,
-    window:{LLMapPreview:{uid:() => previewUid}},
+    window:{LLMapPreview:{uid:() => previewUid,canSeeRecon:() => true}},
     document:{
       createElement() {
         const canvas = {

@@ -144,7 +144,7 @@
   function visibleSector(view, id) {
     const data = published.get(id);
     const uid = !view.editor && window.LLMapPreview?.uid();
-    return data && (!uid || (window.LLMapPreview.canSeeRecon() && data.visibleTo?.includes(uid))) ? data : null;
+    return data && (!uid || (window.LLMapPreview.canSeeRecon?.() && data.visibleTo?.includes(uid))) ? data : null;
   }
   function forgetImage(view,id) {
     const item = view.images.get(id);
