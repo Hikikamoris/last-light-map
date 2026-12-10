@@ -96,7 +96,7 @@
     status.hidden = true;
     container.appendChild(status);
 
-    function isVisible() { return container.clientWidth > 0 && container.clientHeight > 0; }
+    function isVisible() { return !document.hidden && container.clientWidth > 0 && container.clientHeight > 0; }
 
     function tileRange(bounds) {
       var left = bounds.getWest(), right = bounds.getEast();
@@ -170,6 +170,7 @@
     function markFailed(record) {
       record.photo = null;
       record.state = "failed";
+      record.failures++;
       record.retryAfter = Date.now() + 60000;
     }
 
@@ -206,7 +207,8 @@
       }
       photo.onload = function () { finish(photo.naturalWidth > 0 && photo.naturalHeight > 0); };
       photo.onerror = function () { finish(false); };
-      photo.src = record.url;
+      // A retry must not reuse a cached network error or broken image.
+      photo.src = record.failures ? record.url + "&retry=" + Date.now() + "-" + record.failures : record.url;
     }
 
     function pump() {
@@ -220,6 +222,11 @@
 
     function refresh() {
       if (disposed || !started) return;
+      if (document.hidden) {
+        clearTimeout(retryTimer);
+        status.hidden = true;
+        return;
+      }
       var next = [];
       if (isVisible() && map.getZoom() >= MIN_ZOOM) {
         var range = tileRange(map.getBounds());
@@ -230,7 +237,7 @@
               var record = records.get(id);
               if (!record) {
                 record = {
-                  id: id, state: "queued", used: 0, photo: null, overlay: null,
+                  id: id, state: "queued", used: 0, photo: null, overlay: null, failures: 0,
                   url: new URL(id + ".webp" + version, base).href,
                   // Shared edge pixels cover projection rounding between adjacent tiles at fractional zoom.
                   bounds: [
@@ -258,10 +265,20 @@
       scheduleRetry();
     }
 
+    function reconnect() {
+      wanted.forEach(function (id) {
+        var record = records.get(id);
+        if (record && record.state === "failed") record.retryAfter = 0;
+      });
+      refresh();
+    }
+
     function start() {
       if (disposed || started) return;
       started = true;
       map.on("moveend zoomend resize", refresh);
+      window.addEventListener("online", reconnect);
+      document.addEventListener("visibilitychange", refresh);
       if (typeof ResizeObserver === "function") {
         sizeObserver = new ResizeObserver(refresh);
         sizeObserver.observe(container);
@@ -277,6 +294,8 @@
       map.off("load", start);
       map.off("moveend zoomend resize", refresh);
       map.off("unload", destroy);
+      window.removeEventListener("online", reconnect);
+      document.removeEventListener("visibilitychange", refresh);
       records.forEach(hide);
       records.clear(); wanted.clear(); queue = [];
       status.remove();
