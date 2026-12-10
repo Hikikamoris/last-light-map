@@ -1446,7 +1446,7 @@ const api = {
   },
   async listMapPreviewPlayers() {
     if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Предпросмотр доступен только мастерам.");
-    const snap = await getDocs(query(collection(db, "users"), where("status", "==", "active")));
+    const snap = await getDocs(query(collection(db, "users"), where("role", "==", "player")));
     return snap.docs.map(d => ({ id: d.id, role: d.data().role, status: d.data().status, displayName: d.data().displayName }));
   },
   watchMapPreviewMarkers(uid, receive, fail) {
