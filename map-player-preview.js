@@ -14,6 +14,7 @@
     return isMaster() ? window.LLAuthState?.user?.uid || '' : '';
   }
   function selectedUid() { return owner && owner === masterUid() ? selected : ''; }
+  function canSeeRecon() { return players.get(selectedUid())?.status === 'active'; }
   function changed(perspective = false) {
     if (perspective) {
       map.closePopup();
@@ -44,7 +45,7 @@
   }
   function renderSelection() {
     select.value = selected;
-    summary.textContent = selected ? 'Глазами игрока: ' + (select.selectedOptions[0]?.textContent || players.get(selected)) : 'Глазами игрока';
+    summary.textContent = selected ? 'Глазами игрока: ' + (select.selectedOptions[0]?.textContent || players.get(selected)?.name) : 'Глазами игрока';
     panel.classList.toggle('map-preview-active', Boolean(selected));
     exit.hidden = !selected;
   }
@@ -91,17 +92,23 @@
       try {
         const entries = await window.LLAuth.listMapPreviewPlayers();
         if (!current()) return;
-        players = new Map(entries.filter(player => player.id && player.role === 'player' && player.status === 'active')
-          .map(player => [player.id, String(player.displayName || 'Игрок')]));
-        const sorted = [...players].sort((a,b) => a[1].localeCompare(b[1], 'ru') || a[0].localeCompare(b[0]));
+        const previousRecon = canSeeRecon();
+        players = new Map(entries.filter(player => player.id && player.role === 'player')
+          .map(player => [player.id, {name:String(player.displayName || 'Игрок'), status:player.status}]));
+        const sorted = [...players].sort((a,b) => a[1].name.localeCompare(b[1].name, 'ru') || a[0].localeCompare(b[0]));
         const counts = new Map();
-        sorted.forEach(([,name]) => counts.set(name, (counts.get(name) || 0) + 1));
+        sorted.forEach(([,player]) => counts.set(player.name, (counts.get(player.name) || 0) + 1));
         select.replaceChildren(new Option('Обычный вид мастера',''));
-        for (const [id,name] of sorted) select.add(new Option(counts.get(name)>1 ? name+' ('+id.slice(-6)+')' : name, id));
+        for (const [id,player] of sorted) {
+          const label = player.name + (counts.get(player.name)>1 ? ' ('+id.slice(-6)+')' : '') +
+            (player.status === 'active' ? '' : ' · наблюдатель');
+          select.add(new Option(label,id));
+        }
         if (selected && !players.has(selected)) stopPreview();
+        else if (selected && previousRecon !== canSeeRecon()) changed(true);
         renderSelection();
         select.disabled = !players.size;
-        if (!selected) setStatus(players.size ? '' : 'Нет активных игроков.');
+        if (!selected) setStatus(players.size ? '' : 'Нет зарегистрированных игроков.');
       } catch (error) {
         if (!current()) return;
         // Don't leave a previous player's preview active if the list can't be verified.
@@ -133,6 +140,6 @@
     ++directoryGeneration;
     stopPreview();
   });
-  window.LLMapPreview = { uid: selectedUid, markers: () => (selectedUid() ? markers : []) };
+  window.LLMapPreview = { uid: selectedUid, canSeeRecon, markers: () => (selectedUid() ? markers : []) };
   syncAccount();
 }());

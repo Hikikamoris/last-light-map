@@ -91,7 +91,7 @@ test('Firestore emulator: master map preview reads exactly the selected playerâ€
     }
     const host = makeApi(env.authenticatedContext('host').firestore(),'host','master');
     const active = await host.listMapPreviewPlayers();
-    assert.deepEqual(active.filter(x=>x.role==='player').map(x=>x.id).sort(),['alice','bob']);
+    assert.deepEqual(active.map(x=>[x.id,x.status]).sort(),[['alice','active'],['bob','active'],['visitor','visitor']]);
     const aliceDb = env.authenticatedContext('alice').firestore();
     const aliceApi = makeApi(aliceDb,'alice','player');
     await assert.rejects(aliceApi.listMapPreviewPlayers());

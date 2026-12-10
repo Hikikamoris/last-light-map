@@ -30,14 +30,14 @@ for (const width of [360, 1024]) {
           pending: {id:'pending', role:'player', status:'visitor', displayName:'Посетитель'}
         },
         sectors: [
-          {id:'r-1c1',visibleTo:['alice'],markers:[pin('Разведка Алисы',240,-70)]},
+          {id:'r-1c1',visibleTo:['alice','pending'],markers:[pin('Разведка Алисы',240,-70)]},
           {id:'r-1c2',visibleTo:['bob'],markers:[pin('Разведка Бориса',400,-70)]},
           {id:'r-1c3',visibleTo:[],markers:[pin('Только мастер',560,-70)]}
         ],
         marks: [
           {...pin('Личная Алисы',240,35),visibleTo:['alice']},
           {...pin('Личная Бориса',360,40),visibleTo:['bob']},
-          {...pin('Личная общая',480,40),visibleTo:['alice','bob']},
+          {...pin('Личная общая',480,40),visibleTo:['alice','bob','pending']},
         ],
         watchers: [], writes:0,
         auth(uid,role,status='active') {
@@ -46,7 +46,7 @@ for (const width of [360, 1024]) {
           window.dispatchEvent(new CustomEvent('ll:auth-state',{detail:LLAuthState}));
         },
         snapshots(uid) {
-          this.recon(uid ? this.sectors.filter(s=>s.visibleTo.includes(uid)) : this.sectors);
+          this.recon(uid ? (LLAuthState.profile?.status === 'active' ? this.sectors.filter(s=>s.visibleTo.includes(uid)) : []) : this.sectors);
           window.dispatchEvent(new CustomEvent('ll:private-markers',{
             detail: uid ? this.marks.filter(m=>m.visibleTo.includes(uid)) : this.marks
           }));
@@ -123,7 +123,7 @@ for (const width of [360, 1024]) {
     assert.ok(!(await visible()).pins.includes('Личная общая'));
     await panel.locator('summary').click();
     await picker.locator('option[value=alice]').waitFor({state:'attached'});
-    assert.equal(await picker.locator('option[value=pending]').count(),0);
+    assert.match(await picker.locator('option[value=pending]').textContent(),/наблюдатель/);
     await picker.selectOption('alice');
     assert.match(await panel.locator('summary').innerText(),/Алиса/);
     const pending = await visible();
@@ -174,6 +174,23 @@ for (const width of [360, 1024]) {
     assert.equal(await inside.evaluate(()=>fixture.watchers.at(-1).stopped),true);
     assert.equal(await inside.evaluate(()=>fixture.writes),0);
     assert.deepEqual(await visible(),playerView);
+
+    // Reproduce the reported empty list in a world with only visitor accounts.
+    await inside.evaluate(() => {
+      fixture.auth('pending','player','visitor'); fixture.snapshots('pending');
+    });
+    const visitorView = await visible();
+    assert.deepEqual(visitorView.fog,[255,255,255]);
+    assert.equal(visitorView.terrain,0);
+    assert.ok(visitorView.pins.includes('Личная общая'));
+    await inside.evaluate(() => {
+      fixture.readers.alice.status = fixture.readers.bob.status = 'visitor';
+      fixture.auth('owner','owner'); fixture.snapshots();
+    });
+    await panel.locator('summary').click();
+    await picker.selectOption('pending');
+    await inside.evaluate(() => fixture.watchers.at(-1).receive(fixture.marks));
+    assert.deepEqual(await visible(),visitorView);
     assert.deepEqual(errors,[]);
   });
 }
