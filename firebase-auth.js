@@ -1444,6 +1444,23 @@ const api = {
       });
     });
   },
+  async listMapPreviewPlayers() {
+    if (!db || !state.user || !["master", "owner"].includes(state.profile?.role)) throw new Error("Предпросмотр доступен только мастерам.");
+    const snap = await getDocs(query(collection(db, "users"), where("status", "==", "active")));
+    return snap.docs.map(d => ({ id: d.id, role: d.data().role, status: d.data().status, displayName: d.data().displayName }));
+  },
+  watchMapPreviewMarkers(uid, receive, fail) {
+    const owner = state.user?.uid;
+    const current = () => owner && state.user?.uid === owner && ["master", "owner"].includes(state.profile?.role);
+    if (!db || !current() || !uid) throw new Error("Предпросмотр доступен только мастерам.");
+    const markerQuery = query(collection(db, "privateMapMarkers"), where("visibleTo", "array-contains", uid), limit(200));
+    return onSnapshot(markerQuery, {includeMetadataChanges:true}, snap => {
+      if (current()) {
+        if (snap.metadata.fromCache) return;
+        receive(snap.docs.map(d => ({...d.data(), id: d.id})));
+      }
+    }, error => { if (current()) fail(error); });
+  },
   async listUsers() {
     if (!db || !["master", "owner"].includes(state.profile?.role)) throw new Error("Список игроков доступен только мастерам.");
     const snap = await getDocs(query(collection(db, "users"), orderBy("createdAt", "desc"), limit(200)));

@@ -579,30 +579,51 @@
     return markerIconForPoint(p, 17);
   }
 
-  function privatePopup(marker) {
+  function privatePopup(marker, canManage) {
     var packed = privateMarkerContent(marker);
     var custom = markerDesignShapesSvg(packed.shapes, validPrivateColor(marker.color), 18) || markerDesignSvg(marker.symbol, 18);
     var glyph = custom || ico(TYPES[marker.symbol] ? marker.symbol : "post", 15);
     var html = '<div class="pp"><div class="ph2"><span class="li" style="color:' + validPrivateColor(marker.color) + '">' + glyph + '</span><div><b>' + esc(marker.title || "Личная метка") + '</b><small>Видно выбранным игрокам</small></div></div>' + (packed.description ? '<p>' + esc(packed.description) + "</p>" : "");
-    if (isMasterNow()) html += '<small style="color:var(--mu)">Получателей: ' + (marker.visibleTo || []).length + '</small><br><button class="private-marker-delete" data-private-delete="' + esc(marker.id) + '">Удалить метку</button>';
+    if (canManage) html += '<small style="color:var(--mu)">Получателей: ' + (marker.visibleTo || []).length + '</small><br><button class="private-marker-delete" data-private-delete="' + esc(marker.id) + '">Удалить метку</button>';
     return html + "</div>";
   }
 
-  function drawPrivateMarkers() {
+  function drawPrivateMapMarkers() {
     privateMapLayer.clearLayers();
-    if (typeof EM !== "undefined" && EM && privateEditorLayer) privateEditorLayer.clearLayers();
-    privateMarkers.forEach(function (marker) {
+    var preview = window.LLMapPreview?.uid(), ownMarkers = preview ? window.LLMapPreview.markers() : privateMarkers;
+    ownMarkers.forEach(function (marker) {
       if (!Number.isFinite(Number(marker.x)) || !Number.isFinite(Number(marker.y))) return;
       var mainMarker = L.marker([H - Number(marker.y), Number(marker.x)], { icon: privateIcon(marker) }).addTo(privateMapLayer);
-      mainMarker.bindPopup(privatePopup(marker));
+      mainMarker.bindPopup(privatePopup(marker, !preview && isMasterNow()));
       mainMarker.on("click", function (e) { L.DomEvent.stopPropagation(e); });
-      if (typeof EM !== "undefined" && EM && privateEditorLayer) {
-        var editorMarker = L.marker(toLL([Number(marker.x), Number(marker.y)]), { icon: privateIcon(marker) }).addTo(privateEditorLayer);
-        editorMarker.bindPopup(privatePopup(marker));
-        editorMarker.on("click", function (e) { L.DomEvent.stopPropagation(e); });
-      }
     });
   }
+
+  function drawPrivateMarkers() {
+    drawPrivateMapMarkers();
+    if (typeof EM === "undefined" || !EM || !privateEditorLayer) return;
+    privateEditorLayer.clearLayers();
+    privateMarkers.forEach(function (marker) {
+      if (!Number.isFinite(Number(marker.x)) || !Number.isFinite(Number(marker.y))) return;
+      var editorMarker = L.marker(toLL([Number(marker.x), Number(marker.y)]), { icon: privateIcon(marker) }).addTo(privateEditorLayer);
+      editorMarker.bindPopup(privatePopup(marker, isMasterNow()));
+      editorMarker.on("click", function (e) { L.DomEvent.stopPropagation(e); });
+    });
+  }
+
+  var masterPrivateLayerVisible = null;
+  window.addEventListener("ll:map-preview-perspective", function () {
+    var preview = window.LLMapPreview?.uid();
+    if (preview && masterPrivateLayerVisible === null) {
+      masterPrivateLayerVisible = map.hasLayer(privateMapLayer);
+      if (!masterPrivateLayerVisible) privateMapLayer.addTo(map);
+    } else if (!preview && masterPrivateLayerVisible !== null) {
+      if (masterPrivateLayerVisible && !map.hasLayer(privateMapLayer)) privateMapLayer.addTo(map);
+      else if (!masterPrivateLayerVisible && map.hasLayer(privateMapLayer)) map.removeLayer(privateMapLayer);
+      masterPrivateLayerVisible = null;
+    }
+  });
+  window.addEventListener("ll:map-preview-change", drawPrivateMapMarkers);
 
   function renderPrivateLegend() {
     if (!document.getElementById("leg")) return;
@@ -1595,7 +1616,7 @@
 
   document.addEventListener("click", function (event) {
     var button = event.target.closest && event.target.closest("[data-private-delete]");
-    if (!button || !isMasterNow()) return;
+    if (!button || !isMasterNow() || window.LLMapPreview?.uid()) return;
     event.preventDefault(); event.stopPropagation();
     var id = button.getAttribute("data-private-delete");
     if (!confirm("Удалить эту личную метку у всех выбранных игроков?")) return;

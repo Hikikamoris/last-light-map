@@ -88,6 +88,11 @@
     if (x >= 0 && x <= 1280 && y >= 0 && y <= 715) return null;
     return sectors.get('r' + Math.floor(y / 143) + 'c' + Math.floor(x / 160));
   }
+  function visibleSector(view, id) {
+    const data = published.get(id);
+    const uid = !view.editor && window.LLMapPreview?.uid();
+    return data && (!uid || data.visibleTo?.includes(uid)) ? data : null;
+  }
   function forgetImage(view,id) {
     const item = view.images.get(id);
     if (!item) return;
@@ -111,7 +116,7 @@
     forgetImage(view,id);
     const record = {fine,abort:new AbortController()};
     view.images.set(id,record);
-    const current=()=>view.images.get(id)===record && published.has(id);
+    const current=()=>view.images.get(id)===record && visibleSector(view,id);
     function loadFailed() {
       if (!current()) return;
       forgetImage(view,id);
@@ -141,7 +146,7 @@
     if (!view.ready) return;
     const visible=view.map.getBounds().pad(0.06);
     for(const sector of sectors.values()){
-      if(published.has(sector.id) && visible.intersects(sector.bounds) && view.map.getContainer().offsetWidth)
+      if(visibleSector(view,sector.id) && visible.intersects(sector.bounds) && view.map.getContainer().offsetWidth)
         loadImage(view,sector,view.map.getZoom()>=1.5);
       else forgetImage(view,sector.id);
     }
@@ -151,7 +156,7 @@
     view.fog.clearLayers();
     view.marks.clearLayers();
     for(const sector of sectors.values()){
-      const data=published.get(sector.id);
+      const data=visibleSector(view,sector.id);
       if(!data || view.editor){
         const shape=L.rectangle(sector.bounds,{pane:'reconFog',interactive:false,stroke:view.editor,weight:1,color:'#c4b789',opacity:.55,
           fill:true,fillColor:'#242925',fillOpacity:data?0:1,className:data?'recon-edge':'recon-unknown'}).addTo(view.fog);
@@ -160,7 +165,7 @@
           const fades=[];
           const r=Number(sector.id.match(/^r(-?\d+)c/)[1]);
           const c=Number(sector.id.match(/c(-?\d+)$/)[1]);
-          const open=id=>!sectors.has(id)||published.has(id);
+          const open=id=>!sectors.has(id)||visibleSector(view,id);
           if(open('r'+r+'c'+(c-1)))fades.push('linear-gradient(to right, transparent, black 12%)');
           if(open('r'+r+'c'+(c+1)))fades.push('linear-gradient(to left, transparent, black 12%)');
           if(open('r'+(r-1)+'c'+c))fades.push('linear-gradient(to bottom, transparent, black 12%)');
@@ -221,7 +226,7 @@
     if(!editor){
       map.on('click', e=>{
         const sector=sectorAt(e.latlng.lng,715-e.latlng.lat);
-        if(sector && !published.has(sector.id))
+        if(sector && !visibleSector(view,sector.id))
           L.popup().setLatLng(e.latlng).setContent('<b>Сектор '+sector.label+'</b><p>Местность ещё не разведана.</p>').openOn(map);
       });
       return;
@@ -417,6 +422,9 @@
       if(formSnapshot)note(reconError);else showActivation();
     });
   }
+  window.addEventListener('ll:map-preview-perspective', () => {
+    for(const view of views.values()) if(!view.editor) render(view);
+  });
   window.addEventListener('ll:recon-activation',()=>{reconError='';showActivation();});
   window.addEventListener('ll:auth-state',()=>{
     const owner=syncDraftOwner();
