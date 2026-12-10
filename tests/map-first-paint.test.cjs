@@ -76,3 +76,54 @@ test('cold map opens with the light raster and keeps it until the original is re
     }
   }
 });
+
+test('Kamenka repairs a failed artwork download without moving the map', {skip:!executablePath||!playwright,timeout:25000}, async t=>{
+  const {chromium}=require(playwright);
+  const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  for(const recover of [true,false]){
+    const page=await browser.newPage({viewport:{width:360,height:800}});
+    await page.clock.install();
+    const attempts=[];
+    await page.route('**/*',async r=>{
+      const url=new URL(r.request().url()),path=url.pathname;
+      if(url.origin!==app)return r.abort();
+      if(path.endsWith('/active-restored.webp'))return r.fulfill({status:503});
+      if(path.endsWith('/kamenka/overview.webp')){
+        attempts.push(url.href);
+        if(attempts.length===1||!recover)return r.fulfill({status:503,headers:{'cache-control':'max-age=3600'}});
+        return r.fulfill({body:png,contentType:'image/png'});
+      }
+      if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'});
+      if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
+      const file=path.endsWith('/')?path+'index.html':path;
+      try{return r.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]})}
+      catch{return r.fulfill({status:404})}
+    });
+    try{
+      await page.goto(app+'/map/',{waitUntil:'domcontentloaded'});
+      const frame=page.frameLocator('#app');
+      await frame.locator('#v-map.on #map .map-base-overview').waitFor();
+      const inside=page.frames().find(f=>f.url().includes('app.html'));
+      const first=page.waitForResponse(r=>r.status()===503&&r.url().includes('/kamenka/overview.webp'),{timeout:4000});
+      await inside.evaluate(()=>map.setView([350,1050],.5,{animate:false}));
+      await first;
+      const artwork=frame.locator('#map .kamenka-terrain');
+      assert.equal(await artwork.count(),0,'a failed request leaves no broken image');
+      const retry=page.waitForResponse(r=>r.url().includes('/kamenka/overview.webp')&&r.url()!==attempts[0],{timeout:3500});
+      await page.clock.fastForward(5300);
+      await retry;
+      if(recover){
+        await artwork.waitFor({timeout:3000});
+        assert.equal(await artwork.evaluate(img=>img.naturalWidth),1);
+      }else{
+        await page.clock.fastForward(25000);
+        assert.equal(await artwork.count(),0);
+      }
+      assert.equal(attempts.length,2);
+      assert.notEqual(attempts[0],attempts[1],'retry must bypass a cached failure');
+    }finally{
+      await page.close();
+    }
+  }
+});
