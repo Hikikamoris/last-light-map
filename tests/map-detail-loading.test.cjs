@@ -9,6 +9,7 @@ function fixture() {
   let now = 0, nextTimer = 0, zoom = 2, bounds = [1, 150, 600, 700];
   const attempts = [], overlays = [], visible = new Set(), timers = new Map(), events = new Map();
   const status = { setAttribute() {}, style: {}, remove() {} };
+  const listeners = new Map(), documentListeners = new Map();
   const host = { clientWidth: 500, clientHeight: 600, appendChild() {} };
   const pane = { style: {} };
   let sizeChanged, disconnected = false;
@@ -28,8 +29,13 @@ function fixture() {
     removeLayer(layer) { visible.delete(layer); }
   };
   const context = {
-    URL, document: { baseURI:'http://local/', createElement() { return status; } },
-    window: { L: { imageOverlay(image) {
+    URL, document: { baseURI:'http://local/', hidden:false, createElement() { return status; },
+      addEventListener(name, fn) { documentListeners.set(name, fn); },
+      removeEventListener(name) { documentListeners.delete(name); }
+    },
+    window: { addEventListener(name, fn) { listeners.set(name, fn); },
+      removeEventListener(name) { listeners.delete(name); },
+      L: { imageOverlay(image) {
       const overlay = { image, on() {}, addTo() { visible.add(this); return this; } };
       overlays.push(overlay);
       return overlay;
@@ -59,6 +65,9 @@ function fixture() {
     show(on) { host.clientHeight = on ? 600 : 0; sizeChanged?.(); },
     zoom(next) { zoom = next; events.get('zoomend')(); },
     disconnected: () => disconnected,
+    online() { listeners.get('online')?.(); },
+    tab(visible) { context.document.hidden = !visible; documentListeners.get('visibilitychange')?.(); },
+    listening: () => listeners.size + documentListeners.size,
     tick(ms) {
       now += ms;
       for(const [id,t] of timers) if(t.at<=now) { timers.delete(id); t.fn(); }
@@ -105,7 +114,8 @@ test('one visible failed tile retries by itself, and panning does not reset cool
   assert.equal(h.attempts.length, 2);
   h.tick(1);
   assert.equal(h.attempts.length, 3);
-  assert.equal(h.attempts[0].url, h.attempts[2].url);
+  assert.equal(new URL(h.attempts[0].url).pathname, new URL(h.attempts[2].url).pathname);
+  assert.notEqual(h.attempts[0].url, h.attempts[2].url);
   h.attempts[2].resolve(true);
   assert.equal(h.visible.size, 1);
 });
@@ -125,6 +135,35 @@ test('hidden map queues no more tiles and resumes on return; destroy cancels cal
   h.attempts[1].resolve(true);
   assert.equal(h.visible.size, 0);
   assert.equal(h.timers.size, 0);
+});
+
+test('visible details recover immediately on reconnect without reloading ready tiles', () => {
+  const h = fixture();
+  h.move([1,310,600,700]);
+  h.attempts[0].resolve(true);
+  h.attempts[1].resolve(false);
+  h.tick(2000);
+  h.online();
+  assert.equal(h.attempts.length, 3);
+  assert.notEqual(h.attempts[2].url, h.attempts[1].url);
+  assert.equal([...h.visible][0].image, h.attempts[0]);
+  h.online();
+  assert.equal(h.attempts.length, 3);
+  h.attempts[2].resolve(true);
+  assert.equal(h.visible.size, 2);
+});
+
+test('a background tab defers the reconnect retry until it is visible', () => {
+  const h = fixture();
+  h.attempts[0].resolve(false);
+  h.tab(false);
+  h.online();
+  h.tick(1000);
+  assert.equal(h.attempts.length, 1);
+  h.tab(true);
+  assert.equal(h.attempts.length, 2);
+  h.controller.destroy();
+  assert.equal(h.listening(), 0);
 });
 
 function baseFixture(){

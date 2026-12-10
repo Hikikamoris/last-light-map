@@ -127,3 +127,46 @@ test('Kamenka repairs a failed artwork download without moving the map', {skip:!
     }
   }
 });
+
+test('the mobile map retries failed high-zoom details immediately when the browser reconnects', {skip:!executablePath||!playwright,timeout:22000}, async t=>{
+  const {chromium}=require(playwright);
+  const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:360,height:800},hasTouch:true});
+  const page=await context.newPage();
+  const tileAttempts=[];
+  let failedTile;
+  await page.route('**/*',async r=>{
+    const url=new URL(r.request().url()),path=url.pathname;
+    if(url.origin!==app)return r.abort();
+    if(/\/assets\/maps\/detail\/r\d+c\d+\.webp$/.test(path)){
+      tileAttempts.push(url.href);
+      if(!failedTile){
+        failedTile=path;
+        return r.fulfill({status:503,headers:{'cache-control':'max-age=3600'}});
+      }
+      return r.fulfill({body:png,contentType:'image/png'});
+    }
+    if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'});
+    if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
+    const file=path.endsWith('/')?path+'index.html':path;
+    try{return r.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]})}
+    catch{return r.fulfill({status:404})}
+  });
+  await page.goto(app+'/map/',{waitUntil:'domcontentloaded'});
+  await page.frameLocator('#app').locator('#map .leaflet-map-pane').waitFor({state:'attached'});
+  const inside=page.frames().find(f=>f.url().includes('app.html'));
+  await inside.waitForFunction(()=>document.querySelector('#map .map-base-overview')?.naturalWidth===1);
+  const failed=page.waitForResponse(r=>r.status()===503&&r.url().includes('/assets/maps/detail/'),{timeout:4000});
+  await inside.evaluate(()=>map.setView([560,159],2,{animate:false}));
+  await failed;
+  await inside.waitForFunction(()=>document.querySelector('#map .map-detail-status')?.hidden&&document.querySelector('#map .map-detail-tile'),{},{timeout:4000});
+  const originalCount=tileAttempts.length;
+  assert.ok(originalCount>1,'at least one neighboring tile remains visible');
+  await context.setOffline(true);
+  await inside.waitForFunction(()=>!navigator.onLine);
+  await context.setOffline(false);
+  await inside.waitForFunction(path=>[...document.querySelectorAll('#map .map-detail-tile')].some(img=>img.naturalWidth===1&&new URL(img.src).pathname===path),failedTile,{timeout:3500});
+  assert.equal(tileAttempts.length,originalCount+1,'ready neighboring detail tiles are not fetched again');
+  assert.match(tileAttempts.at(-1),/[?&]retry=/);
+});
