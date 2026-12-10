@@ -10,7 +10,7 @@
 <link rel="preload" as="image" href="./assets/maps/active-overview-1920.webp?v=20261208-fast-map1" fetchpriority="high">
 <script src="./vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="./map-detail-layer.js?v=20261210-map-image-recovery1"></script>
-<link rel="stylesheet" href="./frontier.css?v=20261205-history1"><script src="./frontier.js?v=20261210-map-image-recovery1"></script><script src="./map-atmosphere.js?v=20261209-mobile-pan2"></script>
+<link rel="stylesheet" href="./frontier.css?v=20261205-history1"><script src="./frontier.js?v=20261210-player-view1"></script><script src="./map-atmosphere.js?v=20261209-mobile-pan2"></script>
 <script src="./map-chernolessk.js?v=20261209-kamenka1"></script>
 <script src="./map-kamenka.js?v=20261209-kamenka1"></script>
 <style>.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-marker-shadow,.leaflet-tile-container,.leaflet-pane>svg,.leaflet-pane>canvas,.leaflet-zoom-box,.leaflet-image-layer,.leaflet-layer{position:absolute;left:0;top:0}.leaflet-container{overflow:hidden}.leaflet-marker-icon,.leaflet-image-layer{max-width:none!important}.leaflet-pane{z-index:400}.leaflet-marker-pane{z-index:600}.leaflet-popup-pane{z-index:700}.leaflet-map-pane canvas{z-index:100}.leaflet-zoom-animated{transform-origin:0 0}.leaflet-control{position:relative;z-index:800;pointer-events:auto;float:left;clear:both}.leaflet-top,.leaflet-bottom{position:absolute;z-index:1000;pointer-events:none}.leaflet-top{top:0}.leaflet-left{left:0}.leaflet-bar a{display:block;width:30px;height:30px;line-height:30px;text-align:center;background:#fff;color:#000;text-decoration:none;border-bottom:1px solid #ccc}.leaflet-bar{box-shadow:0 1px 5px rgba(0,0,0,.65);border-radius:4px;overflow:hidden;margin:10px}.leaflet-popup{position:absolute;text-align:center;margin-bottom:20px}#map .leaflet-image-layer,#emap .leaflet-image-layer{image-rendering:auto;filter:var(--terrain-local-filter,) contrast(1.06) brightness(1.025) saturate(.94)}
@@ -51,6 +51,12 @@ main{flex:1;min-height:0;position:relative;overflow:auto}
 .row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--bd)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
 .leg{position:absolute;left:10px;top:10px;width:260px;max-height:calc(100% - 20px);overflow:auto;background:var(--pn);border:1px solid var(--bd);border-radius:10px;padding:12px;z-index:900}
+#map-player-preview{position:absolute;z-index:910;top:12px;right:64px;width:max-content;max-width:min(280px,calc(100% - 78px));background:var(--pn);border:1px solid var(--bd);border-radius:10px;overflow:hidden}
+#map-player-preview summary{cursor:pointer;padding:9px 12px;min-height:42px;overflow-wrap:anywhere}
+#map-player-preview.map-preview-active{border-color:var(--gd)}
+.map-preview-panel{display:grid;gap:7px;padding:0 12px 10px}.map-preview-panel small,#map-preview-status{color:var(--mu)}
+.map-preview-panel select{width:100%;min-width:0}.map-preview-panel button[hidden],#map-player-preview[hidden],#map-preview-status:empty{display:none}
+@media(max-width:700px){#map-player-preview{top:8px;right:8px;max-width:min(265px,calc(100% - 16px))}}
 .fab{position:absolute;right:12px;top:12px;z-index:900;display:flex;flex-direction:column;gap:8px}
 #leg{max-height:52%}
 .leaflet-bottom{bottom:0}.leaflet-right{right:0}.leaflet-right .leaflet-control{float:right}
@@ -199,6 +205,17 @@ nav a,.tabs button{font-size:13px}.st{font-size:11px}button.pr:hover{filter:brig
 <div class="signin-success" id="signin-success" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="signin-success-title"><div class="signin-success__card"><button class="signin-success__close" id="signin-success-close" aria-label="Закрыть">×</button><div class="signin-success__mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></div><p class="signin-success__eyebrow">GOOGLE · Divide et Impera Последний рассвет</p><h2 id="signin-success-title">Вход выполнен</h2><p class="signin-success__name" id="signin-success-name"></p><p class="signin-success__message" id="signin-success-message">Вы вошли в аккаунт. Можно продолжить игру.</p><button class="pr" id="signin-success-continue">Продолжить</button></div></div>
 <main>
  <section class="view" id="v-map"><div id="map"></div>
+  <details id="map-player-preview" hidden>
+   <summary>Глазами игрока</summary>
+   <div class="map-preview-panel">
+    <label for="map-preview-player">Карта глазами игрока</label>
+    <select id="map-preview-player" disabled><option value="">Обычный вид мастера</option></select>
+    <small>Только просмотр. Права и карта не изменятся.</small>
+    <span id="map-preview-status" role="status"></span>
+    <button id="map-preview-retry" type="button" hidden>Повторить</button>
+    <button id="map-preview-exit" type="button" hidden>Вернуться к виду мастера</button>
+   </div>
+  </details>
   <div class="leg" id="leg"></div>
   <div class="fab"><button id="b-leg" class="on" title="Легенда"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button></div>
  </section>
@@ -600,7 +617,7 @@ function drawMap(){Object.keys(groups).forEach(function(k){groups[k].clearLayers
  D.squads.forEach(function(s){if(s.territoryHidden===true||s.reg&&s.reg!=='approved')return;var x=Number(s.x),y=Number(s.y);if(s.x==null||s.y==null||!publicTerritoryCenter(x,y))return;var hasTerritory=(D.zones||[]).some(function(z){return z&&z.t==='terr'&&String(z.squadId)===String(s.id)&&Array.isArray(z.pts)&&z.pts.length>=3});if(!hasTerritory){var radius=effectiveTerritoryRadius(s.territoryRadius),points=squadTerritoryPoints(x,y,radius).map(toLL);L.polygon(points,{pane:'mapFeatures',color:s.c,opacity:.65,fillColor:s.c,fillOpacity:.09,weight:1.5,dashArray:'7 7',interactive:false}).bindTooltip(s.n,{permanent:true,direction:'center',className:'lbl'}).addTo(terr)}})}
 function drawLeg(){var h='<h3 style="margin-bottom:8px">Легенда</h3><div class="eb" style="margin:8px 0">Отряды</div>';
  if(!D.squads.length)h+='<div style="color:var(--mu)">Пока нет отрядов.</div>';
- D.squads.forEach(function(s){h+='<div><span class="sw" style="background:'+s.c+'"></span>'+esc(s.n)+(isMaster()?' <button type="button" data-squad-settings="edit" data-squad-id="'+esc(s.id)+'">Настройки</button>':'')+'</div>'});
+ D.squads.forEach(function(s){h+='<div><span class="sw" style="background:'+s.c+'"></span>'+esc(s.n)+(isMaster()&&!window.LLMapPreview?.uid()?' <button type="button" data-squad-settings="edit" data-squad-id="'+esc(s.id)+'">Настройки</button>':'')+'</div>'});
  h+='<div class="eb" style="margin:12px 0 6px">Линии и маршруты</div>';
  Object.keys(LS).forEach(function(k){var s=LS[k],style=s[3]?'dashed':'solid';h+='<div><span style="display:inline-block;width:24px;margin-right:8px;vertical-align:middle;border-top:3px '+style+' '+s[1]+'"></span>'+s[0]+'</div>'});
  h+='<div class="eb" style="margin:12px 0 6px">Зоны</div>';
@@ -612,7 +629,7 @@ $('leg').addEventListener('change',function(e){var k=e.target.getAttribute('data
 $('b-leg').onclick=function(){var l=$('leg');var open=window.getComputedStyle(l).display==='none';l.style.display=open?'block':'none';this.classList.toggle('on',open)};if(window.matchMedia&&window.matchMedia('(max-width:700px)').matches){document.getElementById('leg').style.display='none';document.getElementById('b-leg').classList.remove('on')};
 
 document.addEventListener('click',function(e){var i=e.target.getAttribute&&e.target.getAttribute('data-del');
- if(i!==null&&i!==undefined){e.preventDefault();if(!isMaster())return;D.pts.splice(+i,1);save();map.closePopup();drawMap()}});
+ if(i!==null&&i!==undefined){e.preventDefault();if(!isMaster()||window.LLMapPreview?.uid())return;D.pts.splice(+i,1);save();map.closePopup();drawMap()}});
 // стена
 var wf='all';
 function vis(p){if(isMaster()||!p.kind)return true;var own=me();if(p.kind==='order')return !!LLAuthState.user&&(p.authorUid===LLAuthState.user.uid||(!p.authorUid&&own&&p.sid===own.id));return !p.to||!!own&&p.to===own.id}
@@ -1508,6 +1525,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=20261207-audit-fixes2"></script><script src="./rp-social.js?v=20261209-map-icon-fields1"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes4"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261207-audit-fixes4"></script>
+</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=20261207-audit-fixes2"></script><script src="./rp-social.js?v=20261210-player-view1"></script><script src="./squad-orders.js?v=20261207-audit-fixes1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=20261207-audit-fixes1"></script><script src="./squad-dossier.js?v=20261207-audit-fixes4"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261207-audit-fixes4"></script>
 <script src="./squad-combat.js?v=20261207-audit-fixes4"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261207-audit-fixes2"></script>
-<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script type="module" src="./firebase-auth.js?v=20261208-squad-territory1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>
+<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view1"></script><script type="module" src="./firebase-auth.js?v=20261210-player-view1"></script><script src="./mobile-navigation.js?v=20261205-mobile-layout1"></script></body></html>

@@ -157,8 +157,12 @@ service cloud.firestore {
     }
 
     match /privateMapMarkers/{markerId} {
-      allow get, list: if isMaster() ||
+      allow get: if isMaster() ||
         (signedIn() && resource.data.visibleTo is list && request.auth.uid in resource.data.visibleTo);
+      // The player query proves membership with array-contains. Requiring a
+      // separate type predicate on list prevents Firestore from proving it.
+      allow list: if isMaster() ||
+        (signedIn() && resource.data.visibleTo.hasAny([request.auth.uid]));
       allow create, update: if isMaster() &&
         request.resource.data.x is number && request.resource.data.y is number &&
         request.resource.data.symbol is string && request.resource.data.symbol.size() <= 32 &&
