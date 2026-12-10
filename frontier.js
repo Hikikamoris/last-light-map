@@ -171,6 +171,30 @@
     }
     syncImages(view);
   }
+  // The main raster already covers these strips. Show each transition only
+  // after its image is ready, so a failed overlay cannot mask it with a box.
+  function addSeam(map, url, bounds) {
+    let retryTimer, disposed = false;
+    function stop() { disposed = true; clearTimeout(retryTimer); }
+    function load(retried) {
+      const source = retried ? url + '?retry=' + Date.now() : url;
+      const overlay = L.imageOverlay(source,bounds,{pane:'reconSeams',interactive:false,opacity:0,alt:''});
+      overlay.once('load', () => {
+        if (disposed) return;
+        overlay.setOpacity(1);
+        map.off('unload',stop);
+      });
+      overlay.once('error', () => {
+        if (disposed) return;
+        overlay.remove();
+        if (retried) map.off('unload',stop);
+        else retryTimer = setTimeout(() => load(true),8000);
+      });
+      overlay.addTo(map);
+    }
+    map.once('unload',stop);
+    load(false);
+  }
   function attach(map,editor) {
     if(views.has(map)) return;
     const pane=map.createPane('reconTerrain');pane.style.zIndex=409;pane.style.pointerEvents='none';
@@ -183,7 +207,7 @@
         :side==='west'?L.latLngBounds([715-(n+1)*143,0],[715-n*143,27.5])
         :L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
       const seamVersion=side==='north'&&n===1?'seams-v6':'seams-v4';
-      L.imageOverlay('./assets/recon/'+seamVersion+'/'+side+n+'.webp',bounds,{pane:'reconSeams',interactive:false}).addTo(map);
+      addSeam(map,'./assets/recon/'+seamVersion+'/'+side+n+'.webp',bounds);
     }
     views.set(map,view);map.whenReady(()=>{view.ready=true;render(view)});map.on('moveend zoomend resize',()=>syncImages(view));
     drifting.add(view);
