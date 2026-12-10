@@ -301,29 +301,47 @@
     const pane = map.createPane(paneName);
     pane.style.zIndex = "412";
     pane.style.pointerEvents = "none";
+    let disposed = false;
+    const retryTimers = new Set();
     const tiles = artwork.map(({ bounds, urls }) => ({
       bounds,
-      versions: urls.map(url => ({ url, loading: false, photo: null, retryAt: 0 })),
+      versions: urls.map(url => ({ url, loading: false, photo: null, retryAt: 0, failures: 0 })),
       selected: -1,
       layer: null
     }));
 
     function requestVersion(version) {
-      if (version.loading || version.photo || Date.now() < version.retryAt) return;
+      if (disposed || version.loading || version.photo || Date.now() < version.retryAt) return;
       const photo = new Image();
       photo.decoding = "async";
       photo.fetchPriority = "low";
       version.loading = true;
-      photo.onload = () => {
+      function finish(ok) {
+        photo.onload = photo.onerror = null;
         version.loading = false;
-        version.photo = photo;
-        scheduleRefresh();
-      };
-      photo.onerror = () => {
-        version.loading = false;
+        if (disposed) return;
+        if (ok) {
+          version.photo = photo;
+          scheduleRefresh();
+          return;
+        }
+        version.failures++;
         version.retryAt = Date.now() + 5000;
-      };
-      photo.src = version.url;
+        // Give visible artwork one automatic recovery attempt. The caller
+        // still checks viewport and tab visibility before starting a request.
+        if (version.failures === 1) {
+          const timer = setTimeout(() => {
+            retryTimers.delete(timer);
+            if (!disposed) scheduleRefresh();
+          }, 5000);
+          retryTimers.add(timer);
+        }
+      }
+      photo.onload = () => finish(photo.naturalWidth > 0 && photo.naturalHeight > 0);
+      photo.onerror = () => finish(false);
+      const url = new URL(version.url, document.baseURI);
+      if (version.failures) url.searchParams.set("retry", Date.now() + "-" + version.failures);
+      photo.src = url.href;
     }
 
     function updateTile(tile) {
@@ -344,7 +362,14 @@
       if (previous) map.removeLayer(previous);
     }
 
+    map.once("unload", () => {
+      disposed = true;
+      retryTimers.forEach(timer => clearTimeout(timer));
+      retryTimers.clear();
+    });
+
     return function refreshArtwork(view) {
+      if (disposed) return;
       tiles.forEach(tile => {
         if (view.intersects(tile.bounds)) updateTile(tile);
       });
