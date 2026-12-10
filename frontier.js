@@ -112,6 +112,11 @@
     const record = {fine,abort:new AbortController()};
     view.images.set(id,record);
     const current=()=>view.images.get(id)===record && published.has(id);
+    function loadFailed() {
+      if (!current()) return;
+      forgetImage(view,id);
+      if (!view.reported) {view.reported=true;toast('Участок не загрузился. Переместите карту, чтобы повторить.','error');}
+    }
     waiting.push(async () => {
       if (!current()) return;
       try {
@@ -121,11 +126,13 @@
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
         record.url=URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
-        record.overlay=L.imageOverlay(record.url,sector.bounds,{pane:'reconTerrain',className:'recon-terrain',interactive:false}).addTo(view.map);
+        const overlay=L.imageOverlay(record.url,sector.bounds,{pane:'reconTerrain',className:'recon-terrain',interactive:false,opacity:0,alt:''});
+        record.overlay=overlay;
+        overlay.once('load', () => {if (current()) overlay.setOpacity(1);});
+        overlay.once('error', loadFailed);
+        overlay.addTo(view.map);
       } catch(error) {
-        if (!current()) return;
-        forgetImage(view,id);
-        if (!view.reported) {view.reported=true;toast('Участок не загрузился. Переместите карту, чтобы повторить.','error');}
+        loadFailed();
       }
     });
     pump();

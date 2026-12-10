@@ -179,7 +179,7 @@ test('the base image recovers on its own after one failure, even if the overview
     assert.equal(f.attempts.length,3);
     assert.notEqual(f.attempts[2].url,f.attempts[1].url);
     assert.equal(f.attempts[2].opacity,0);
-    assert.equal(f.layers.has(f.overview),true);
+    assert.equal(f.layers.has(f.overview),overviewWorks);
     f.attempts[2].fire('load');
     assert.equal(f.attempts[2].opacity,1);
     assert.equal(f.layers.has(f.overview),false);
