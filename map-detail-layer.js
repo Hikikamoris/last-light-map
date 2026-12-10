@@ -73,6 +73,7 @@
   var attached = new WeakMap();
   var COLUMNS = 8, ROWS = 5, MIN_ZOOM = 2, CACHE_SIZE = 12, MAX_REQUESTS = 4;
   var TILE_CORE_WIDTH = 1280, TILE_CORE_HEIGHT = 1144;
+  var DETAIL_REQUEST_TIMEOUT = 45000;
   var PANE = "mapDetailTiles";
 
   function attach(map) {
@@ -191,8 +192,17 @@
       record.photo = photo;
       inflight++;
       photo.decoding = "async";
-      function finish(ok) {
+      var settled = false;
+      var timeout = setTimeout(cancel, DETAIL_REQUEST_TIMEOUT);
+      record.cancelLoad = cancel;
+      function cancel() { finish(false, true); }
+      function finish(ok, abort) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        record.cancelLoad = null;
         photo.onload = photo.onerror = null;
+        if (abort) photo.removeAttribute("src");
         inflight--;
         if (disposed) return;
         // A late response never re-adds an offscreen tile or overwrites a newer record.
@@ -296,7 +306,10 @@
       map.off("unload", destroy);
       window.removeEventListener("online", reconnect);
       document.removeEventListener("visibilitychange", refresh);
-      records.forEach(hide);
+      records.forEach(function (record) {
+        if (record.cancelLoad) record.cancelLoad();
+        hide(record);
+      });
       records.clear(); wanted.clear(); queue = [];
       status.remove();
       attached.delete(map);
