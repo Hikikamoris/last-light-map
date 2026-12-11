@@ -219,3 +219,54 @@ test('stalled raster requests do not block the rest of the detailed map', {skip:
     await page.close();
   }
 });
+
+test('a stalled first overview no longer prevents the base map from appearing', {skip:!executablePath||!playwright,timeout:22000}, async t=>{
+  const {chromium}=require(playwright);
+  const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  for(const overviewFirst of [true,false]){
+    const page=await browser.newPage({viewport:{width:360,height:800},hasTouch:true});
+    await page.clock.install();
+    let releaseOverview,releaseFull,fullRequests=0;
+    const overview=new Promise(resolve=>{releaseOverview=resolve;});
+    const full=new Promise(resolve=>{releaseFull=resolve;});
+    await page.route('**/*',async r=>{
+      const url=new URL(r.request().url()),path=url.pathname;
+      if(url.origin!==app)return r.abort();
+      if(path.endsWith('/active-overview-1920.webp'))await overview;
+      if(path.endsWith('/active-restored.webp')){fullRequests++;await full;}
+      if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'}).catch(()=>{});
+      if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
+      const file=path.endsWith('/')?path+'index.html':path;
+      try{return r.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]})}
+      catch{return r.fulfill({status:404})}
+    });
+    try{
+      await page.goto(app+'/map/',{waitUntil:'domcontentloaded'});
+      const frame=page.frameLocator('#app');
+      await frame.locator('#map .map-base-overview').waitFor({state:'attached'});
+      const inside=page.frames().find(f=>f.url().includes('app.html'));
+      assert.ok(await inside.evaluate(()=>map.getZoom()<.75));
+      assert.equal(fullRequests,0);
+      await page.clock.fastForward(15500);
+      await frame.locator('#map .map-base-full').waitFor({state:'attached',timeout:3500});
+      assert.equal(fullRequests,1);
+      if(overviewFirst){
+        releaseOverview();
+        await inside.waitForFunction(()=>document.querySelector('#map .map-base-overview')?.style.opacity==='1',null,{timeout:3500});
+      }
+      releaseFull();
+      await inside.waitForFunction(()=>document.querySelector('#map .map-base-full')?.style.opacity==='1',null,{timeout:3500});
+      if(!overviewFirst){
+        releaseOverview();
+        await page.clock.fastForward(1000);
+      }
+      assert.equal(await frame.locator('#map .map-base-overview').count(),0);
+      assert.equal(fullRequests,1);
+    }finally{
+      releaseOverview();
+      releaseFull();
+      await page.close();
+    }
+  }
+});
