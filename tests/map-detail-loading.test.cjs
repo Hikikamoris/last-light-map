@@ -196,6 +196,25 @@ test('unloading the map cancels a stalled image and its timeout', () => {
   assert.equal(h.attempts.length, 1);
 });
 
+test('panning frees only as many slots as newly visible tiles need', () => {
+  const h = fixture();
+  h.move([1,630,600,700]);
+  assert.equal(h.attempts.length,4);
+  const oldOnload=h.attempts[0].onload;
+  h.drag([641,790,600,700]);
+  assert.equal(h.attempts.length,4,'no churn before moveend');
+  h.move([641,790,600,700]);
+  assert.equal(h.attempts.length,5,'new viewport does not wait behind old requests');
+  assert.equal(h.attempts.slice(0,4).filter(photo=>photo.cancelled).length,1);
+  h.attempts[0].naturalWidth=h.attempts[0].naturalHeight=1280;
+  oldOnload();
+  assert.equal(h.visible.size,0);
+  h.attempts[4].resolve(true);
+  h.move([1,630,600,700]);
+  assert.equal(h.attempts.length,6,'cancelled requests do not cause retry cooldown on return');
+  assert.equal(h.attempts[5].url,h.attempts[0].url);
+});
+
 function baseFixture(){
   let now=0,zoom=1,visible=true,serial=0;
   const attempts=[],timers=new Map(),events=new Map(),listeners=new Map(),layers=new Set();

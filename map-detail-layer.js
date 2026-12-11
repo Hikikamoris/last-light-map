@@ -219,8 +219,8 @@
       var settled = false;
       var timeout = setTimeout(cancel, IMAGE_REQUEST_TIMEOUT);
       record.cancelLoad = cancel;
-      function cancel() { finish(false, true); }
-      function finish(ok, abort) {
+      function cancel(reprioritize) { finish(false, true, reprioritize); }
+      function finish(ok, abort, reprioritize) {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
@@ -229,6 +229,12 @@
         if (abort) photo.removeAttribute("src");
         inflight--;
         if (disposed) return;
+        if (reprioritize) {
+          record.photo = null;
+          record.state = record.failures ? "failed" : "queued";
+          record.retryAfter = 0;
+          return; // refresh will trim and pump once after freeing all needed slots.
+        }
         // A late response never re-adds an offscreen tile or overwrites a newer record.
         if (records.get(record.id) === record && record.photo === photo) {
           record.used = ++clock;
@@ -294,6 +300,17 @@
       next.sort(function (a, b) { return a.distance - b.distance; });
       next.forEach(show);
       queue = next.filter(function (record) { return record.state === "queued"; });
+      // Keep useful downloads (including requests that still fit in spare slots).
+      // At moveend, release only enough offscreen requests to start visible work.
+      var missingSlots = Math.min(queue.length, MAX_REQUESTS) - (MAX_REQUESTS - inflight);
+      if (missingSlots > 0) {
+        records.forEach(function (record) {
+          if (missingSlots > 0 && !wanted.has(record.id) && record.cancelLoad) {
+            record.cancelLoad(true);
+            missingSlots--;
+          }
+        });
+      }
       trimCache();
       pump();
       scheduleRetry();
