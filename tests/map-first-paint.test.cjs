@@ -270,3 +270,57 @@ test('a stalled first overview no longer prevents the base map from appearing', 
     }
   }
 });
+
+test('stalled settlement artwork recovers without moving the map', {skip:!executablePath||!playwright,timeout:25000}, async t=>{
+  const {chromium}=require(playwright);
+  const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  for(const [suffix,center,cls] of [
+    ['/kamenka/overview.webp',[350,1050],'kamenka-terrain'],
+    ['/chernolessk/damage-01-overview.webp',[370,418],'chernolessk-damage']
+  ]){
+    const page=await browser.newPage({viewport:{width:360,height:800},hasTouch:true});
+    await page.clock.install();
+    const attempts=[];
+    let release,firstRequest;
+    const stalled=new Promise(resolve=>{release=resolve;});
+    const first=new Promise(resolve=>{firstRequest=resolve;});
+    await page.route('**/*',async r=>{
+      const url=new URL(r.request().url()),path=url.pathname;
+      if(url.origin!==app)return r.abort();
+      if(path.endsWith('/active-restored.webp'))return r.fulfill({status:503});
+      if(path.endsWith(suffix)){
+        attempts.push(url.href);
+        if(attempts.length===1){firstRequest();await stalled;return r.abort().catch(()=>{});}
+        return r.fulfill({body:png,contentType:'image/png'});
+      }
+      if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'});
+      if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
+      const file=path.endsWith('/')?path+'index.html':path;
+      try{return r.fulfill({body:await readFile(join(__dirname,'..',file)),contentType:types[extname(file)]})}
+      catch{return r.fulfill({status:404})}
+    });
+    try{
+      await page.goto(app+'/map/',{waitUntil:'domcontentloaded'});
+      const frame=page.frameLocator('#app');
+      const base=frame.locator('#map .map-base-overview');
+      await base.waitFor();
+      const inside=page.frames().find(f=>f.url().includes('app.html'));
+      await inside.evaluate(center=>map.setView(center,.5,{animate:false}),center);
+      await first;
+      const overlay=frame.locator('#map img.'+cls+'[src*="'+suffix+'"]');
+      assert.equal(await overlay.count(),0);
+      await page.clock.fastForward(45500);
+      assert.equal(attempts.length,1,'honor the retry delay');
+      await page.clock.fastForward(5500);
+      await overlay.waitFor({timeout:3500});
+      assert.equal(await base.evaluate(img=>img.style.opacity),'1');
+      assert.equal(await overlay.evaluate(img=>img.naturalWidth),1);
+      assert.equal(attempts.length,2);
+      assert.match(attempts[1],/[?&]retry=/);
+    }finally{
+      release();
+      await page.close();
+    }
+  }
+});
