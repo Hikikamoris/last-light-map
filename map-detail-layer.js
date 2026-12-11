@@ -97,7 +97,7 @@
   var attached = new WeakMap();
   var COLUMNS = 8, ROWS = 5, MIN_ZOOM = 2, CACHE_SIZE = 12, MAX_REQUESTS = 4;
   var TILE_CORE_WIDTH = 1280, TILE_CORE_HEIGHT = 1144;
-  var DETAIL_REQUEST_TIMEOUT = 45000;
+  var IMAGE_REQUEST_TIMEOUT = 45000;
   var PANE = "mapDetailTiles";
 
   function attach(map) {
@@ -217,7 +217,7 @@
       inflight++;
       photo.decoding = "async";
       var settled = false;
-      var timeout = setTimeout(cancel, DETAIL_REQUEST_TIMEOUT);
+      var timeout = setTimeout(cancel, IMAGE_REQUEST_TIMEOUT);
       record.cancelLoad = cancel;
       function cancel() { finish(false, true); }
       function finish(ok, abort) {
@@ -359,6 +359,7 @@
     pane.style.pointerEvents = "none";
     let disposed = false;
     const retryTimers = new Set();
+    const pendingLoads = new Set();
     const tiles = artwork.map(({ bounds, urls }) => ({
       bounds,
       versions: urls.map(url => ({ url, loading: false, photo: null, retryAt: 0, failures: 0 })),
@@ -372,8 +373,17 @@
       photo.decoding = "async";
       photo.fetchPriority = "low";
       version.loading = true;
-      function finish(ok) {
+      let settled = false;
+      const cancel = () => finish(false, true);
+      const timeout = setTimeout(cancel, IMAGE_REQUEST_TIMEOUT);
+      pendingLoads.add(cancel);
+      function finish(ok, abort) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        pendingLoads.delete(cancel);
         photo.onload = photo.onerror = null;
+        if (abort) photo.removeAttribute("src");
         version.loading = false;
         if (disposed) return;
         if (ok) {
@@ -422,6 +432,7 @@
       disposed = true;
       retryTimers.forEach(timer => clearTimeout(timer));
       retryTimers.clear();
+      pendingLoads.forEach(cancel => cancel());
     });
 
     return function refreshArtwork(view) {
