@@ -9,6 +9,7 @@
   var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=20261208-fast-map1",script&&script.src||document.baseURI).href;
   var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
   var ORIGINAL_ZOOM=.75;
+  var OVERVIEW_FALLBACK_DELAY=15000;
 
   function notifyTerrainChanged(map) {
     map.fire("ll:terrain-change");
@@ -20,7 +21,10 @@
     var overview=window.L.imageOverlay(overviewUrl,bounds,{opacity:0,className:"map-base-overview",alt:"Обзор карты"});
     var baseState={overview:overview, overviewReady:false, fullReady:false};
     var full=null,fallback=false,retryAt=0,stopped=false;
-    var retryTimer=null,autoRetryUsed=false,failures=0;
+    var overviewTimer=null,retryTimer=null,autoRetryUsed=false,failures=0;
+    function clearOverviewTimer(){
+      if(overviewTimer!==null){clearTimeout(overviewTimer);overviewTimer=null;}
+    }
     function clearBaseRetry(){
       if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
     }
@@ -55,17 +59,37 @@
       layer.addTo(map);
     }
     function online(){clearBaseRetry();autoRetryUsed=false;retryAt=0;refresh();}
-    overview.once("load",function(){if(stopped)return;overview.setOpacity(1);baseState.overviewReady=true;refresh();notifyTerrainChanged(map);});
-    overview.once("error",function(){if(stopped)return;map.removeLayer(overview);fallback=true;refresh();});
+    overview.once("load",function(){
+      clearOverviewTimer();
+      if(stopped||baseState.fullReady)return;
+      overview.setOpacity(1);
+      baseState.overviewReady=true;
+      fallback=false;
+      refresh();
+      notifyTerrainChanged(map);
+    });
+    overview.once("error",function(){
+      clearOverviewTimer();
+      if(stopped||baseState.fullReady)return;
+      map.removeLayer(overview);
+      fallback=true;
+      refresh();
+    });
     map.on("zoomend resize",refresh);
     window.addEventListener("online",online);
     map.once("unload",function(){
-      stopped=true;clearBaseRetry();
+      stopped=true;clearOverviewTimer();clearBaseRetry();
       map.off("zoomend resize",refresh);
       window.removeEventListener("online",online);
       originals.delete(map);
     });
     originals.set(map,baseState);
+    // Keep the overview eligible to paint if it arrives before the full raster.
+    overviewTimer=setTimeout(function(){
+      overviewTimer=null;
+      fallback=true;
+      refresh();
+    },OVERVIEW_FALLBACK_DELAY);
     overview.addTo(map);
     return overview;
   }

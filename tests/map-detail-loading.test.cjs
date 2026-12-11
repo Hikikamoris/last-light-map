@@ -279,3 +279,32 @@ test('the base image does not spin on errors or retry an invisible or zoomed-out
   assert.equal(f.attempts.length,4);
   assert.equal(f.timers.size,0);
 });
+
+test('pending overview falls back at low zoom, late overview cannot replace full imagery',()=>{
+  const h=baseFixture();
+  h.zoom(0);
+  h.tick(14999);
+  assert.equal(h.attempts.length,1);
+  h.tick(1);
+  assert.equal(h.attempts.length,2);
+  h.attempts[1].fire('load');
+  h.overview.fire('load');
+  assert.equal(h.level(),1);
+  assert.equal(h.layers.has(h.overview),false);
+  assert.equal(h.overview.opacity,0);
+});
+
+test('quick overview clears the fallback timer, and unloading clears a pending fallback',()=>{
+  const quick=baseFixture();
+  quick.zoom(0);
+  quick.overview.fire('load');
+  assert.equal(quick.timers.size,0);
+  quick.tick(20000);
+  assert.equal(quick.attempts.length,1);
+  const stopped=baseFixture();
+  assert.equal(stopped.timers.size,1);
+  stopped.unload();
+  assert.equal(stopped.timers.size,0);
+  stopped.tick(20000);
+  assert.equal(stopped.attempts.length,1);
+});
