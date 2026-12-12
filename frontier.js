@@ -7,7 +7,7 @@
   const views = new Map();
   let published = new Map();
   let unsubscribe;
-  let formSnapshot;
+  let formSnapshot, renderAudience, audienceWrite;
   let picked;
   let saving = false;
   let reconError = '';
@@ -318,6 +318,7 @@
   panel.addEventListener('input',e=>{if(e.target.matches('[data-title],[data-description]'))rememberMarkerDraft();});
   function clearForm(){
     formSnapshot=null;
+    renderAudience=null;
     picked=null;
     delete panel.dataset.id;
     delete panel.dataset.draftOwner;
@@ -325,7 +326,7 @@
   }
   panel.addEventListener('close',()=>{if(!panel.open)clearForm();});
   function close(){if(!saving&&panel.open)panel.close();}
-  function note(message){const out=panel.querySelector('[role=status]');if(out)out.textContent=message;}
+  function note(message){const out=panel.querySelector('[data-recon-note]');if(out)out.textContent=message;}
   function showActivation() {
     const retry=panel.querySelector('[data-retry-activation]');
     if(!retry)return;
@@ -338,12 +339,13 @@
     picked=draft?{...draft.point}:ll?{x:Math.min(s.west+159.99,Math.max(s.west+.01,ll.lng)),y:Math.min(s.top+142.99,Math.max(s.top+.01,715-ll.lat))}:null;
     const data=published.get(id);
     formSnapshot=data?JSON.parse(JSON.stringify(data)):null;
+    renderAudience=null;
     panel.dataset.id=id;panel.dataset.draftOwner=owner;
     const body=panel.querySelector('.ds-dialog-body');
     body.innerHTML='<label class="ds-field">Сектор<select data-sector>'+Array.from(sectors.values(),v=>'<option value="'+v.id+'" '+(v.id===id?'selected':'')+'>'+v.label+'</option>').join('')+'</select></label>'+
       (data?'<h3>Кому открыть сектор</h3><p class="ds-caption">Выбор игрока сохраняется сразу.</p><div class="recon-players"></div><h3>Метки разведки</h3><div class="recon-pins"></div><button type="button" data-review-markers hidden>Показать изменения</button>'+
         (picked?'<label class="ds-field">Название метки<input data-title maxlength="100"></label><label class="ds-field">Описание<textarea data-description maxlength="900"></textarea></label><button type="button" data-add>Поставить метку здесь</button> <button type="button" data-discard-marker-draft>Очистить черновик</button>':'<p class="ds-caption">Нажмите на место в этом секторе на карте, чтобы поставить метку.</p>'):
-        '')+'<p role="status" aria-live="polite"></p>'+
+        '')+'<p data-recon-note role="status" aria-live="polite"></p>'+
       (data?'':'<button type="button" data-retry-activation hidden>Повторить подключение</button>');
     if(!data){showActivation();return;}
     if(draft){
@@ -353,30 +355,40 @@
     }
     const players=panel.querySelector('.recon-players');
     const current=()=>panel.open&&panel.dataset.id===id&&players.isConnected&&owner===syncDraftOwner();
+    let rows;
+    renderAudience=()=>{
+      if(!rows||!current())return;
+      const activeElement=document.activeElement;
+      const focusedUid=players.contains(activeElement)?activeElement.dataset.uid:null;
+      const readers=formSnapshot.visibleTo;
+      const directory=new Map(rows.filter(u=>u.role==='player'&&u.id).map(u=>[
+        u.id,{name:String(u.displayName||'Игрок'),active:u.status==='active',registered:true}
+      ]));
+      const counts=new Map();
+      for(const player of directory.values())counts.set(player.name,(counts.get(player.name)||0)+1);
+      for(const uid of readers){
+        if(!directory.has(uid))directory.set(uid,{name:'Ранее открытый доступ · '+uid.slice(-6),active:false});
+      }
+      const entries=[...directory].sort((a,b)=>Number(b[1].active)-Number(a[1].active)||a[1].name.localeCompare(b[1].name,'ru'));
+      players.innerHTML=entries.map(([uid,player])=>{
+        const granted=readers.includes(uid);
+        const name=player.name+(counts.get(player.name)>1?' ('+uid.slice(-6)+')':'');
+        return '<label><input type="checkbox" data-uid="'+esc(uid)+'" '+(granted?'checked':'')+
+          (!player.active&&!granted?' disabled':'')+'> '+esc(name)+(player.active||
+            !player.registered?'':' · наблюдатель')+'</label>';
+      }).join('')||'Пока нет зарегистрированных игроков.';
+      if(entries.some(([,player])=>!player.active&&player.registered)){
+        players.insertAdjacentHTML('beforeend','<p class="ds-caption">Наблюдатели не видят разведданные. Сначала назначьте отряд в окне мастера.</p>');
+      }
+      if(focusedUid)Array.from(players.querySelectorAll('[data-uid]')).find(el=>el.dataset.uid===focusedUid)?.focus({preventScroll:true});
+    };
     async function loadPlayers(){
       players.textContent='Загружаем игроков…';
       try{
-        const rows=await LLAuth.listMapPreviewPlayers();
+        const result=await LLAuth.listMapPreviewPlayers();
         if(!current())return;
-        const directory=new Map(rows.filter(u=>u.role==='player'&&u.id).map(u=>[
-          u.id,{name:String(u.displayName||'Игрок'),active:u.status==='active',registered:true}
-        ]));
-        const counts=new Map();
-        for(const player of directory.values())counts.set(player.name,(counts.get(player.name)||0)+1);
-        for(const uid of data.visibleTo){
-          if(!directory.has(uid))directory.set(uid,{name:'Ранее открытый доступ · '+uid.slice(-6),active:false});
-        }
-        const entries=[...directory].sort((a,b)=>Number(b[1].active)-Number(a[1].active)||a[1].name.localeCompare(b[1].name,'ru'));
-        players.innerHTML=entries.map(([uid,player])=>{
-          const granted=data.visibleTo.includes(uid);
-          const name=player.name+(counts.get(player.name)>1?' ('+uid.slice(-6)+')':'');
-          return '<label><input type="checkbox" data-uid="'+esc(uid)+'" '+(granted?'checked':'')+
-            (!player.active?' data-inactive-recipient'+(granted?'':' disabled'):'')+'> '+esc(name)+(player.active||
-              !player.registered?'':' · наблюдатель')+'</label>';
-        }).join('')||'Пока нет зарегистрированных игроков.';
-        if(entries.some(([,player])=>!player.active&&player.registered)){
-          players.insertAdjacentHTML('beforeend','<p class="ds-caption">Наблюдатели не видят разведданные. Сначала назначьте отряд в окне мастера.</p>');
-        }
+        rows=result;
+        renderAudience();
       }catch(error){
         if(!current())return;
         players.innerHTML='<p role="status">Не удалось загрузить список игроков.</p><button type="button">Повторить загрузку списка</button>';
@@ -403,22 +415,50 @@
     catch(e){if(form.isConnected){if(/Метки изменились в другом окне/.test(e.message||''))flagMarkerReview();else note(e.message||'Не удалось сохранить разведданные.');}}
     finally{saving=false;form.inert=false;}
   }
+  function audienceKey(readers){return JSON.stringify([...readers].sort());}
+  function syncAudience(latest){
+    if(!latest||!formSnapshot)return false;
+    const readers=latest.visibleTo;
+    const key=audienceKey(readers);
+    if(audienceWrite){
+      if(key!==audienceWrite.key){
+        audienceWrite.key=key;
+        audienceWrite.latest=readers;
+      }
+      return false;
+    }
+    if(key===audienceKey(formSnapshot.visibleTo))return false;
+    formSnapshot.visibleTo=[...readers];
+    renderAudience?.();
+    return true;
+  }
   async function saveAudience(){
     if(saving||!isMaster()||!formSnapshot)return;
-    const form=panel.querySelector('form'),id=panel.dataset.id;
+    const form=panel.querySelector('form'),id=panel.dataset.id,owner=panel.dataset.draftOwner;
     const before=[...formSnapshot.visibleTo];
     const selected=Array.from(panel.querySelectorAll('[data-uid]:checked'),el=>el.dataset.uid);
-    if(JSON.stringify([...selected].sort())===JSON.stringify([...before].sort()))return;
+    const key=audienceKey(before);
+    if(audienceKey(selected)===key)return;
+    const write=audienceWrite={key,latest:null};
+    const current=()=>panel.open&&form.isConnected&&panel.dataset.id===id&&owner===syncDraftOwner();
     saving=true;form.inert=true;note('Сохраняем доступ…');
     try{
       await LLRecon.setAudience(id,selected,before);
-      formSnapshot.visibleTo=selected;
-      form.querySelectorAll('[data-inactive-recipient]').forEach(input=>{input.disabled=!input.checked;});
-      note('Доступ сохранён. У выбранных игроков сектор откроется автоматически.');
+      if(!current())return;
+      const readers=write.latest??selected;
+      formSnapshot.visibleTo=[...readers];
+      form.inert=false;
+      renderAudience?.();
+      note(audienceKey(readers)===audienceKey(selected)?'Доступ сохранён. У выбранных игроков сектор откроется автоматически.':'Показан актуальный список доступа.');
     }catch(error){
-      panel.querySelectorAll('[data-uid]').forEach(input=>{input.checked=before.includes(input.dataset.uid)});
-      note(error.message||'Не удалось сохранить доступ. Попробуйте ещё раз.');
-    }finally{saving=false;form.inert=false;}
+      if(!current())return;
+      formSnapshot.visibleTo=[...(write.latest??before)];
+      form.inert=false;
+      renderAudience?.();
+      const message=error.message||'Не удалось сохранить доступ. Попробуйте ещё раз.';
+      note(write.latest&&message.startsWith('Другой мастер уже изменил доступ.')?
+        'Доступ изменился в другой вкладке. Список обновлён, повторите выбор.':message);
+    }finally{audienceWrite=null;saving=false;form.inert=false;}
   }
   panel.addEventListener('change',e=>{
     if(saving||panel.dataset.draftOwner!==syncDraftOwner())return;
@@ -481,7 +521,10 @@
       if(panel.open&&!saving&&!formSnapshot&&latest) {
         const point=picked && {lng:picked.x,lat:715-picked.y};
         pick(panel.dataset.id,point);
-      }else if(panel.open&&!saving&&formSnapshot&&markersChanged(formSnapshot,latest))flagMarkerReview();
+      }else if(panel.open&&formSnapshot&&latest){
+        if(syncAudience(latest)&&!saving&&!markersChanged(formSnapshot,latest))note('Доступ обновился в другой вкладке.');
+        if(!saving&&markersChanged(formSnapshot,latest))flagMarkerReview();
+      }
     },e=>{
       const message=e.message||String(e);
       if(reconError!==message&&!isMaster())toast(message,'error');
