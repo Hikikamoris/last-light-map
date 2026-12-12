@@ -352,16 +352,38 @@
       note('Восстановлен черновик метки для прежней точки этого сектора.');
     }
     const players=panel.querySelector('.recon-players');
-    players.textContent='Загружаем игроков…';
-    function list(rows){
-      if(panel.dataset.id!==id||!players.isConnected)return;
-      const directory=new Map(rows.filter(u=>u.status==='active'&&u.role==='player').map(u=>[u.uid||u.id,u.displayName||'Игрок']));
-      for(const uid of data.visibleTo){
-        if(!directory.has(uid))directory.set(uid,'Ранее открытый доступ · '+uid.slice(-6));
+    const current=()=>panel.open&&panel.dataset.id===id&&players.isConnected&&owner===syncDraftOwner();
+    async function loadPlayers(){
+      players.textContent='Загружаем игроков…';
+      try{
+        const rows=await LLAuth.listMapPreviewPlayers();
+        if(!current())return;
+        const directory=new Map(rows.filter(u=>u.role==='player'&&u.id).map(u=>[
+          u.id,{name:String(u.displayName||'Игрок'),active:u.status==='active',registered:true}
+        ]));
+        const counts=new Map();
+        for(const player of directory.values())counts.set(player.name,(counts.get(player.name)||0)+1);
+        for(const uid of data.visibleTo){
+          if(!directory.has(uid))directory.set(uid,{name:'Ранее открытый доступ · '+uid.slice(-6),active:false});
+        }
+        const entries=[...directory].sort((a,b)=>Number(b[1].active)-Number(a[1].active)||a[1].name.localeCompare(b[1].name,'ru'));
+        players.innerHTML=entries.map(([uid,player])=>{
+          const granted=data.visibleTo.includes(uid);
+          const name=player.name+(counts.get(player.name)>1?' ('+uid.slice(-6)+')':'');
+          return '<label><input type="checkbox" data-uid="'+esc(uid)+'" '+(granted?'checked':'')+
+            (!player.active?' data-inactive-recipient'+(granted?'':' disabled'):'')+'> '+esc(name)+(player.active||
+              !player.registered?'':' · наблюдатель')+'</label>';
+        }).join('')||'Пока нет зарегистрированных игроков.';
+        if(entries.some(([,player])=>!player.active&&player.registered)){
+          players.insertAdjacentHTML('beforeend','<p class="ds-caption">Наблюдатели не видят разведданные. Сначала назначьте отряд в окне мастера.</p>');
+        }
+      }catch(error){
+        if(!current())return;
+        players.innerHTML='<p role="status">Не удалось загрузить список игроков.</p><button type="button">Повторить загрузку списка</button>';
+        players.querySelector('button').onclick=()=>{if(current())void loadPlayers();};
       }
-      players.innerHTML=Array.from(directory,([uid,name])=>'<label><input type="checkbox" data-uid="'+esc(uid)+'" '+(data.visibleTo.includes(uid)?'checked':'')+'> '+esc(name)+'</label>').join('')||'Пока нет активных игроков.';
     }
-    LLAuth.listUsers().then(list).catch(e=>{if(players.isConnected)players.textContent=e.message;});
+    void loadPlayers();
     panel.querySelector('.recon-pins').innerHTML=(data.markers||[]).map((m,i)=>'<div><span>'+esc(m.title)+'</span><button type="button" data-remove="'+i+'">Убрать</button></div>').join('')||'Меток пока нет.';
   }
   function open(sector,ll){
@@ -391,6 +413,7 @@
     try{
       await LLRecon.setAudience(id,selected,before);
       formSnapshot.visibleTo=selected;
+      form.querySelectorAll('[data-inactive-recipient]').forEach(input=>{input.disabled=!input.checked;});
       note('Доступ сохранён. У выбранных игроков сектор откроется автоматически.');
     }catch(error){
       panel.querySelectorAll('[data-uid]').forEach(input=>{input.checked=before.includes(input.dataset.uid)});
