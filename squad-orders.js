@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var selectedUid = "", watchedUid = "", stopOrders = null, rows = [], generation = 0, orderFilter = "all";
-  var users = [], aliases = new Map(), directoryLoaded = false, directoryLoading = false, directoryOwner = "";
+  var users = [], aliases = new Map(), directoryLoaded = false, directoryRequest = null, directoryError = "", directoryOwner = "";
   var accountUid = LLAuthState.user && LLAuthState.user.uid || "";
 
   var orderLoad = "idle", orderError = "";
@@ -118,18 +118,35 @@
     });
     return Array.from(map.values()).sort(function (a,b) { return a.name.localeCompare(b.name, "ru"); });
   }
-  function loadDirectory() {
-    if (directoryLoading || directoryLoaded) return;
-    directoryLoading = true;
-    var owner = LLAuthState.user && LLAuthState.user.uid;
-    Promise.all([window.LLAuth.listUsers(), window.LLAuth.listMasterNotes().catch(function () { return []; })]).then(function (result) {
-      if (!isMaster() || !LLAuthState.user || LLAuthState.user.uid !== owner) return;
+  function resetDirectory(owner) {
+    directoryOwner = owner;
+    directoryRequest = null;
+    directoryLoaded = false;
+    directoryError = "";
+    users = []; aliases.clear();
+  }
+  async function loadDirectory() {
+    if (directoryRequest || directoryLoaded || directoryError) return;
+    var request = { owner: directoryOwner };
+    directoryRequest = request;
+    function current() {
+      return directoryRequest === request && isMaster() && LLAuthState.user?.uid === request.owner;
+    }
+    try {
+      var result = await Promise.all([window.LLAuth.listUsers(), window.LLAuth.listMasterNotes().catch(function () { return []; })]);
+      if (!current()) return;
       users = result[0]; aliases = new Map(result[1].map(function (note) { return [note.uid, note.alias]; }));
       directoryLoaded = true;
-      if (location.hash === "#admin" && at === "Вердикты") renderMaster();
-    }).catch(function (error) {
-      var box = document.getElementById("master-order-directory-note"); if (box) box.textContent = error.message || "Не удалось загрузить игроков.";
-    }).finally(function () { directoryLoading = false; });
+    } catch (error) {
+      if (!current()) return;
+      directoryError = error?.message || "Не удалось загрузить игроков.";
+    } finally {
+      if (directoryRequest === request) {
+        var redraw = current() && location.hash === "#admin" && at === "Вердикты";
+        directoryRequest = null;
+        if (redraw) renderMaster();
+      }
+    }
   }
   function drawMasterList() {
     var box = document.getElementById("master-order-list"); if (!box || drawLoadState(box)) return;
@@ -138,18 +155,28 @@
   function renderMaster() {
     var box = document.getElementById("cloud-verdicts"); if (!box || !isMaster()) return;
     var owner = LLAuthState.user.uid;
-    if (directoryOwner !== owner) { directoryOwner=owner; directoryLoaded=false; users=[]; aliases.clear(); }
-    loadDirectory();
+    if (directoryOwner !== owner) resetDirectory(owner);
     var players = groups();
     if (!players.some(function (group) { return group.uid === selectedUid; })) selectedUid = players.length ? players[0].uid : "";
-    box.innerHTML = '<div class="master-orders"><aside class="order-player-list"><h3>Игроки и отряды</h3><p id="master-order-directory-note">'+(directoryLoaded?"":"Загружаю игроков…")+'</p>'+
+    box.innerHTML = '<div class="master-orders"><aside class="order-player-list"><h3>Игроки и отряды</h3><p id="master-order-directory-note" role="status">'+(directoryError?esc(directoryError):directoryLoaded?"":"Загружаю игроков…")+'</p>' +
+      (directoryError?'<button type="button" data-orders-directory-retry>Повторить загрузку списка</button>':'')+
       players.map(function (group) { return '<button type="button" data-orders-player="'+esc(group.uid)+'" class="'+(group.uid===selectedUid?"on":"")+'"><b>'+esc(group.name)+'</b><span>'+esc(group.squad)+'</span>'+
         (group.email?'<small>'+esc(group.email)+'</small>':"")+'</button>'; }).join("")+'</aside><section><div id="master-order-list"></div></section></div>';
     box.querySelectorAll("[data-orders-player]").forEach(function (button) {
       button.onclick=function(){selectedUid=button.dataset.ordersPlayer;renderMaster();};
     });
+    var retry = box.querySelector("[data-orders-directory-retry]");
+    if (retry) retry.onclick = function () {
+      if (!isMaster() || LLAuthState.user?.uid !== owner || !directoryError) return;
+      directoryError = "";
+      renderMaster();
+    };
     if (selectedUid) { watch(selectedUid); drawMasterList(); }
-    else { stop(); box.querySelector("#master-order-list").textContent="Игроков с отрядами пока нет."; }
+    else {
+      stop();
+      box.querySelector("#master-order-list").textContent = directoryLoaded ? "Игроков пока нет." : "";
+    }
+    loadDirectory();
   }
   document.addEventListener("click", async function (event) {
     var edit = event.target.closest("[data-squad-order-edit]"), remove = event.target.closest("[data-squad-order-delete]");
@@ -174,7 +201,7 @@
   window.addEventListener("ll:auth-state",function(){
     var uid=LLAuthState.user&&LLAuthState.user.uid||"";
     if(uid!==accountUid){
-      accountUid=uid;stop();users=[];directoryLoaded=false;directoryLoading=false;selectedUid="";
+      accountUid=uid;stop();resetDirectory(uid);selectedUid="";
       if(uid)refreshContext();
     }
   });
