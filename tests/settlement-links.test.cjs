@@ -19,10 +19,12 @@ const checkSettlementLinks = async function test(source, scenario){
  const window={LLAuth:{async updateSquadDossier(id,patch,expected){
    assert(id===world.squads[0].id,"wrong squad");
    assert(JSON.stringify(expected.dossier)===JSON.stringify(world.squads[0].dossier),"optimistic check lost");
+   if(rejectNextSave){rejectNextSave=false;throw Error("Связь прервалась");}
    return JSON.parse(JSON.stringify({...world.squads[0],...patch,statsRevision:world.squads[0].statsRevision+1}));
  }}};
  const dossier={squad:()=>world.squads[0]};
  let generated=0;
+ let rejectNextSave=scenario==='retry';
  const names=["esc","document","window","isMaster","worldSyncReady","worldCloudExists","LLAuth","D","save","rState","toast","crypto","LLSquadDossier","confirm"];
  new Function(...names,source)(String,document,window,()=>true,true,true,window.LLAuth,world,()=>{},()=>{},()=>{},{randomUUID:()=>`test-${++generated}`},dossier,()=>true);
  const app=window.LLDevelopment;
@@ -30,9 +32,15 @@ const checkSettlementLinks = async function test(source, scenario){
    forms["[data-dev-fields]"]=rows({name});forms["[data-settlement-economy]"]=rows({});
    await documentEvents.click({target:{closest:()=>({hasAttribute:()=>false,dataset:{dev:"settlement",index:String(index)}})}});
    await dialogEvents.submit({preventDefault(){}});
+   if(scenario==='retry'&&index===1&&generated===1){
+     equal(errors.textContent,"Связь прервалась");
+     equal(world.squads[0].dossier.resources[0].settlementId,legacyId);
+     errors.textContent="";
+     await dialogEvents.submit({preventDefault(){}});
+   }
    assert(!errors.textContent,errors.textContent);
  }
- if(scenario){
+ if(scenario==='rename'||scenario==='delete'){
    const initial=world.squads[0].dossier;
    initial.settlements.unshift({id:'st_fort',name:'Старый форт'});
    initial.buildings.push({name:'Ферма',settlementId:'st_fort',location:'Старый форт',food:4}, {name:'Чужая ферма',settlementId:'st_other',location:'Старый форт'});
@@ -58,7 +66,7 @@ const checkSettlementLinks = async function test(source, scenario){
  assert(app.settlements(world.squads[0]).some(p=>p.id===legacyId),"fixture missing inferred settlement");
  await edit(1,"Новый форт");
  let squad=world.squads[0], d=squad.dossier, saved=d.settlements.find(p=>p.name==="Новый форт");
- assert(saved?.id==="st_test1"&&!saved.legacy,"permanent settlement missing");
+ assert(saved?.id===(scenario==='retry'?"st_test2":"st_test1")&&!saved.legacy,"permanent settlement missing");
  assert(d.buildings.slice(0,2).every(b=>app.buildingSettlement(b,app.settlements(squad))?.id===saved.id&&b.location==="Новый форт"),"buildings lost");
  assert(d.combatGroups[0].settlementId===saved.id,"group lost its settlement");
  assert(d.resources[0].settlementId===saved.id,"resource lost its settlement");
@@ -80,3 +88,7 @@ for (const [scenario, message] of [
     await checkSettlementLinks(readFileSync(join(__dirname, '..', 'squad-development.js'), 'utf8'), scenario);
   });
 }
+
+test("retrying a failed settlement save keeps buildings, groups and resources linked", async () => {
+  await checkSettlementLinks(readFileSync(join(__dirname, "..", "squad-development.js"), "utf8"), "retry");
+});
