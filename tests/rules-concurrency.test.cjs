@@ -104,3 +104,28 @@ test('a rules draft does not move onto an indistinguishable chapter',()=>{
   f.publish([section,section]);
   assert.equal(f.open().value,'Старый текст');
 });
+test('a same-index twin does not inherit the draft of a deleted identical chapter',()=>{
+  const section=['Экономика','Одинаковый текст'];
+  const f=rulesDraftEditor([section,section],0);
+  const draft=f.open();
+  draft.value='Черновик первого раздела';
+  draft.input();
+  f.publish([section]);
+  assert.equal(f.open().value,'Одинаковый текст');
+});
+test('a formerly unique chapter does not auto-resume its draft after an identical twin appears',()=>{
+  const section=['Экономика','Одинаковый текст'];
+  const f=rulesDraftEditor([section],0);
+  const draft=f.open();
+  draft.value='Мой черновик';
+  draft.input();
+  f.publish([section,section]);
+  assert.equal(f.open().value,'Одинаковый текст');
+});
+test('an intentionally empty rules draft stays empty when reopened',()=>{
+  const f=rulesDraftEditor([['Экономика','Старый текст']],0);
+  const draft=f.open();
+  draft.value='';
+  draft.input();
+  assert.equal(f.open().value,'');
+});

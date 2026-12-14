@@ -95,15 +95,11 @@
   var index=ar,base=clone(RS),baseCloud=cloud,section=base[index],field=document.createElement('textarea');
   if(!section)return;
   var savedDrafts=drafts(uid),sectionUnique=base.filter(function(row){return same(row,section)}).length===1;
-  var record=savedDrafts.find(function(r){return r.index===index&&same(r.section,section)});
-  // Section indices can change when a different chapter is deleted. Resume
-  // only an exact, unambiguous draft; changed chapters still need review.
-  if(!record&&sectionUnique){
-   var matches=savedDrafts.filter(function(r){return same(r.section,section)});
-   if(matches.length===1&&matches[0].sectionUnique===true)record=matches[0];
-  }
+  // An unchanged index cannot tell apart identical sections if a twin was added or removed.
+  var matches=sectionUnique?savedDrafts.filter(function(r){return same(r.section,section)}):[];
+  var record=matches.length===1&&matches[0].sectionUnique===true?matches[0]:null;
   var id=record?.id||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
-  field.value=record?.value||section[1];field.dataset.publicRules='1';
+  field.value=record ? record.value : section[1];field.dataset.publicRules='1';
   field.addEventListener('input',function(){
    if(owner()!==uid)return;
    var saved=writeDraft(uid,id,{id:id,index:index,section:section,sectionUnique:sectionUnique,value:field.value});
@@ -121,7 +117,7 @@
   },true,false))return;
   document.querySelector('#order-writing-dialog h2').textContent='Редактировать правила';
   document.querySelector('.order-title-label').firstChild.textContent='Название раздела';
-  document.querySelector('#order-writing-title').value=LLArticles.parse(record?.value)?.title??section[0];
+  document.querySelector('#order-writing-title').value=record ? (LLArticles.parse(record.value)?.title??'') : section[0];
   document.querySelector('[data-order-submit]').textContent='Сохранить раздел';
   document.querySelector('#order-writing-note').textContent=record?'Черновик восстановлен.':'Изменения увидят все игроки после сохранения.';
   var dialog=document.getElementById('order-writing-dialog');
