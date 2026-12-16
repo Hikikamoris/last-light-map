@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const columns = 'АБВГДЕЖЗИК';
-  const sectorAssetVersions = {'r-1c1':'v6', 'r5c5':'v5', 'r5c6':'v5'};
+  const updatedSeams = new Set(['east1','east2','east3','east4','west2','west3','west4']);
   const sectors = new Map();
   const views = new Map();
   let published = new Map();
@@ -178,8 +178,7 @@
     waiting.push(async () => {
       if (!current()) return;
       try {
-        const assetVersion=sectorAssetVersions[id]||'v4';
-        const response = await fetch('./assets/recon/'+assetVersion+'/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v7/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
@@ -258,8 +257,9 @@
         :side==='north'?L.latLngBounds([n===1?665:687.5,n*160],[715,(n+1)*160])
         :side==='west'?L.latLngBounds([715-(n+1)*143,0],[715-n*143,27.5])
         :L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
-      const seamVersion=side==='north'&&n===1?'seams-v6':'seams-v4';
-      addSeam(map,'./assets/recon/'+seamVersion+'/'+side+n+'.webp',bounds);
+      const seam=side+n;
+      const seamVersion=updatedSeams.has(seam)?'seams-v7':seam==='north1'?'seams-v6':'seams-v4';
+      addSeam(map,'./assets/recon/'+seamVersion+'/'+seam+'.webp',bounds);
     }
     views.set(map,view);map.whenReady(()=>{shadeFog(view);view.ready=true;render(view)});
     map.on('movestart',()=>{view.moving=true;});
