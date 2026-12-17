@@ -146,13 +146,18 @@
     const uid = !view.editor && window.LLMapPreview?.uid();
     return data && (!uid || (window.LLMapPreview.canSeeRecon?.() && data.visibleTo?.includes(uid))) ? data : null;
   }
+  function disposeImage(record) {
+    if (!record) return;
+    record.abort.abort();
+    if (record.overlay) record.overlay.remove();
+    if (record.url) URL.revokeObjectURL(record.url);
+  }
   function forgetImage(view,id) {
     const item = view.images.get(id);
     if (!item) return;
-    item.abort.abort();
-    if (item.overlay) item.overlay.remove();
-    if (item.url) URL.revokeObjectURL(item.url);
     view.images.delete(id);
+    disposeImage(item.pending);
+    disposeImage(item.shown);
   }
   let loads = 0;
   const waiting = [];
@@ -164,16 +169,28 @@
   }
   function loadImage(view, sector, fine) {
     const id = sector.id;
-    const item = view.images.get(id);
-    if (item && item.fine===fine) return;
-    forgetImage(view,id);
+    let item = view.images.get(id);
+    if (!item) {
+      item = {shown:null,pending:null};
+      view.images.set(id,item);
+    }
+    if (item.pending?.fine===fine) return;
+    const previousRequest = item.pending;
+    item.pending = null;
+    disposeImage(previousRequest);
+    if (item.shown?.fine===fine) return;
     const record = {fine,abort:new AbortController()};
-    view.images.set(id,record);
-    const current=()=>view.images.get(id)===record && visibleSector(view,id);
+    item.pending = record;
+    const current=()=>view.images.get(id)===item && item.pending===record && visibleSector(view,id);
     function loadFailed() {
       if (!current()) return;
-      forgetImage(view,id);
-      if (!view.reported) {view.reported=true;toast('Участок не загрузился. Переместите карту, чтобы повторить.','error');}
+      item.pending = null;
+      disposeImage(record);
+      if (!item.shown) view.images.delete(id);
+      if (!view.reported) {
+        view.reported=true;
+        toast(item.shown?'Не удалось обновить детализацию. Переместите карту, чтобы повторить.':'Участок не загрузился. Переместите карту, чтобы повторить.','error');
+      }
     }
     waiting.push(async () => {
       if (!current()) return;
@@ -185,7 +202,14 @@
         record.url=URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
         const overlay=L.imageOverlay(record.url,sector.bounds,{pane:'reconTerrain',className:'recon-terrain',interactive:false,opacity:0,alt:''});
         record.overlay=overlay;
-        overlay.once('load', () => {if (current()) overlay.setOpacity(1);});
+        overlay.once('load', () => {
+          if (!current()) return;
+          const previousImage = item.shown;
+          item.pending = null;
+          item.shown = record;
+          overlay.setOpacity(1);
+          disposeImage(previousImage);
+        });
         overlay.once('error', loadFailed);
         overlay.addTo(view.map);
       } catch(error) {
@@ -266,7 +290,11 @@
     map.on('moveend',()=>{view.moving=false;});
     map.on('moveend zoomend resize',()=>syncImages(view));
     drifting.add(view);
-    map.once('unload',()=>{drifting.delete(view);views.delete(map);});
+    map.once('unload',()=>{
+      for (const id of view.images.keys()) forgetImage(view,id);
+      drifting.delete(view);
+      views.delete(map);
+    });
     if(!editor){
       map.on('click', e=>{
         const sector=sectorAt(e.latlng.lng,715-e.latlng.lat);
