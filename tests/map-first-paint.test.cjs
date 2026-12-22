@@ -77,7 +77,7 @@ test('cold map opens with the light raster and keeps it until the original is re
   }
 });
 
-test('Kamenka repairs a failed artwork download without moving the map', {skip:!executablePath||!playwright,timeout:25000}, async t=>{
+test('Optional artwork repairs a failed artwork download without moving the map', {skip:!executablePath||!playwright,timeout:25000}, async t=>{
   const {chromium}=require(playwright);
   const browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage']});
   t.after(()=>browser.close());
@@ -105,6 +105,12 @@ test('Kamenka repairs a failed artwork download without moving the map', {skip:!
       const frame=page.frameLocator('#app');
       await frame.locator('#v-map.on #map .map-base-overview').waitFor();
       const inside=page.frames().find(f=>f.url().includes('app.html'));
+      // Exercise the optional artwork loader with a fixture now that towns are baked in.
+      await inside.evaluate(({center,suffix,cls})=>{
+        const bounds=L.latLngBounds(center, [center[0]+1,center[1]+1]);
+        const draw=LLMapDetail.createTerrainArtwork(map,'fixtureGround',cls,[{bounds,urls:[0,1,2].map(()=>'/assets/maps'+suffix+'?v=fixture')}],()=>draw(map.getBounds()));
+        map.on('moveend ll:terrain-change',()=>draw(map.getBounds()));
+      }, {center:[350,1050],suffix:'/kamenka/overview.webp',cls:'kamenka-terrain'});
       const first=page.waitForResponse(r=>r.status()===503&&r.url().includes('/kamenka/overview.webp'),{timeout:4000});
       await inside.evaluate(()=>map.setView([350,1050],.5,{animate:false}));
       await first;
@@ -306,6 +312,12 @@ test('stalled settlement artwork recovers without moving the map', {skip:!execut
       const base=frame.locator('#map .map-base-overview');
       await base.waitFor();
       const inside=page.frames().find(f=>f.url().includes('app.html'));
+      // Exercise the optional artwork loader with a fixture now that towns are baked in.
+      await inside.evaluate(({center,suffix,cls})=>{
+        const bounds=L.latLngBounds(center, [center[0]+1,center[1]+1]);
+        const draw=LLMapDetail.createTerrainArtwork(map,'fixtureGround',cls,[{bounds,urls:[0,1,2].map(()=>'/assets/maps'+suffix+'?v=fixture')}],()=>draw(map.getBounds()));
+        map.on('moveend ll:terrain-change',()=>draw(map.getBounds()));
+      }, {center,suffix,cls});
       await inside.evaluate(center=>map.setView(center,.5,{animate:false}),center);
       await first;
       const overlay=frame.locator('#map img.'+cls+'[src*="'+suffix+'"]');

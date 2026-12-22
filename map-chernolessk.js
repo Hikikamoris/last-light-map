@@ -3,22 +3,10 @@
   'use strict';
   if (!window.L) return;
 
-  const terrain = new URL('./assets/maps/chernolessk/', document.currentScript.src);
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   // Register the approved 1016×759 crop to the main 1280×715 map.
   // These are edge coordinates, fitted against the full terrain raster.
   const originX = 326.726, originY = 239.038, unit = .3536, mapHeight = 715;
-  const damage = [
-    [233, 278, 281, 328],
-    [636, 426, 678, 464],
-    [284, 543, 370, 605],
-    [736, 489, 780, 527],
-    [195, 148, 245, 182],
-    [490, 198, 528, 238],
-    [462, 454, 494, 484],
-    [537, 590, 567, 618],
-    [677, 427, 721, 459]
-  ];
   const sources = [
     { x:255.5, y:299.6, plume:1, heat:1, seed:9 },
     { x:756.7, y:508.8, plume:.77, heat:.69, seed:42 },
@@ -169,14 +157,7 @@
     air.style.zIndex = '416';
     air.style.pointerEvents = 'none';
 
-    const variants = ['-overview.webp?v=1', '-base.webp?v=1', '.webp?v=3-hd'];
-    const tiles = damage.map((rect, i) => ({
-      bounds: boundsOf(rect),
-      urls: variants.map(suffix => new URL('damage-' + String(i + 1).padStart(2, '0') + suffix, terrain).href)
-    }));
-    const refreshArtwork = window.LLMapDetail.createTerrainArtwork(
-      map, 'chernolesskGround', 'chernolessk-damage', tiles, scheduleRefresh
-    );
+    // Static damage is part of every raster level. Only smoke and fire animate.
     const plumes = sources.map(plumeSpec);
     const interval = matchMedia('(pointer: coarse)').matches ? 68 : 44;
     let visible = true, moving = false, zooming = false, disposed = false;
@@ -205,7 +186,6 @@
       if (moving || zooming || !canRender()) { stop(); return; }
       const view = map.getBounds();
       const quality = window.LLMapDetail.terrainLevelAt;
-      refreshArtwork(view);
       if (quality(map) >= 0) {
         active = plumes.filter(plume => view.intersects(plume.bounds));
       } else {

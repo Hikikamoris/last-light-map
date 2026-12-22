@@ -4,9 +4,9 @@
   var script = document.currentScript;
   var base = new URL("./assets/maps/detail/", script && script.src || document.baseURI);
   // Keep the asset cache valid when only this loader changes.
-  var version = "?v=20261122-map-seams1";
+  var version = "?v=atlas-v8-1";
   var originals = new WeakMap();
-  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=20261208-fast-map1",script&&script.src||document.baseURI).href;
+  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=atlas-v8-1",script&&script.src||document.baseURI).href;
   var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
   var ORIGINAL_ZOOM=.75;
   var OVERVIEW_FALLBACK_DELAY=15000;

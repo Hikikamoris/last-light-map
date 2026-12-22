@@ -2,7 +2,6 @@
 (function () {
   'use strict';
   const columns = 'АБВГДЕЖЗИК';
-  const updatedSeams = new Set(['east1','east2','east3','east4','west2','west3','west4']);
   const sectors = new Map();
   const views = new Map();
   let published = new Map();
@@ -195,7 +194,7 @@
     waiting.push(async () => {
       if (!current()) return;
       try {
-        const response = await fetch('./assets/recon/v7/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v8/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
@@ -247,44 +246,13 @@
   }
   // The main raster already covers these strips. Show each transition only
   // after its image is ready, so a failed overlay cannot mask it with a box.
-  function addSeam(map, url, bounds) {
-    let retryTimer, disposed = false;
-    function stop() { disposed = true; clearTimeout(retryTimer); }
-    function load(retried) {
-      const source = retried ? url + '?retry=' + Date.now() : url;
-      const overlay = L.imageOverlay(source,bounds,{pane:'reconSeams',interactive:false,opacity:0,alt:''});
-      overlay.once('load', () => {
-        if (disposed) return;
-        overlay.setOpacity(1);
-        map.off('unload',stop);
-      });
-      overlay.once('error', () => {
-        if (disposed) return;
-        overlay.remove();
-        if (retried) map.off('unload',stop);
-        else retryTimer = setTimeout(() => load(true),8000);
-      });
-      overlay.addTo(map);
-    }
-    map.once('unload',stop);
-    load(false);
-  }
   function attach(map,editor) {
     if(views.has(map)) return;
     const pane=map.createPane('reconTerrain');pane.style.zIndex=409;pane.style.pointerEvents='none';
-    const seamPane=map.createPane('reconSeams');seamPane.style.zIndex=411;seamPane.style.pointerEvents='none';
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
     const view={map,editor,images:new Map(),marks:L.layerGroup().addTo(map)};
     if(editor)view.sectorGrid=L.layerGroup().addTo(map);
-    for (const [side,n] of [...Array.from({length:8},(_,n)=>['north',n]),...Array.from({length:8},(_,n)=>['south',n]),...Array.from({length:5},(_,n)=>['west',n]),...Array.from({length:5},(_,n)=>['east',n])]) {
-      const bounds=side==='south'?L.latLngBounds([0,n*160],[27.5,(n+1)*160])
-        :side==='north'?L.latLngBounds([n===1?665:687.5,n*160],[715,(n+1)*160])
-        :side==='west'?L.latLngBounds([715-(n+1)*143,0],[715-n*143,27.5])
-        :L.latLngBounds([715-(n+1)*143,1252.5],[715-n*143,1280]);
-      const seam=side+n;
-      const seamVersion=updatedSeams.has(seam)?'seams-v7':seam==='north1'?'seams-v6':'seams-v4';
-      addSeam(map,'./assets/recon/'+seamVersion+'/'+seam+'.webp',bounds);
-    }
+    // The public raster now includes the approved edge artwork.
     views.set(map,view);map.whenReady(()=>{shadeFog(view);view.ready=true;render(view)});
     map.on('movestart',()=>{view.moving=true;});
     map.on('moveend',()=>{view.moving=false;});
