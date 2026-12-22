@@ -138,3 +138,13 @@ html,body{overflow-x:hidden;scrollbar-color:#625638 #141510;scrollbar-width:thin
   .einsp{max-height:min(38dvh,330px,max(0px,calc(100% - 130px)))}
  }
 }
+
+/* Let Leaflet own swipes and composite the map as a single moving pane. */
+@media (pointer:coarse) {
+ #map.leaflet-touch-drag.leaflet-touch-zoom,#emap.leaflet-touch-drag.leaflet-touch-zoom{touch-action:none}
+ #map .leaflet-map-pane,#emap .leaflet-map-pane{will-change:transform}
+ #map::before,#emap::before{animation:none;filter:none!important}
+ #map::after,#emap::after{mix-blend-mode:normal}
+ #map.map-moving::after,#emap.map-moving::after{animation-play-state:paused}
+ .fab button{backdrop-filter:none}
+}

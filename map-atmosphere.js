@@ -221,8 +221,20 @@
     function layoutChanged() { dirty = true; wake(); }
     // The pan pane carries the existing frame along with the map. No
     // viewport-sized compositing or mask rebuild is needed during a drag.
-    function moveStart() { moving = true; stop(); }
-    function moveEnd() { moving = false; layoutChanged(); }
+    // A series of short swipes should only rebuild the water mask once.
+    const touch = matchMedia('(pointer: coarse)').matches;
+    let resumeTimer;
+    function moveStart() {
+      clearTimeout(resumeTimer);
+      moving = true;
+      stop();
+    }
+    function resume() { moving = false; layoutChanged(); }
+    function moveEnd() {
+      clearTimeout(resumeTimer);
+      if (touch && moving && !zooming) resumeTimer = setTimeout(resume, 130);
+      else resume();
+    }
     function zoomStart() { zooming = true; stop(); clear(); }
     function zoomEnd() { zooming = false; layoutChanged(); }
     function addSector(layer) {
@@ -273,6 +285,7 @@
     document.addEventListener('visibilitychange', wake);
     map.once('unload', () => {
       disposed = true;
+      clearTimeout(resumeTimer);
       stop();
       observer.disconnect();
       reducedMotion.removeEventListener('change', motionChange);

@@ -163,6 +163,8 @@ test('the mobile map retries failed high-zoom details immediately when the brows
   await page.frameLocator('#app').locator('#map .leaflet-map-pane').waitFor({state:'attached'});
   const inside=page.frames().find(f=>f.url().includes('app.html'));
   await inside.waitForFunction(()=>document.querySelector('#map .map-base-overview')?.naturalWidth===1);
+  // The initial fitBounds can otherwise reset the test zoom during a retry.
+  await inside.waitForFunction(()=>window.mapViewInitialized && !map._animatingZoom);
   const failed=page.waitForResponse(r=>r.status()===503&&r.url().includes('/assets/maps/detail/'),{timeout:4000});
   await inside.evaluate(()=>map.setView([560,159],2,{animate:false}));
   await failed;
@@ -215,6 +217,8 @@ test('stalled raster requests do not block the rest of the detailed map', {skip:
     await firstFour;
     await inside.waitForFunction(()=>document.querySelector('#map .map-base-full')?.style.opacity==='1');
     assert.equal(tiles.length,4);
+    assert.match(await inside.locator('#map .map-base-full').getAttribute('src'),/active-mobile\.webp/);
+    assert.equal(await inside.evaluate(()=>getComputedStyle(map.getContainer()).touchAction),'none');
     await page.clock.fastForward(45500);
     await inside.waitForFunction(()=>document.querySelector('#map .map-detail-tile')?.naturalWidth===1,null,{timeout:3500});
     assert.ok(tiles.length>4);
@@ -240,7 +244,7 @@ test('a stalled first overview no longer prevents the base map from appearing', 
       const url=new URL(r.request().url()),path=url.pathname;
       if(url.origin!==app)return r.abort();
       if(path.endsWith('/active-overview-1920.webp'))await overview;
-      if(path.endsWith('/active-restored.webp')){fullRequests++;await full;}
+      if(path.endsWith('/active-mobile.webp')){fullRequests++;await full;}
       if(path.startsWith('/assets/')||path.endsWith('.ico'))return r.fulfill({body:png,contentType:'image/png'}).catch(()=>{});
       if(/firebase-(auth|config)\.js$/.test(path))return r.fulfill({body:'',contentType:'application/javascript'});
       const file=path.endsWith('/')?path+'index.html':path;
@@ -294,7 +298,7 @@ test('stalled settlement artwork recovers without moving the map', {skip:!execut
     await page.route('**/*',async r=>{
       const url=new URL(r.request().url()),path=url.pathname;
       if(url.origin!==app)return r.abort();
-      if(path.endsWith('/active-restored.webp'))return r.fulfill({status:503});
+      if(/active-(restored|mobile)\.webp$/.test(path))return r.fulfill({status:503});
       if(path.endsWith(suffix)){
         attempts.push(url.href);
         if(attempts.length===1){firstRequest();await stalled;return r.abort().catch(()=>{});}

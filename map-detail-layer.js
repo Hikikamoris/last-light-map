@@ -8,6 +8,9 @@
   var originals = new WeakMap();
   var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=atlas-v8-1",script&&script.src||document.baseURI).href;
   var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
+  // A phone only needs the full-resolution tiles near its viewport.
+  var phone = !!window.matchMedia && window.matchMedia("(pointer: coarse) and (max-width: 1000px)").matches;
+  var mobileUrl = new URL("./assets/maps/active-mobile.webp"+version,script&&script.src||document.baseURI).href;
   var ORIGINAL_ZOOM=.75;
   var OVERVIEW_FALLBACK_DELAY=15000;
 
@@ -33,7 +36,7 @@
       if(stopped||full||(!baseState.overviewReady&&!fallback)||(!fallback&&map.getZoom()<ORIGINAL_ZOOM)||Date.now()<retryAt||!el.clientWidth||!el.clientHeight)return;
       clearBaseRetry();
       // A retry can bypass a cached error without changing normal cache reuse.
-      var url=failures?originalUrl+"&retry="+Date.now()+"-"+failures:originalUrl;
+      var url=failures?originalUrl+"&retry="+Date.now()+"-"+failures:(phone?mobileUrl:originalUrl);
       var layer=window.L.imageOverlay(url,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
       full=layer;
       layer.once("load",function(){
@@ -95,7 +98,7 @@
   }
 
   var attached = new WeakMap();
-  var COLUMNS = 8, ROWS = 5, MIN_ZOOM = 2, CACHE_SIZE = 12, MAX_REQUESTS = 4;
+  var COLUMNS = 8, ROWS = 5, MIN_ZOOM = phone ? 1.75 : 2, CACHE_SIZE = phone ? 5 : 12, MAX_REQUESTS = 4;
   var TILE_CORE_WIDTH = 1280, TILE_CORE_HEIGHT = 1144;
   var IMAGE_REQUEST_TIMEOUT = 45000;
   var PANE = "mapDetailTiles";
@@ -296,7 +299,13 @@
         }
       }
       wanted = new Set(next.map(function (record) { return record.id; }));
-      records.forEach(function (record) { if (!wanted.has(record.id)) hide(record); });
+      // Keep recently viewed neighbours mounted during back-and-forth swipes.
+      // trimCache bounds their lifetime. Zooming out still removes every tile.
+      var buffered = phone && next.length ? map.getBounds().pad(.8) : null;
+      records.forEach(function (record) {
+        if (!wanted.has(record.id) && (!phone || !next.length || !record.overlay ||
+            !record.overlay.getBounds().intersects(buffered))) hide(record);
+      });
       next.sort(function (a, b) { return a.distance - b.distance; });
       next.forEach(show);
       queue = next.filter(function (record) { return record.state === "queued"; });
@@ -324,9 +333,15 @@
       refresh();
     }
 
+    function moving() { container.classList.add("map-moving"); }
+    function settled() { container.classList.remove("map-moving"); }
     function start() {
       if (disposed || started) return;
       started = true;
+      if (phone) {
+        map.on("movestart", moving);
+        map.on("moveend", settled);
+      }
       map.on("moveend zoomend resize", refresh);
       window.addEventListener("online", reconnect);
       document.addEventListener("visibilitychange", refresh);
@@ -342,6 +357,11 @@
       disposed = true;
       clearTimeout(retryTimer);
       if (sizeObserver) sizeObserver.disconnect();
+      if (phone) {
+        map.off("movestart", moving);
+        map.off("moveend", settled);
+        settled();
+      }
       map.off("load", start);
       map.off("moveend zoomend resize", refresh);
       map.off("unload", destroy);

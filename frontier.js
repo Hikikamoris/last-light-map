@@ -55,7 +55,7 @@
     driftX += driftVx;
     driftY += driftVy;
     for (const view of drifting) {
-      if (!view.ready || view.moving || !view.map.getContainer().offsetWidth) continue;
+      if (!view.ready || view.moving || view.mistOffscreen || !view.map.getContainer().offsetWidth) continue;
       view.fogPattern?.setAttribute('patternTransform','translate('+driftX.toFixed(2)+' '+driftY.toFixed(2)+')');
     }
   }
@@ -134,6 +134,7 @@
     }
     ctx.putImageData(data,0,0);
     view.fogMask.setAttribute('href',canvas.toDataURL());
+    view.closed = closed;
     view.fogAccess = access;
   }
   function sectorAt(x,y) {
@@ -219,7 +220,14 @@
   }
   function syncImages(view) {
     if (!view.ready) return;
-    const visible=view.map.getBounds().pad(0.06);
+    const viewport=view.map.getBounds();
+    // Only animate the pattern when a closed cell or its soft edge is in view.
+    // The mask itself stays in place even during a fast pan.
+    const margin=40;
+    const near=L.latLngBounds([viewport.getSouth()-margin,viewport.getWest()-margin],
+                              [viewport.getNorth()+margin,viewport.getEast()+margin]);
+    view.mistOffscreen=!view.closed?.some(sector=>near.intersects(sector.bounds));
+    const visible=viewport.pad(0.06);
     for(const sector of sectors.values()){
       if(visibleSector(view,sector.id) && visible.intersects(sector.bounds) && view.map.getContainer().offsetWidth)
         loadImage(view,sector,view.map.getZoom()>=1.5);
