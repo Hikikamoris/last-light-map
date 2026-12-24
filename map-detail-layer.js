@@ -36,7 +36,8 @@
       if(stopped||full||(!baseState.overviewReady&&!fallback)||(!fallback&&map.getZoom()<ORIGINAL_ZOOM)||Date.now()<retryAt||!el.clientWidth||!el.clientHeight)return;
       clearBaseRetry();
       // A retry can bypass a cached error without changing normal cache reuse.
-      var url=failures?originalUrl+"&retry="+Date.now()+"-"+failures:(phone?mobileUrl:originalUrl);
+      var selectedUrl=phone?mobileUrl:originalUrl;
+      var url=failures?selectedUrl+"&retry="+Date.now()+"-"+failures:selectedUrl;
       var layer=window.L.imageOverlay(url,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
       full=layer;
       layer.once("load",function(){

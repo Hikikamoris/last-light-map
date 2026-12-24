@@ -159,6 +159,7 @@
     disposeImage(item.pending);
     disposeImage(item.shown);
   }
+  const RECON_REQUEST_TIMEOUT = 45000;
   let loads = 0;
   const waiting = [];
   async function pump() {
@@ -194,6 +195,11 @@
     }
     waiting.push(async () => {
       if (!current()) return;
+      // A stalled request must release its slot for other visible sectors.
+      const timeout=setTimeout(() => {
+        if (current()) loadFailed();
+        else record.abort.abort();
+      }, RECON_REQUEST_TIMEOUT);
       try {
         const response = await fetch('./assets/recon/v8/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
@@ -214,6 +220,8 @@
         overlay.addTo(view.map);
       } catch(error) {
         loadFailed();
+      } finally {
+        clearTimeout(timeout);
       }
     });
     pump();
