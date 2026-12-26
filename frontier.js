@@ -32,7 +32,20 @@
   let driftX = 0, driftY = 0, driftVx = .17, driftVy = .06, driftFrame = 0, lastMistPaint = -Infinity;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   let pendingMistFrame = null;
-  function mistAllowed() { return !still.matches && !document.hidden; }
+  let mistPaused = false;
+  function mistAllowed() { return !mistPaused && !still.matches && !document.hidden; }
+  // Stop the RAF loop itself during swipes and over clear inland regions.
+  // The mask and the last visible texture remain mounted.
+  function syncMistTargets() {
+    mistPaused = true;
+    for (const view of drifting) {
+      if (view.ready && !view.moving && !view.mistOffscreen && view.map.getContainer().offsetWidth) {
+        mistPaused = false;
+        break;
+      }
+    }
+    syncMist();
+  }
   function syncMist() {
     if (mistAllowed()) {
       if (pendingMistFrame === null) pendingMistFrame = requestAnimationFrame(moveMist);
@@ -146,6 +159,19 @@
     const uid = !view.editor && window.LLMapPreview?.uid();
     return data && (!uid || (window.LLMapPreview.canSeeRecon?.() && data.visibleTo?.includes(uid))) ? data : null;
   }
+  // A grant can disappear while a request, a response body or a decryption
+  // is pending. Recheck the live view (including the GM's player preview) at
+  // every boundary. The v9 sector remains the fallback for all four quarters.
+  async function readZoomSector(view, id, q, signal) {
+    const current = () => !signal.aborted && visibleSector(view, id);
+    if (!current()) return null;
+    const response = await fetch('./assets/recon/v10/' + id + '.' + q + '.bin', {signal, priority:'low'});
+    if (!current() || !response.ok) return null;
+    const bytes = await response.arrayBuffer();
+    if (!current()) return null;
+    const image = await LLRecon.decrypt(id, bytes);
+    return current() ? image : null;
+  }
   function disposeImage(record) {
     if (!record) return;
     record.abort.abort();
@@ -201,7 +227,7 @@
         else record.abort.abort();
       }, RECON_REQUEST_TIMEOUT);
       try {
-        const response = await fetch('./assets/recon/v8/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v9/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;
@@ -235,6 +261,7 @@
     const near=L.latLngBounds([viewport.getSouth()-margin,viewport.getWest()-margin],
                               [viewport.getNorth()+margin,viewport.getEast()+margin]);
     view.mistOffscreen=!view.closed?.some(sector=>near.intersects(sector.bounds));
+    syncMistTargets();
     const visible=viewport.pad(0.06);
     for(const sector of sectors.values()){
       if(visibleSector(view,sector.id) && visible.intersects(sector.bounds) && view.map.getContainer().offsetWidth)
@@ -243,6 +270,7 @@
     }
   }
   function render(view) {
+    view.zoomTiles?.accessChanged();
     if (!view.ready) return;
     updateFog(view);
     view.sectorGrid?.clearLayers();
@@ -267,16 +295,25 @@
     const pane=map.createPane('reconTerrain');pane.style.zIndex=409;pane.style.pointerEvents='none';
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
     const view={map,editor,images:new Map(),marks:L.layerGroup().addTo(map)};
+    view.zoomTiles = window.LLMapDetail?.attachZoom?.(map,
+      id => !!visibleSector(view, id),
+      (id, q, signal) => readZoomSector(view, id, q, signal));
     if(editor)view.sectorGrid=L.layerGroup().addTo(map);
     // The public raster now includes the approved edge artwork.
     views.set(map,view);map.whenReady(()=>{shadeFog(view);view.ready=true;render(view)});
-    map.on('movestart',()=>{view.moving=true;});
+    map.on('movestart',()=>{view.moving=true;syncMistTargets();});
     map.on('moveend',()=>{view.moving=false;});
     map.on('moveend zoomend resize',()=>syncImages(view));
+    // The map and editor can trade visibility without a Leaflet moveend.
+    const mistObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncMistTargets) : null;
+    mistObserver?.observe(map.getContainer());
     drifting.add(view);
+    syncMistTargets();
     map.once('unload',()=>{
       for (const id of view.images.keys()) forgetImage(view,id);
+      mistObserver?.disconnect();
       drifting.delete(view);
+      syncMistTargets();
       views.delete(map);
     });
     if(!editor){
