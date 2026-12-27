@@ -73,12 +73,35 @@
     var overview=terrainOverlay(overviewUrl,bounds,{opacity:0,className:"map-base-overview",alt:"Обзор карты"});
     var baseState={overview:overview, overviewReady:false, fullReady:false};
     var full=null,fallback=false,retryAt=0,stopped=false;
-    var overviewTimer=null,retryTimer=null,autoRetryUsed=false,failures=0;
+    var overviewTimer=null,fullTimer=null,retryTimer=null,autoRetryUsed=false,failures=0;
     function clearOverviewTimer(){
       if(overviewTimer!==null){clearTimeout(overviewTimer);overviewTimer=null;}
     }
     function clearBaseRetry(){
       if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
+    }
+    function clearFullTimer(){
+      if(fullTimer!==null){clearTimeout(fullTimer);fullTimer=null;}
+    }
+    function discardFull(layer){
+      clearFullTimer();
+      full=null;
+      // Removing a Leaflet overlay alone leaves its image request running.
+      // Invalidate the layer first, so stale load/error/decode callbacks are inert.
+      map.removeLayer(layer);
+      layer.getElement?.()?.removeAttribute("src");
+      failures++;
+    }
+    function failedFull(layer){
+      if(stopped||full!==layer||baseState.fullReady)return;
+      discardFull(layer);
+      retryAt=Date.now()+15000;
+      // Retry once without input. Persistent failures wait for a later map
+      // interaction or a reconnect, rather than downloading in a loop.
+      if(!autoRetryUsed){
+        autoRetryUsed=true;
+        retryTimer=setTimeout(function(){retryTimer=null;retryAt=0;refresh();},15000);
+      }
     }
     function refresh(){
       var el=map.getContainer();
@@ -96,27 +119,25 @@
           try { await photo.decode(); } catch { /* use the native image load fallback */ }
         }
         if(stopped||full!==layer)return;
+        clearFullTimer();
         layer.setOpacity(1);
         baseState.fullReady=true;
         map.removeLayer(overview);
         notifyTerrainChanged(map);
       });
-      layer.once("error",function(){
-        if(stopped||full!==layer)return;
-        map.removeLayer(layer);
-        full=null;
-        failures++;
-        retryAt=Date.now()+15000;
-        // Retry once without input. Persistent failures wait for a later map
-        // interaction or a reconnect, rather than downloading in a loop.
-        if(!autoRetryUsed){
-          autoRetryUsed=true;
-          retryTimer=setTimeout(function(){retryTimer=null;retryAt=0;refresh();},15000);
-        }
-      });
+      layer.once("error",function(){failedFull(layer);});
+      // Bound the whole attempt, including a stalled decode after load.
+      fullTimer=setTimeout(function(){failedFull(layer);},IMAGE_REQUEST_TIMEOUT);
       layer.addTo(map);
     }
-    function online(){clearBaseRetry();autoRetryUsed=false;retryAt=0;refresh();}
+    function online(){
+      clearBaseRetry();
+      autoRetryUsed=false;
+      retryAt=0;
+      // A reconnect may not deliver an error for an old in-flight request.
+      if(full&&!baseState.fullReady)discardFull(full);
+      refresh();
+    }
     overview.once("load",function(){
       clearOverviewTimer();
       if(stopped||baseState.fullReady)return;
@@ -136,7 +157,11 @@
     map.on("zoomend resize",refresh);
     window.addEventListener("online",online);
     map.once("unload",function(){
-      stopped=true;clearOverviewTimer();clearBaseRetry();
+      stopped=true;clearOverviewTimer();clearBaseRetry();clearFullTimer();
+      if(full&&!baseState.fullReady){
+        full.getElement?.()?.removeAttribute("src");
+        full=null;
+      }
       map.off("zoomend resize",refresh);
       window.removeEventListener("online",online);
       originals.delete(map);
