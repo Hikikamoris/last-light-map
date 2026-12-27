@@ -161,11 +161,11 @@
   }
   // A grant can disappear while a request, a response body or a decryption
   // is pending. Recheck the live view (including the GM's player preview) at
-  // every boundary. The v12 sector remains the fallback for all four quarters.
+  // every boundary. The v14 sector remains the fallback for all four quarters.
   async function readZoomSector(view, id, q, signal) {
     const current = () => !signal.aborted && visibleSector(view, id);
     if (!current()) return null;
-    const response = await fetch('./assets/recon/v12/' + id + '.' + q + '.bin', {signal, priority:'low'});
+    const response = await fetch('./assets/recon/v14/' + id + '.' + q + '.bin', {signal, priority:'low'});
     if (!current() || !response.ok) return null;
     const bytes = await response.arrayBuffer();
     if (!current()) return null;
@@ -227,7 +227,7 @@
         else record.abort.abort();
       }, RECON_REQUEST_TIMEOUT);
       try {
-        const response = await fetch('./assets/recon/v12/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/v14/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
         if (!current()) return;

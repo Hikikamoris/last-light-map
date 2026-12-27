@@ -4,9 +4,9 @@
   var script = document.currentScript;
   var base = new URL("./assets/maps/detail/", script && script.src || document.baseURI);
   // Keep the asset cache valid when only this loader changes.
-  var version = "?v=atlas-v12-1";
+  var version = "?v=atlas-v14-1";
   var originals = new WeakMap();
-  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=atlas-v12-1",script&&script.src||document.baseURI).href;
+  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=atlas-v14-1",script&&script.src||document.baseURI).href;
   var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
   // A phone only needs the full-resolution tiles near its viewport.
   var phone = !!window.matchMedia && window.matchMedia("(pointer: coarse) and (max-width: 1000px)").matches;
@@ -97,6 +97,8 @@
     overview.addTo(map);
     return overview;
   }
+
+  function zoomThreshold() { return window.devicePixelRatio >= 1.5 ? 2.5 : 3; }
 
   var attached = new WeakMap();
   var COLUMNS = 8, ROWS = 5, MIN_ZOOM = phone ? 1.75 : 2, CACHE_SIZE = phone ? 5 : 12, MAX_REQUESTS = 4;
@@ -193,7 +195,8 @@
         else if (record.state !== "loading" && record.state !== "failed") records.delete(record.id);
       });
       idle.sort(function (a, b) { return b.used - a.used; });
-      idle.slice(CACHE_SIZE).forEach(function (record) { hide(record); records.delete(record.id); });
+      var keep = map.getZoom() >= zoomThreshold() ? (phone ? 3 : 6) : CACHE_SIZE;
+      idle.slice(keep).forEach(function (record) { hide(record); records.delete(record.id); });
     }
 
     function markFailed(record) {
@@ -490,14 +493,14 @@
     };
   }
 
-  // One extra octave, aligned to the v12 grid. The v12 raster and its HD tiles
+  // One extra octave, aligned to the v14 grid. The v14 raster and its HD tiles
   // stay mounted underneath this pane even if a request or a decode fails.
   const zoomRoot = new URL("./assets/maps/zoom/", script && script.src || document.baseURI);
-  const zoomVersion = "?v=atlas-v12-1";
+  const zoomVersion = "?v=atlas-v14-1";
   const zoomAttached = new WeakMap();
 
   function zoomCells(bounds, canRead) {
-    const w = 80, h = 71.5, gutter = 2 / 16;
+    const w = 80, h = 71.5, gutter = 3 / 24; // Same world bounds at 1.5x resolution.
     const west = bounds.getWest(), east = bounds.getEast();
     const top = 715 - bounds.getNorth(), bottom = 715 - bounds.getSouth();
     const x0 = Math.max(-2, Math.floor(west / w)), x1 = Math.min(18, Math.ceil(east / w));
@@ -535,14 +538,14 @@
     const pane = map.getPane?.(paneName) || map.createPane(paneName);
     pane.style.zIndex = "411";
     pane.style.pointerEvents = "none";
-    const limit = phone ? 2 : 3, idleLimit = phone ? 2 : 4;
+    const limit = phone ? 2 : 3;
     const records = new Map(), pending = new Set(), failures = new Map();
     let queue = [], moving = false, zooming = false, closed = false, timer = null;
     let observer, clock = 0;
     const allowed = tile => !tile.restricted || canRead(tile.parent);
     const eligible = () => !closed && !document.hidden && (host.clientWidth || host.offsetWidth) > 0 &&
       (host.clientHeight || host.offsetHeight) > 0 &&
-      map.getZoom() >= (window.devicePixelRatio >= 1.5 ? 2.5 : 3);
+      map.getZoom() >= zoomThreshold();
     const active = () => !moving && !zooming && eligible();
     const current = item => records.get(item.tile.id) === item && active() && allowed(item.tile);
 
@@ -686,6 +689,9 @@
           else { staged.delete(item); unmount(item); idle.push(item); }
         }
       }
+      // A decoded 1926 x 1722 quarter costs ~13 MB. Only cache offscreen
+      // neighbours when visible quarters leave room. Never drop visible detail.
+      const idleLimit = Math.max(0, Math.min(phone ? 1 : 2, (phone ? 4 : 8) - wanted.size));
       idle.sort((a,b) => b.used - a.used).slice(idleLimit).forEach(release);
       queue = [];
       for (const tile of tiles) {
