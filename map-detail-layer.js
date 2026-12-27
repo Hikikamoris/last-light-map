@@ -4,9 +4,9 @@
   var script = document.currentScript;
   var base = new URL("./assets/maps/detail/", script && script.src || document.baseURI);
   // Keep the asset cache valid when only this loader changes.
-  var version = "?v=atlas-v9-1";
+  var version = "?v=atlas-v12-1";
   var originals = new WeakMap();
-  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=atlas-v9-1",script&&script.src||document.baseURI).href;
+  var overviewUrl=new URL("./assets/maps/active-overview-1920.webp?v=atlas-v12-1",script&&script.src||document.baseURI).href;
   var originalUrl=new URL("./assets/maps/active-restored.webp"+version,script&&script.src||document.baseURI).href;
   // A phone only needs the full-resolution tiles near its viewport.
   var phone = !!window.matchMedia && window.matchMedia("(pointer: coarse) and (max-width: 1000px)").matches;
@@ -490,10 +490,10 @@
     };
   }
 
-  // One extra octave, aligned to the v9 grid. The v9 raster and its HD tiles
+  // One extra octave, aligned to the v12 grid. The v12 raster and its HD tiles
   // stay mounted underneath this pane even if a request or a decode fails.
   const zoomRoot = new URL("./assets/maps/zoom/", script && script.src || document.baseURI);
-  const zoomVersion = "?v=atlas-v10-1";
+  const zoomVersion = "?v=atlas-v12-1";
   const zoomAttached = new WeakMap();
 
   function zoomCells(bounds, canRead) {
@@ -557,6 +557,7 @@
       if (records.get(item.tile.id) !== item) return;
       records.delete(item.tile.id);
       pending.delete(item);
+      staged.delete(item);
       clearTimeout(item.timeout);
       item.abort?.abort();
       unmount(item);
@@ -565,6 +566,18 @@
       if (item.url) URL.revokeObjectURL(item.url);
     }
 
+    // Present all newly decoded, visible quarters together. Never demote an
+    // existing sharp image while panning or wait indefinitely for a slow tile.
+    const staged = new Set();
+    let revealTimer = null;
+    function reveal() {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+      for (const item of staged) {
+        if (current(item) && !pending.has(item)) mount(item);
+      }
+      staged.clear();
+    }
     function mount(item) {
       if (item.layer || !current(item)) return;
       const className = "map-zoom-tile " + (item.tile.restricted ? "map-zoom-private" : "map-zoom-public");
@@ -596,7 +609,7 @@
       item.photo.onload = item.photo.onerror = null;
       if (ok && current(item)) {
         forgetFailure(item.tile.id);
-        mount(item);
+        staged.add(item);
       } else {
         if (!ok && current(item)) defer(item.tile);
         release(item);
@@ -645,9 +658,14 @@
         item.timeout = setTimeout(() => settle(item, false), 20000);
         request(item);
       }
+      if (!pending.size && !queue.length) reveal();
+      else if (staged.size && !revealTimer) revealTimer = setTimeout(reveal, 1200);
     }
 
     function pause() {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+      staged.clear();
       clearTimeout(timer);
       timer = null;
       queue = [];
@@ -665,7 +683,7 @@
         if (!allowed(item.tile)) release(item);
         else if (!wanted.has(item.tile.id)) {
           if (pending.has(item)) release(item);
-          else { unmount(item); idle.push(item); }
+          else { staged.delete(item); unmount(item); idle.push(item); }
         }
       }
       idle.sort((a,b) => b.used - a.used).slice(idleLimit).forEach(release);
@@ -675,7 +693,7 @@
         if (!item) queue.push(tile);
         else {
           item.used = ++clock;
-          if (!pending.has(item)) mount(item);
+          if (!pending.has(item) && !item.layer) staged.add(item);
         }
       }
       pump();
