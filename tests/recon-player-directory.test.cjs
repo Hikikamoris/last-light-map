@@ -60,7 +60,7 @@ test('Разведка updates open K7 access from another tab without clearing 
   const page = await browser.newPage({ viewport:{ width:360,height:800 } });
   await page.setContent('<main>Редактор карты</main>');
   await page.addScriptTag({ content:`
-    var LLAuthState={user:{uid:'test-master'}}, stream, writes=[], rejectSave, resolveSave, loads=0;
+    var LLAuthState={user:{uid:'test-master'},profile:{role:'owner'}}, stream, writes=[], rejectSave, resolveSave, loads=0;
     function esc(value){return String(value??'');}
     function isMaster(){return true;}
     var LLAuth={async listMapPreviewPlayers(){loads++;return ['Альфа','Бета','Гамма'].map((displayName,i)=>({displayName,id:'p'+i,role:'player',status:'active'}));}};

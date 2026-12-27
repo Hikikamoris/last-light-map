@@ -717,9 +717,13 @@
       clearTimeout(item.timeout);
       item.abort?.abort();
       unmount(item);
+      item.cachedLayer = null;
       item.photo.onload = item.photo.onerror = null;
       item.photo.removeAttribute?.("src");
-      if (item.url) URL.revokeObjectURL(item.url);
+      if (item.url) {
+        URL.revokeObjectURL(item.url);
+        item.url = null;
+      }
     }
 
     function mount(item) {

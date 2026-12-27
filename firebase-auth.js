@@ -1,4 +1,4 @@
-import {createReconStore, isReconRecord, reconSectorIds, sectorCount} from "./recon-store.js?v=20261205-direct2";
+import {createReconStore, isReconRecord, reconSectorIds, sectorCount} from "./recon-store.js?v=atlas-v14-recon-access1";
 import {readGrantedReconParents} from "./recon-access.js?v=20261205-direct1";
 let initializeApp, getAuth, GoogleAuthProvider, onAuthStateChanged;
 let signInWithPopup, signInWithRedirect, getRedirectResult, signOut;
@@ -514,6 +514,9 @@ function startWallListeners() {
   }, (error) => {
     if (!isCurrent()) return;
     if (!master && streamIndex === 1 && error.code === "permission-denied") {
+      // The collection query no longer proves access; hide old sectors until
+      // the direct-document fallback confirms the current grants.
+      reconStore.sharedFailure(error, false);
       startReconFallback();
       return;
     }
