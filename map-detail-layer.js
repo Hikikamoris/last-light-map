@@ -385,10 +385,10 @@
       wanted = new Set(next.map(function (record) { return record.id; }));
       // Keep recently viewed neighbours mounted during back-and-forth swipes.
       // trimCache bounds their lifetime. Zooming out still removes every tile.
-      var buffered = phone && next.length ? map.getBounds().pad(.8) : null;
+      // Retain already mounted mid-level fallback tiles on phones. Their
+      // LRU budget below is unchanged and bounds their lifetime.
       records.forEach(function (record) {
-        if (!wanted.has(record.id) && (!phone || !next.length || !record.overlay ||
-            !record.overlay.getBounds().intersects(buffered))) hide(record);
+        if (!wanted.has(record.id) && (!phone || !next.length)) hide(record);
       });
       next.sort(function (a, b) { return a.distance - b.distance; });
       next.forEach(show);
@@ -628,7 +628,75 @@
     let queue = [], moving = false, zooming = false, closed = false, timer = null;
     let observer, clock = 0, lastSample = 0, revealTimer = null;
     const staged = new Set();
-    const budget = phone ? 4 : 8;
+    // Limit composited surfaces independently from the recent return path.
+    // Recently decoded public images may stay detached for a few seconds.
+    // A mobile browser can reclaim their decoded pixels under memory pressure.
+    const ram = window.navigator?.deviceMemory || 4;
+    const budget = phone ? (ram <= 2 ? 4 : 6) : 8;
+    const historyLimit = phone ? (ram <= 2 ? 4 : ram <= 4 ? 8 : 10) : budget;
+    let trimTimer = null, previousCenter = null, heading = null, headingTime = 0;
+    function trimAfterSwipe() {
+      clearTimeout(trimTimer);
+      if (!phone || closed || moving || zooming || records.size <= 4) return;
+      trimTimer = setTimeout(() => {
+        if (closed || moving || zooming) return;
+        const idle = [...records.values()].filter(item => !wanted.has(item.tile.id));
+        idle.sort((a,b) => b.used - a.used).slice(Math.max(0,4-wanted.size)).forEach(release);
+        rangeKey = "";
+      }, 9000);
+    }
+    function neighbours(bounds, ids) {
+      if (!phone || !ids.size || ids.size >= budget || !window.L.latLngBounds) return [];
+      const connection = window.navigator?.connection;
+      if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType)) return [];
+      const west=bounds.getWest(), east=bounds.getEast(), north=bounds.getNorth(), south=bounds.getSouth();
+      const x=(east+west)/2, y=(north+south)/2, w=east-west, h=north-south;
+      const now=Date.now();
+      if (previousCenter && moving && !zooming) {
+        const dx=(x-previousCenter.x)/w, dy=(y-previousCenter.y)/h;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) > .015) {
+          heading = Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx),0] : [0,Math.sign(dy)];
+          headingTime=now;
+        }
+      }
+      previousCenter={x,y};
+      const next = zooming || now-headingTime>450 ? null : heading;
+      // Look ahead in the direction of travel. Never speculate about private land.
+      const ax = Math.min(46,w*1.32), ay = Math.min(45,h*1.16);
+      const marginX = Math.min(30,w*.86), marginY = Math.min(18,h*.34);
+      const [vx,vy] = next || [0,0];
+      const far = window.L.latLngBounds(
+        [south-(vy<0 ? ay : vy>0 ? 0 : marginY),west-(vx<0 ? ax : vx>0 ? 0 : marginX)],
+        [north+(vy>0 ? ay : vy<0 ? 0 : marginY),east+(vx>0 ? ax : vx<0 ? 0 : marginX)]
+      );
+      return zoomCells(far, () => false).filter(tile => !ids.has(tile.id))
+        .slice(0,Math.min(2,budget-ids.size));
+    }
+    // Each public close-up is opaque. A fully covered phone viewport can
+    // skip compositing both larger fallback layers. They stay mounted and
+    // ready. Restore them synchronously before a gesture exposes any gap.
+    let covered = false;
+    function setCovered(next) {
+      if (covered === next) return;
+      covered = next;
+      host.toggleAttribute?.("data-covered-terrain", next);
+    }
+    function checkCoverage() {
+      if (!phone || !enabled || zooming || !host.toggleAttribute || closed) return;
+      const view = map.getBounds();
+      // Hysteresis keeps the compositor stable near a boundary.
+      const bounds = view.pad(covered ? .025 : .16);
+      const west=bounds.getWest(), east=bounds.getEast();
+      const top=715-bounds.getNorth(), bottom=715-bounds.getSouth();
+      if (west < 0 || east > 1280 || top < 0 || bottom > 715) return setCovered(false);
+      for (let r=Math.floor(top/71.5); r<Math.ceil(bottom/71.5); r++) {
+        for (let c=Math.floor(west/80); c<Math.ceil(east/80); c++) {
+          const item = records.get('r'+(r>>1)+'c'+(c>>1)+'.'+(2*(r&1)+(c&1)));
+          if (!item?.layer || !item.photo.complete || !item.photo.naturalWidth) return setCovered(false);
+        }
+      }
+      setCovered(true);
+    }
     const allowed = tile => !tile.restricted || canRead(tile.parent);
     const current = item => !closed && records.get(item.tile.id) === item && allowed(item.tile);
     const visible = () => !document.hidden && (host.clientWidth || host.offsetWidth) > 0 &&
@@ -637,6 +705,7 @@
       if (!item.layer) return;
       if (map.removeLayer) map.removeLayer(item.layer);
       else item.layer.remove?.();
+      item.cachedLayer = item.layer;
       item.layer = null;
     }
 
@@ -655,11 +724,17 @@
 
     function mount(item) {
       if (!enabled || item.layer || !current(item) || pending.has(item)) return;
+      if (item.cachedLayer) {
+        item.layer = item.cachedLayer;
+        item.cachedLayer = null;
+        item.layer.addTo(map);
+        return;
+      }
       const className = "map-zoom-tile " + (item.tile.restricted ? "map-zoom-private" : "map-zoom-public");
       item.layer = terrainOverlay(item.photo, item.tile.bounds, {
         pane: paneName, interactive: false, bubblingMouseEvents: false, className, alt: ""
       });
-      item.layer.once?.("error", () => { release(item); defer(item.tile); });
+      item.layer.once?.("error", () => { setCovered(false); release(item); defer(item.tile); });
       item.layer.addTo(map);
     }
 
@@ -668,6 +743,7 @@
       revealTimer = null;
       for (const item of staged) if (wanted.has(item.tile.id) || nearby.has(item.tile.id)) mount(item);
       staged.clear();
+      checkCoverage();
     }
 
     function forgetFailure(id) {
@@ -747,7 +823,10 @@
     }
 
     function suspend(reuse) {
+      setCovered(false);
       enabled = false;
+      clearTimeout(trimTimer);
+      previousCenter = heading = null;
       rangeKey = "";
       queue = [];
       wanted.clear();
@@ -756,7 +835,7 @@
       revealTimer = null;
       staged.clear();
       failures.forEach((v, id) => forgetFailure(id));
-      let keep = reuse ? budget : 0;
+      let keep = reuse ? Math.min(budget, phone ? 4 : budget) : 0;
       const newest = Array.from(records.values()).sort((a, b) => b.used - a.used);
       for (const item of newest) {
         if (keep && !pending.has(item) && allowed(item.tile)) { unmount(item); keep--; }
@@ -769,7 +848,7 @@
       timer = null;
       if (closed) return;
       lastSample = Date.now();
-      if (!visible()) return suspend(false);
+      if ((!inMotion || !enabled) && !visible()) return suspend(false);
       if (map.getZoom() < zoomThreshold()) {
         // A live pinch can reverse before the fingers lift. Do not tear down
         // the high layer until the final scale and lower layer are settled.
@@ -780,14 +859,8 @@
       const bounds = map.getBounds();
       const tiles = zoomCells(bounds, canRead);
       const ids = new Set(tiles.map(tile => tile.id));
-      const connection = window.navigator?.connection;
-      const mayWarm = phone && tiles.length && tiles.length < budget &&
-        !connection?.saveData && !/^(slow-)?2g$/.test(connection?.effectiveType) && bounds.pad;
-      // Warm only public neighbours close to a screen edge. Protected quarters
-      // are fetched on demand and are always checked again after decoding.
-      const ahead = mayWarm ? zoomCells(bounds.pad(.36), () => false)
-        .filter(tile => !ids.has(tile.id)).slice(0, Math.min(2, budget - tiles.length)) : [];
-      const signature = tiles.map(t => t.id).join(",") + "|" + ahead.map(t => t.id).join(",");
+      const ahead = neighbours(bounds, ids);
+      const signature = tiles.map(t => t.id).sort().join(",") + "|" + ahead.map(t => t.id).sort().join(",");
       if (inMotion && signature === rangeKey) {
         if (staged.size) reveal();
         return;
@@ -812,10 +885,16 @@
           idle.push(item);
         }
       }
-      // A decoded quarter costs about 13 MB. Keep the recent return path
-      // mounted while it fits, evicting old offscreen entries first.
-      const slots = Math.max(0, budget - wanted.size - nearby.size);
-      idle.sort((a,b) => b.used - a.used).slice(slots).forEach(release);
+      // Keep only nearby terrain in the compositor. Older public images
+      // can be mounted on reversal without starting a second decode job.
+      const active = wanted.size + nearby.size;
+      const keepMounted = Math.max(0, budget - active);
+      const keepRecent = Math.max(0, historyLimit - active);
+      idle.sort((a,b) => b.used - a.used).forEach((item, i) => {
+        if (i < keepMounted) return;
+        if (i < keepRecent && !item.tile.restricted && !pending.has(item)) unmount(item);
+        else release(item);
+      });
       queue = tiles.filter(tile => !records.has(tile.id) && !(Date.now() < failures.get(tile.id)?.until));
       let needed = Math.min(limit, queue.length) - (limit - pending.size);
       for (const item of pending) {
@@ -824,6 +903,8 @@
       }
       for (const tile of ahead) if (!records.has(tile.id)) queue.push(tile);
       pump();
+      checkCoverage();
+      trimAfterSwipe();
     }
 
     function schedule(event) {
@@ -843,14 +924,16 @@
     // Sample the motion at most once per 72 ms. The map pane itself moves
     // every frame without a DOM scan, network restart or tile detachment.
     function sample() {
+      if (covered) checkCoverage();
       if (closed || (!moving && !zooming) || timer !== null || document.hidden) return;
       timer = setTimeout(() => refresh(true), Math.max(0, 72 - (Date.now() - lastSample)));
     }
     const onMove = () => { moving = true; };
-    const onZoom = () => { zooming = true; };
+    const onZoom = () => { setCovered(false); zooming = true; heading = null; };
     const moved = () => { moving = false; schedule(); };
+    function resized() { setCovered(false); schedule(); }
     const zoomed = () => { zooming = false; schedule(); };
-    const events = {movestart:onMove, zoomstart:onZoom, move:sample, moveend:moved, zoomend:zoomed, resize:schedule};
+    const events = {movestart:onMove, zoomstart:onZoom, move:sample, moveend:moved, zoomend:zoomed, resize:resized};
     function destroy() {
       if (closed) return;
       closed = true;
@@ -868,7 +951,7 @@
     document.addEventListener("visibilitychange", schedule);
     window.addEventListener("online", schedule);
     if (typeof ResizeObserver === "function") {
-      observer = new ResizeObserver(schedule);
+      observer = new ResizeObserver(resized);
       observer.observe(host);
     }
     map.once("unload", destroy);

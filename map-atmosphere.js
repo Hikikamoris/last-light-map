@@ -146,13 +146,12 @@
     const sectors = new Map();
     const baseRegion = { bounds: oldBounds, mask: null };
     let wave, cloud, crest, viewport, scale, pixelsPerUnit, origin, ratio, extent;
-    let visible = true, moving = false, zooming = false, disposed = false, timer = null, dirty = true;
+    let visible = false, paused = false, disposed = false, timer = null, dirty = true;
     let activeRegions = [];
     let wet = false, painted = false, anchor, frameZoom, padX = 0, padY = 0;
     let pendingMask = false;
     function active() {
-      return !disposed && visible && !document.hidden && !reducedMotion.matches &&
-        container.offsetWidth > 0 && container.offsetHeight > 0;
+      return !disposed && visible && !document.hidden && !reducedMotion.matches;
     }
     function stop() {
       if (timer !== null) clearTimeout(timer);
@@ -194,7 +193,6 @@
       extent = L.latLngBounds(anchor, map.containerPointToLatLng([viewport.x+padX, viewport.y+padY]));
       wet = false;
       activeRegions = [];
-      stencilCtx.clearRect(0, 0, w, h);
       for (const region of [baseRegion, ...sectors.values()]) {
         region.rect = null;
         if (!extent.intersects(region.bounds)) continue;
@@ -202,6 +200,7 @@
         activeRegions.push(rect);
         region.rect = rect;
         if (region.mask && hasWater(region.index, rect, w, h)) {
+          if (!wet) stencilCtx.clearRect(0, 0, w, h);
           wet = true;
           stencilCtx.drawImage(region.mask, ...rect);
         }
@@ -257,7 +256,7 @@
     function tick() {
       timer = null;
       if (!active()) { clear(); return; }
-      if (moving || zooming) return;
+      if (paused) return;
       if (dirty) layout();
       clear();
       const seconds = performance.now() / 1000;
@@ -278,7 +277,7 @@
     let loading = false;
     function wake() {
       if (!active()) { stop(); clear(); return; }
-      if (moving || zooming) { stop(); return; }
+      if (paused) return;
       if (!loading) {
         loading = true;
         loadTextures().then(([shoreline, waves, sprite]) => {
@@ -300,21 +299,44 @@
     }
 
     function layoutChanged() { dirty = true; wake(); }
-    // The pan pane carries the existing frame along with the map. No
-    // viewport-sized compositing or mask rebuild is needed during a drag.
-    // A series of short swipes should only rebuild the water mask once.
+    // Keep plumes, clouds and water on one gesture clock. Leaflet may end
+    // inertia at the next touch, emit a second moveend without movestart,
+    // or end a pinch before the final moveend. Keep the last frame in the
+    // map pane through all of these, and rebuild once after the last swipe.
     const touch = matchMedia('(pointer: coarse)').matches;
-    let resumeTimer;
-    function moveStart() {
+    let resumeTimer, moving = false, zooming = false, quietMs = 0;
+    function pause(event) {
       clearTimeout(resumeTimer);
-      moving = true;
+      if (event.type === 'movestart') moving = true;
+      if (event.type === 'zoomstart') zooming = true;
+      if (touch) quietMs = Math.max(quietMs, zooming ? 410 : 300);
+      if (paused) return;
+      paused = true;
       stop();
+      map.fire('ll:effects-pause');
     }
-    function resume() { moving = false; prepareMasks(); layoutChanged(); }
-    function moveEnd() {
+    function resume() {
+      paused = false;
+      quietMs = 0;
+      prepareMasks();
+      layoutChanged();
+      map.fire('ll:effects-resume');
+    }
+    function settle(event) {
+      if (event.type === 'moveend') moving = false;
+      if (event.type === 'zoomend') zooming = false;
+      if (moving || zooming) return;
       clearTimeout(resumeTimer);
-      if (touch && moving && !zooming) resumeTimer = setTimeout(resume, 130);
+      if (quietMs) resumeTimer = setTimeout(resume, quietMs);
       else resume();
+    }
+    function nextTouch() {
+      // Cover the time between finger contact and Leaflet's drag threshold.
+      // A simple tap must never leave the animation suspended.
+      if (paused && !moving && !zooming) {
+        clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(resume, quietMs);
+      }
     }
     // The upper-left point and scale are relative to the original frame,
     // including across several continuous pinch gestures. No clear per zoom.
@@ -325,16 +347,15 @@
         : map.latLngToLayerPoint(anchor);
       L.DomUtil.setTransform(canvas,position,map.getZoomScale(anim ? event.zoom : map.getZoom(),frameZoom));
     }
-    function zoomStart() { zooming = true; stop(); }
-    function zoomEnd() { zooming = false; layoutChanged(); }
     // Read pixels from at most one granted image between gestures. A job
     // pending at revocation only sees the still-authorized regions.
     function prepareMasks() {
-      if (pendingMask || disposed || moving || zooming || reducedMotion.matches || !sectors.size) return;
+      if (pendingMask || paused || !active() || !sectors.size) return;
+      if (![...sectors.values()].some(region => !region.sampled)) return;
       pendingMask = true;
       idle(() => {
         pendingMask = false;
-        if (!active() || moving || zooming) return;
+        if (!active() || paused) return;
         for (const [layer, region] of sectors) {
           if (region.sampled) continue;
           const element = layer.getElement();
@@ -377,10 +398,9 @@
     });
     observer.observe(container);
     map.on('resize viewreset', layoutChanged);
-    map.on('movestart', moveStart);
-    map.on('moveend', moveEnd);
-    map.on('zoomstart', zoomStart);
-    map.on('zoomend', zoomEnd);
+    map.on('movestart zoomstart', pause);
+    map.on('moveend zoomend', settle);
+    if (touch) container.addEventListener('touchstart', nextTouch, { capture: true, passive: true });
     map.on('zoom zoomanim viewreset', transformFrame);
     map.on('layeradd', onAdd);
     map.on('layerremove', onRemove);
@@ -394,6 +414,9 @@
       observer.disconnect();
       reducedMotion.removeEventListener('change', motionChange);
       document.removeEventListener('visibilitychange', motionChange);
+      map.off('movestart zoomstart', pause);
+      map.off('moveend zoomend', settle);
+      if (touch) container.removeEventListener('touchstart', nextTouch, true);
       map.off('zoom zoomanim viewreset', transformFrame);
       for (const layer of sectors.keys()) layer.off('load', prepareMasks);
       sectors.clear();

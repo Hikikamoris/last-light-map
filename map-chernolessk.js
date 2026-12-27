@@ -81,14 +81,14 @@
   const spriteCount=13;
   let queued=false;
   function nextSprite() { smoke.push(smokeSprite(17+smoke.length*57)); }
-  function warmSmoke() {
+  function warmSmoke(canRender) {
     if (queued || smoke.length===spriteCount || document.hidden) return;
     queued=true;
     const run=()=>{
       queued=false;
-      if (smoke.length===spriteCount || document.hidden) return;
+      if (smoke.length===spriteCount || !canRender()) return;
       nextSprite();
-      warmSmoke();
+      warmSmoke(canRender);
     };
     if (window.requestIdleCallback) window.requestIdleCallback(run);
     else setTimeout(run, 45);
@@ -195,8 +195,7 @@
     const plumes = sources.map(plumeSpec);
     const touch = matchMedia('(pointer: coarse)').matches;
     const interval = touch ? 68 : 44;
-    let resumeTimer;
-    let visible = true, moving = false, zooming = false, disposed = false;
+    let visible = false, paused = false, disposed = false;
     let timer = 0, scheduled = 0, active = [];
 
     function stop() {
@@ -205,12 +204,12 @@
     }
 
     function canRender() {
-      return !disposed && visible && !document.hidden && node.clientWidth > 0 && node.clientHeight > 0;
+      return !disposed && !paused && visible && !document.hidden;
     }
 
     function frame() {
       timer = 0;
-      if (moving || zooming || !canRender() || !active.length) return;
+      if (!canRender() || !active.length) return;
       const still = motion.matches || map.getZoom() < 0;
       const time = still ? 3.2 : performance.now() / 1000 + 3.2;
       active.forEach(({ paint }) => paint(time));
@@ -219,46 +218,51 @@
 
     function refresh() {
       scheduled = 0;
-      if (moving || zooming || !canRender()) { stop(); return; }
-      warmSmoke();
+      if (!canRender()) { stop(); return; }
+      warmSmoke(canRender);
       const view = map.getBounds();
       const quality = window.LLMapDetail.terrainLevelAt;
-      if (quality(map) >= 0) {
+      const ready = quality(map) >= 0;
+      if (ready) {
         active = plumes.filter(plume => view.intersects(plume.bounds));
       } else {
         active = plumes.filter(plume => view.intersects(plume.bounds) && quality(map, plume.bounds) >= 0);
       }
       active.forEach(plume => { if (!plume.paint) plume.paint = createPlume(map, plume); });
       if (!timer) frame();
-      // Prepare one still frame just outside the phone viewport. Starting
-      // the flame renderer as a plume first crosses the edge can block a
-      // swipe. Offscreen surfaces never run a continuous animation.
-      if (touch && quality(map) >= 0 && map.getZoom() >= 1.5) {
-        const near = view.pad(.7);
-        const zoom = map.getZoom();
+      // These small surfaces are bound to geographic coordinates. Their
+      // resolution and content do not depend on zoom. Prime each once
+      // near the city, so a long sequence of swipes can cross the entire
+      // district without missing a plume or repainting offscreen smoke.
+      if (touch && ready && map.getZoom() >= 1.5 && plumes.some(p => !p.paint)) {
+        const near = view.pad(1);
+        if (!plumes.some(p => near.intersects(p.bounds))) return;
         for (const plume of plumes) {
-          if (active.includes(plume) || plume.preparedAt === zoom || !near.intersects(plume.bounds)) continue;
-          if (!plume.paint) plume.paint = createPlume(map, plume);
+          if (plume.paint) continue;
+          plume.paint = createPlume(map, plume);
           plume.paint(motion.matches ? 3.2 : performance.now() / 1000 + 3.2);
-          plume.preparedAt = zoom;
         }
       }
     }
 
     function scheduleRefresh() {
-      if (disposed || scheduled) return;
+      if (disposed || paused || scheduled) return;
       scheduled = requestAnimationFrame(refresh);
     }
 
-    function onMoveStart() { clearTimeout(resumeTimer); moving = true; stop(); }
-    function resume() { moving = false; scheduleRefresh(); }
-    function onMoveEnd() {
-      clearTimeout(resumeTimer);
-      if (touch && moving) resumeTimer = setTimeout(resume, 130);
-      else resume();
+    function pause() {
+      paused = true;
+      stop();
+      if (scheduled) cancelAnimationFrame(scheduled);
+      scheduled = 0;
     }
-    function onZoomStart() { zooming = true; stop(); }
-    function onZoomEnd() { zooming = false; scheduleRefresh(); }
+    function resume() { paused = false; scheduleRefresh(); }
+    function terrainChanged() {
+      // Once the base image is visible, higher-resolution tiles can't
+      // change which sources are eligible. Gesture end updates the view.
+      if (window.LLMapDetail.terrainLevelAt(map) >= 0) map.off('ll:terrain-change', terrainChanged);
+      scheduleRefresh();
+    }
 
     const observer = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
@@ -266,24 +270,21 @@
       scheduleRefresh();
     });
     observer.observe(node);
-    map.on('resize ll:terrain-change', scheduleRefresh);
-    map.on('movestart', onMoveStart);
-    map.on('moveend', onMoveEnd);
-    map.on('zoomstart', onZoomStart);
-    map.on('zoomend', onZoomEnd);
+    map.on('resize', scheduleRefresh);
+    map.on('ll:terrain-change', terrainChanged);
+    map.on('ll:effects-pause', pause);
+    map.on('ll:effects-resume', resume);
     motion.addEventListener('change', scheduleRefresh);
     document.addEventListener('visibilitychange', scheduleRefresh);
     map.once('unload', () => {
       disposed = true;
-      clearTimeout(resumeTimer);
       stop();
       if (scheduled) cancelAnimationFrame(scheduled);
       observer.disconnect();
-      map.off('resize ll:terrain-change', scheduleRefresh);
-      map.off('movestart', onMoveStart);
-      map.off('moveend', onMoveEnd);
-      map.off('zoomstart', onZoomStart);
-      map.off('zoomend', onZoomEnd);
+      map.off('resize', scheduleRefresh);
+      map.off('ll:terrain-change', terrainChanged);
+      map.off('ll:effects-pause', pause);
+      map.off('ll:effects-resume', resume);
       motion.removeEventListener('change', scheduleRefresh);
       document.removeEventListener('visibilitychange', scheduleRefresh);
     });

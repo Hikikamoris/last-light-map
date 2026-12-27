@@ -67,33 +67,41 @@
     return section.outerHTML;
   }
 
-  function hydrateMedia(root) {
-    root.querySelectorAll("[data-order-media]").forEach(function (element) {
-      if (element.dataset.mediaLoading || element.getAttribute("src")) return;
-      var api = window.LLAuth, id = element.dataset.orderMedia;
-      if (!api || !/^[a-zA-Z0-9]{10,40}$/.test(id)) return;
-      element.dataset.mediaLoading = "true";
-      var uid = window.LLAuthState && window.LLAuthState.user && window.LLAuthState.user.uid;
-      var key = uid + ":" + id;
-      if (!mediaCache.has(key)) {
-        mediaCache.set(key, api.readArticleMedia(id).then(function (blob) { return URL.createObjectURL(blob); }));
-      }
-      mediaCache.get(key).then(function (url) {
-        if (element.isConnected && uid === mediaUser) element.src = url;
-      }).catch(function () {
-        mediaCache.delete(key);
-        element.dataset.mediaLoading = "error";
-        if (!element.isConnected || element.nextElementSibling && element.nextElementSibling.classList.contains("order-media-error")) return;
-        var error = document.createElement("span");
-        error.className = "order-media-error";
-        error.textContent = "Вложение недоступно. ";
-        var retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Повторить";
-        retry.onclick = function () { element.removeAttribute("data-media-loading"); error.remove(); hydrateMedia(element.parentElement); };
-        error.appendChild(retry); element.after(error);
-      });
+  function hydrateAttachment(element) {
+    if (element.dataset.mediaLoading || element.getAttribute("src")) return;
+    var api = window.LLAuth, id = element.dataset.orderMedia;
+    if (!api || !/^[a-zA-Z0-9]{10,40}$/.test(id)) return;
+    element.dataset.mediaLoading = "true";
+    var uid = window.LLAuthState && window.LLAuthState.user && window.LLAuthState.user.uid;
+    var key = uid + ":" + id;
+    if (!mediaCache.has(key)) {
+      mediaCache.set(key, api.readArticleMedia(id).then(function (blob) { return URL.createObjectURL(blob); }));
+    }
+    mediaCache.get(key).then(function (url) {
+      if (element.isConnected && uid === mediaUser) element.src = url;
+    }).catch(function () {
+      mediaCache.delete(key);
+      element.dataset.mediaLoading = "error";
+      if (!element.isConnected || element.nextElementSibling && element.nextElementSibling.classList.contains("order-media-error")) return;
+      var error = document.createElement("span");
+      error.className = "order-media-error";
+      error.textContent = "Вложение недоступно. ";
+      var retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Повторить";
+      retry.onclick = function () { element.removeAttribute("data-media-loading"); error.remove(); hydrateMedia(element.parentElement); };
+      error.appendChild(retry); element.after(error);
     });
   }
-  new MutationObserver(function () { hydrateMedia(document); }).observe(document.body, { childList: true, subtree: true });
+  function hydrateMedia(root) {
+    if (root.nodeType === 1 && root.hasAttribute("data-order-media")) hydrateAttachment(root);
+    if (root.firstElementChild) root.querySelectorAll("[data-order-media]").forEach(hydrateAttachment);
+  }
+  function addedMedia(node) {
+    if (node.nodeType === 1 && node.isConnected) hydrateMedia(node);
+  }
+  // An attachment can be inserted directly or inside a newly rendered article.
+  new MutationObserver(function (records) {
+    records.forEach(function (record) { record.addedNodes.forEach(addedMedia); });
+  }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener("ll:auth-state", function () {
     if (editorSession && editorSession.actor !== editorActor()) {
       var editorDialog = document.getElementById("order-writing-dialog");

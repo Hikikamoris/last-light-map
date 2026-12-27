@@ -32,6 +32,10 @@
  dialog.addEventListener('click',function(e){if(e.target===dialog){var r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}});
  nav.addEventListener('click',function(e){if(e.target.closest('a'))close();});
  window.addEventListener('hashchange',close);
+ function updateHeight(){
+  if(!media.matches)return;
+  document.body.style.setProperty('--mobile-nav-height',(header.offsetHeight+(context.hidden?0:context.offsetHeight))+'px');
+ }
  function sync(){
   if(!media.matches){
    close();if(nav.parentNode!==home.parentNode)home.after(nav);
@@ -67,7 +71,7 @@
   }
   var active=nav.querySelector('a.on');nav.querySelectorAll('a').forEach(function(a){if(a===active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   if(active)toggle.setAttribute('aria-label','Открыть меню разделов. Сейчас: '+active.textContent.trim());
-  document.body.style.setProperty('--mobile-nav-height',(header.offsetHeight+(context.hidden?0:context.offsetHeight))+'px');
+  updateHeight();
   if(changed){
    var current=context.contains(document.activeElement)?document.activeElement:context.querySelector('.on');
    if(current){
@@ -78,7 +82,14 @@
   }
  }
  var frame=0;function schedule(){if(!frame)frame=requestAnimationFrame(function(){frame=0;sync();});}
- new MutationObserver(schedule).observe(main,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
+ // Leaflet adds images and toggles gesture classes independently of the tabs.
+ new MutationObserver(function(records){
+  if(records.some(function(change){return !change.target.closest('#map,#emap');}))schedule();
+ }).observe(main,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
  new MutationObserver(schedule).observe(nav,{subtree:true,attributes:true,attributeFilter:['style','class']});
+ if(window.ResizeObserver){
+  var sizes=new ResizeObserver(updateHeight);
+  sizes.observe(header);sizes.observe(context);
+ }
  media.addEventListener('change',schedule);window.addEventListener('resize',schedule);sync();
 }());

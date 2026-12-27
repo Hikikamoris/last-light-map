@@ -274,6 +274,15 @@
     setMistHidden(view, clear || !view.closed?.some(({bounds:b}) =>
       south<=b.getNorth() && north>=b.getSouth() && west<=b.getEast() && east>=b.getWest()));
   }
+  // Inside the public rectangle there is no frontier imagery to update.
+  // Avoid a synchronous layout read and scanning every grant after each swipe.
+  function moved(view, viewport=view.map.getBounds()) {
+    if (view.shown && view.mistOffscreen && !view.images.size) {
+      const area=viewport.pad(.85);
+      if (area.getSouth()>40 && area.getNorth()<675 && area.getWest()>40 && area.getEast()<1240) return;
+    }
+    syncImages(view,viewport);
+  }
   function syncImages(view, viewport=view.map.getBounds()) {
     if (!view.ready) return;
     view.shown = !!view.map.getContainer().offsetWidth;
@@ -319,7 +328,7 @@
     const now = Date.now();
     if (now-view.lastSync<120) return;
     view.lastSync = now;
-    syncImages(view,viewport);
+    moved(view,viewport);
   }
   function render(view) {
     view.zoomTiles?.accessChanged();
@@ -355,10 +364,20 @@
     views.set(map,view);map.whenReady(()=>{shadeFog(view);view.ready=true;render(view)});
     map.on('movestart',()=>{view.moving=true;syncMistTargets();});
     map.on('zoomstart',()=>{view.zooming=true;});
-    map.on('zoomanim',()=>{if (view.closed?.length) setMistHidden(view,false);});
+    map.on('zoomanim',e=>{
+      if (!view.mistOffscreen || !view.closed?.length) return;
+      // The map uses Simple CRS. Keep the full-atlas mist mask asleep when
+      // both the pinch and its target rectangle are entirely inland.
+      if (e?.center && map.options?.crs?.scale && map.getSize) {
+        const half=map.getSize().divideBy(2*map.options.crs.scale(e.zoom));
+        const {lat,lng}=e.center;
+        if (lat-half.y>40 && lat+half.y<675 && lng-half.x>40 && lng+half.x<1240) return;
+      }
+      setMistHidden(view,false);
+    });
     map.on('zoomend',()=>{view.zooming=false;});
     map.on('move',()=>onDrag(view));
-    map.on('moveend',()=>{view.moving=false;syncImages(view);});
+    map.on('moveend',()=>{view.moving=false;moved(view);});
     map.on('resize',()=>syncImages(view));
     // The map and editor can trade visibility without a Leaflet moveend.
     const mistObserver = typeof ResizeObserver === "function" ? new ResizeObserver(()=>{

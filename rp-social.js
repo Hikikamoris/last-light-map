@@ -416,8 +416,8 @@
   }
   function updateRangeTree(node) {
     if (!node || node.nodeType !== 1) return;
-    if (node.matches && node.matches('input[type="range"]')) updateRangeVisual(node);
-    if (node.querySelectorAll) node.querySelectorAll('input[type="range"]').forEach(updateRangeVisual);
+    if (node.localName === "input" && node.type === "range") updateRangeVisual(node);
+    if (node.firstElementChild) node.querySelectorAll('input[type="range"]').forEach(updateRangeVisual);
   }
   document.addEventListener("input", function (event) { if (event.target.matches && event.target.matches('input[type="range"]')) updateRangeVisual(event.target); }, true);
   document.addEventListener("change", function (event) { if (event.target.matches && event.target.matches('input[type="range"]')) updateRangeVisual(event.target); }, true);
