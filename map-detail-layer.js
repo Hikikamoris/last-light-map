@@ -14,6 +14,55 @@
   var ORIGINAL_ZOOM=.75;
   var OVERVIEW_FALLBACK_DELAY=15000;
 
+  // Leaflet normally resizes each raster for every intermediate pinch frame.
+  // Keep the laid-out dimensions fixed for that gesture, then project once at
+  // the exact final scale. This never changes the source resolution or filter.
+  let MotionOverlay;
+  function terrainOverlay(image, bounds, options) {
+    const L = window.L;
+    if (!phone || !L.ImageOverlay?.extend || !L.DomUtil?.setTransform) {
+      return L.imageOverlay(image, bounds, options);
+    }
+    if (!MotionOverlay) {
+      MotionOverlay = L.ImageOverlay.extend({
+        getEvents() {
+          const events = L.ImageOverlay.prototype.getEvents.call(this);
+          events.zoomend = this._finishPinch;
+          return events;
+        },
+        _project(bounds) {
+          // Project both corners. Rounded dimensions from a previous zoom
+          // would otherwise magnify a one-pixel error into a visible seam.
+          const el = this._image;
+          const size = bounds.getSize();
+          const sx = size.x / parseFloat(el.style.width);
+          const sy = size.y / parseFloat(el.style.height);
+          const {x,y} = bounds.min;
+          el.style[L.DomUtil.TRANSFORM] = "translate3d(" + x + "px," + y + "px,0) scale(" + sx + "," + sy + ")";
+        },
+        _reset(event) {
+          if (event?.pinch && this._zoomAnimated && this._image?.style.width && parseFloat(this._image.style.height) > 0 && parseFloat(this._image.style.width) > 0) {
+            this._project(new L.Bounds(this._map.latLngToLayerPoint(this._bounds.getNorthWest()),
+              this._map.latLngToLayerPoint(this._bounds.getSouthEast())));
+            this._pinching = true;
+            return;
+          }
+          this._pinching = false;
+          L.ImageOverlay.prototype._reset.call(this);
+        },
+        _animateZoom(event) {
+          if (!this._pinching) return L.ImageOverlay.prototype._animateZoom.call(this, event);
+          const map = this._map;
+          this._project(map._latLngBoundsToNewLayerBounds(this._bounds, event.zoom, event.center));
+        },
+        _finishPinch() {
+          if (this._pinching && this._map) this._reset();
+        }
+      });
+    }
+    return new MotionOverlay(image, bounds, options);
+  }
+
   function notifyTerrainChanged(map) {
     map.fire("ll:terrain-change");
   }
@@ -21,7 +70,7 @@
   // Paint a lightweight overview before asking for the full raster.
   function attachBase(map,bounds) {
     if(originals.has(map))return originals.get(map).overview;
-    var overview=window.L.imageOverlay(overviewUrl,bounds,{opacity:0,className:"map-base-overview",alt:"Обзор карты"});
+    var overview=terrainOverlay(overviewUrl,bounds,{opacity:0,className:"map-base-overview",alt:"Обзор карты"});
     var baseState={overview:overview, overviewReady:false, fullReady:false};
     var full=null,fallback=false,retryAt=0,stopped=false;
     var overviewTimer=null,retryTimer=null,autoRetryUsed=false,failures=0;
@@ -38,9 +87,14 @@
       // A retry can bypass a cached error without changing normal cache reuse.
       var selectedUrl=phone?mobileUrl:originalUrl;
       var url=failures?selectedUrl+"&retry="+Date.now()+"-"+failures:selectedUrl;
-      var layer=window.L.imageOverlay(url,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
+      var layer=terrainOverlay(url,bounds,{opacity:0,className:"map-base-full",alt:"Карта"});
       full=layer;
-      layer.once("load",function(){
+      layer.once("load",async function(){
+        // Leave the overview underneath until the full photo is paintable.
+        const photo = layer.getElement?.();
+        if (photo?.decode) {
+          try { await photo.decode(); } catch { /* use the native image load fallback */ }
+        }
         if(stopped||full!==layer)return;
         layer.setOpacity(1);
         baseState.fullReady=true;
@@ -157,22 +211,28 @@
       return true;
     }
 
+    var terrainDirty = false;
     function updateStatus() {
       var pending = false;
       wanted.forEach(function (id) { var record = records.get(id); if (record && (record.state === "queued" || record.state === "loading")) pending = true; });
-      status.hidden = !isVisible() || !pending || map.getZoom() < MIN_ZOOM;
-      notifyTerrainChanged(map);
+      var hidden = !pending || !isVisible() || map.getZoom() < MIN_ZOOM;
+      if (status.hidden !== hidden) status.hidden = hidden;
+      if (terrainDirty) {
+        terrainDirty = false;
+        notifyTerrainChanged(map);
+      }
     }
 
     function hide(record) {
       if (!record.overlay) return;
       map.removeLayer(record.overlay);
       record.overlay = null;
+      terrainDirty = true;
     }
 
     function show(record) {
       if (disposed || record.overlay || record.state !== "ready" || !wanted.has(record.id) || map.getZoom() < MIN_ZOOM || !isVisible()) return;
-      var overlay = window.L.imageOverlay(record.photo, record.bounds, {
+      var overlay = terrainOverlay(record.photo, record.bounds, {
         pane: PANE, interactive: false, bubblingMouseEvents: false,
         opacity: 1, className: "map-detail-tile"
       });
@@ -184,6 +244,7 @@
         scheduleRetry();
       });
       record.overlay = overlay;
+      terrainDirty = true;
       overlay.addTo(map);
     }
 
@@ -252,7 +313,12 @@
         pump();
         scheduleRetry();
       }
-      photo.onload = function () { finish(photo.naturalWidth > 0 && photo.naturalHeight > 0); };
+      photo.onload = async function () {
+        try {
+          if (photo.decode) await photo.decode();
+          finish(photo.naturalWidth > 0 && photo.naturalHeight > 0);
+        } catch { finish(false); }
+      };
       photo.onerror = function () { finish(false); };
       // A retry must not reuse a cached network error or broken image.
       photo.src = record.failures ? record.url + "&retry=" + Date.now() + "-" + record.failures : record.url;
@@ -267,6 +333,19 @@
       updateStatus();
     }
 
+    // During a continuous swipe load the next strip as it comes into view,
+    // instead of waiting for inertia to finish. Reconcile only at crossings.
+    var lastRange = "", sampledAt = 0;
+    function rangeId(range) {
+      return range ? [range.firstColumn, range.lastColumn, range.firstRow, range.lastRow].join(",") : "";
+    }
+    function sampleMove() {
+      if (disposed || document.hidden || map.getZoom() < MIN_ZOOM) return;
+      var now = Date.now();
+      if (now - sampledAt < 90) return;
+      sampledAt = now;
+      if (rangeId(tileRange(map.getBounds())) !== lastRange) refresh();
+    }
     function refresh() {
       if (disposed || !started) return;
       if (document.hidden) {
@@ -302,6 +381,7 @@
           }
         }
       }
+      lastRange = rangeId(range);
       wanted = new Set(next.map(function (record) { return record.id; }));
       // Keep recently viewed neighbours mounted during back-and-forth swipes.
       // trimCache bounds their lifetime. Zooming out still removes every tile.
@@ -353,6 +433,7 @@
       started = true;
       if (phone) {
         map.on("movestart", moving);
+        map.on("move", sampleMove);
         map.on("moveend", settled);
       }
       map.on("moveend zoomend resize", viewportChanged);
@@ -372,6 +453,7 @@
       if (sizeObserver) sizeObserver.disconnect();
       if (phone) {
         map.off("movestart", moving);
+        map.off("move", sampleMove);
         map.off("moveend", settled);
         settled();
       }
@@ -471,7 +553,7 @@
       const previous = tile.layer;
       const image = tile.versions[selected].photo;
       image.dataset.terrainLevel = String(selected);
-      tile.layer = L.imageOverlay(image, tile.bounds, {
+      tile.layer = terrainOverlay(image, tile.bounds, {
         pane: paneName, className, alt: ""
       }).addTo(map);
       tile.selected = selected;
@@ -540,15 +622,17 @@
     pane.style.pointerEvents = "none";
     const limit = phone ? 2 : 3;
     const records = new Map(), pending = new Set(), failures = new Map();
+    // A tile belongs to the map, not to the gesture that started its download.
+    // Keep useful requests and decoded neighbours across move/zoom boundaries.
+    let wanted = new Set(), nearby = new Set(), enabled = false, rangeKey = "";
     let queue = [], moving = false, zooming = false, closed = false, timer = null;
-    let observer, clock = 0;
+    let observer, clock = 0, lastSample = 0, revealTimer = null;
+    const staged = new Set();
+    const budget = phone ? 4 : 8;
     const allowed = tile => !tile.restricted || canRead(tile.parent);
-    const eligible = () => !closed && !document.hidden && (host.clientWidth || host.offsetWidth) > 0 &&
-      (host.clientHeight || host.offsetHeight) > 0 &&
-      map.getZoom() >= zoomThreshold();
-    const active = () => !moving && !zooming && eligible();
-    const current = item => records.get(item.tile.id) === item && active() && allowed(item.tile);
-
+    const current = item => !closed && records.get(item.tile.id) === item && allowed(item.tile);
+    const visible = () => !document.hidden && (host.clientWidth || host.offsetWidth) > 0 &&
+      (host.clientHeight || host.offsetHeight) > 0;
     function unmount(item) {
       if (!item.layer) return;
       if (map.removeLayer) map.removeLayer(item.layer);
@@ -569,35 +653,27 @@
       if (item.url) URL.revokeObjectURL(item.url);
     }
 
-    // Present all newly decoded, visible quarters together. Never demote an
-    // existing sharp image while panning or wait indefinitely for a slow tile.
-    const staged = new Set();
-    let revealTimer = null;
-    function reveal() {
-      clearTimeout(revealTimer);
-      revealTimer = null;
-      for (const item of staged) {
-        if (current(item) && !pending.has(item)) mount(item);
-      }
-      staged.clear();
-    }
     function mount(item) {
-      if (item.layer || !current(item)) return;
+      if (!enabled || item.layer || !current(item) || pending.has(item)) return;
       const className = "map-zoom-tile " + (item.tile.restricted ? "map-zoom-private" : "map-zoom-public");
-      item.layer = window.L.imageOverlay(item.photo, item.tile.bounds, {
+      item.layer = terrainOverlay(item.photo, item.tile.bounds, {
         pane: paneName, interactive: false, bubblingMouseEvents: false, className, alt: ""
       });
-      item.layer.once?.("error", () => release(item));
+      item.layer.once?.("error", () => { release(item); defer(item.tile); });
       item.layer.addTo(map);
     }
 
-    // Retry a transient error once while the view is still at rest. A gesture,
-    // a permission change or an offline tab must not start a stale download.
+    function reveal() {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+      for (const item of staged) if (wanted.has(item.tile.id) || nearby.has(item.tile.id)) mount(item);
+      staged.clear();
+    }
+
     function forgetFailure(id) {
       clearTimeout(failures.get(id)?.timer);
       failures.delete(id);
     }
-
     function defer(tile) {
       const first = !failures.has(tile.id);
       forgetFailure(tile.id);
@@ -612,7 +688,7 @@
       item.photo.onload = item.photo.onerror = null;
       if (ok && current(item)) {
         forgetFailure(item.tile.id);
-        staged.add(item);
+        if (wanted.has(item.tile.id) || nearby.has(item.tile.id)) staged.add(item);
       } else {
         if (!ok && current(item)) defer(item.tile);
         release(item);
@@ -637,7 +713,7 @@
           src = url.href;
         }
         photo.decoding = "async";
-        photo.fetchPriority = "low";
+        photo.fetchPriority = wanted.has(tile.id) ? "auto" : "low";
         if (photo.dataset) photo.dataset.zoomTile = tile.id;
         photo.onerror = () => settle(item, false);
         photo.onload = async () => {
@@ -651,7 +727,7 @@
     }
 
     function pump() {
-      if (!active()) return;
+      if (closed || !enabled || document.hidden) return;
       while (pending.size < limit && queue.length) {
         const tile = queue.shift();
         if (records.has(tile.id) || !allowed(tile) || Date.now() < failures.get(tile.id)?.until) continue;
@@ -661,86 +737,129 @@
         item.timeout = setTimeout(() => settle(item, false), 20000);
         request(item);
       }
-      if (!pending.size && !queue.length) reveal();
-      else if (staged.size && !revealTimer) revealTimer = setTimeout(reveal, 1200);
+      if (!staged.size) return;
+      // Preserve a coordinated first paint at rest. A neighbour being fetched
+      // speculatively must never block visible detail.
+      const waiting = queue.some(t => wanted.has(t.id)) ||
+        Array.from(pending).some(item => wanted.has(item.tile.id));
+      if (moving || zooming || !waiting) reveal();
+      else if (!revealTimer) revealTimer = setTimeout(reveal, 620);
     }
 
-    function pause() {
+    function suspend(reuse) {
+      enabled = false;
+      rangeKey = "";
+      queue = [];
+      wanted.clear();
+      nearby.clear();
       clearTimeout(revealTimer);
       revealTimer = null;
       staged.clear();
-      clearTimeout(timer);
-      timer = null;
-      queue = [];
-      for (const item of pending) release(item);
+      failures.forEach((v, id) => forgetFailure(id));
+      let keep = reuse ? budget : 0;
+      const newest = Array.from(records.values()).sort((a, b) => b.used - a.used);
+      for (const item of newest) {
+        if (keep && !pending.has(item) && allowed(item.tile)) { unmount(item); keep--; }
+        else release(item);
+      }
     }
 
-    function refresh() {
+    function refresh(inMotion = false) {
+      clearTimeout(timer);
       timer = null;
-      if (!active()) return;
-      const tiles = zoomCells(map.getBounds(), canRead);
-      const wanted = new Set(tiles.map(tile => tile.id));
-      for (const id of failures.keys()) if (!wanted.has(id)) forgetFailure(id);
+      if (closed) return;
+      lastSample = Date.now();
+      if (!visible()) return suspend(false);
+      if (map.getZoom() < zoomThreshold()) {
+        // A live pinch can reverse before the fingers lift. Do not tear down
+        // the high layer until the final scale and lower layer are settled.
+        if (!moving && !zooming) suspend(map.getZoom() >= zoomThreshold() - .5);
+        return;
+      }
+      enabled = true;
+      const bounds = map.getBounds();
+      const tiles = zoomCells(bounds, canRead);
+      const ids = new Set(tiles.map(tile => tile.id));
+      const connection = window.navigator?.connection;
+      const mayWarm = phone && tiles.length && tiles.length < budget &&
+        !connection?.saveData && !/^(slow-)?2g$/.test(connection?.effectiveType) && bounds.pad;
+      // Warm only public neighbours close to a screen edge. Protected quarters
+      // are fetched on demand and are always checked again after decoding.
+      const ahead = mayWarm ? zoomCells(bounds.pad(.36), () => false)
+        .filter(tile => !ids.has(tile.id)).slice(0, Math.min(2, budget - tiles.length)) : [];
+      const signature = tiles.map(t => t.id).join(",") + "|" + ahead.map(t => t.id).join(",");
+      if (inMotion && signature === rangeKey) {
+        if (staged.size) reveal();
+        return;
+      }
+      rangeKey = signature;
+      wanted = ids;
+      nearby = new Set(ahead.map(t => t.id));
+      for (const id of failures.keys()) if (!wanted.has(id) && !nearby.has(id)) forgetFailure(id);
       const idle = [];
       for (const item of records.values()) {
-        if (!allowed(item.tile)) release(item);
-        else if (!wanted.has(item.tile.id)) {
-          if (pending.has(item)) release(item);
-          else { staged.delete(item); unmount(item); idle.push(item); }
-        }
-      }
-      // A decoded 1926 x 1722 quarter costs ~13 MB. Only cache offscreen
-      // neighbours when visible quarters leave room. Never drop visible detail.
-      const idleLimit = Math.max(0, Math.min(phone ? 1 : 2, (phone ? 4 : 8) - wanted.size));
-      idle.sort((a,b) => b.used - a.used).slice(idleLimit).forEach(release);
-      queue = [];
-      for (const tile of tiles) {
-        const item = records.get(tile.id);
-        if (!item) queue.push(tile);
-        else {
+        const id = item.tile.id;
+        if (!allowed(item.tile)) { release(item); continue; }
+        if (wanted.has(id)) {
           item.used = ++clock;
-          if (!pending.has(item) && !item.layer) staged.add(item);
+          if (!staged.has(item)) mount(item);
+        } else {
+          if (nearby.has(id)) {
+            if (!staged.has(item)) mount(item);
+            continue;
+          }
+          staged.delete(item);
+          idle.push(item);
         }
       }
+      // A decoded quarter costs about 13 MB. Keep the recent return path
+      // mounted while it fits, evicting old offscreen entries first.
+      const slots = Math.max(0, budget - wanted.size - nearby.size);
+      idle.sort((a,b) => b.used - a.used).slice(slots).forEach(release);
+      queue = tiles.filter(tile => !records.has(tile.id) && !(Date.now() < failures.get(tile.id)?.until));
+      let needed = Math.min(limit, queue.length) - (limit - pending.size);
+      for (const item of pending) {
+        if (needed <= 0) break;
+        if (!wanted.has(item.tile.id)) { release(item); needed--; }
+      }
+      for (const tile of ahead) if (!records.has(tile.id)) queue.push(tile);
       pump();
     }
 
     function schedule(event) {
-      clearTimeout(timer);
+      if (closed) return;
       if (event?.type === "online") failures.forEach((v, id) => forgetFailure(id));
-      if (!eligible()) {
-        failures.forEach((v, id) => forgetFailure(id));
-        pause();
-        for (const item of records.values()) release(item);
-      } else if (!moving && !zooming) {
-        timer = setTimeout(refresh, 130);
-      }
+      if (document.hidden) { clearTimeout(timer); timer = null; suspend(false); return; }
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 0);
     }
-
     function accessChanged() {
-      // Rights changes must take effect synchronously, including in an inactive
-      // tab or during a gesture. Cached private images are subject to the same rule.
       for (const item of records.values()) if (!allowed(item.tile)) release(item);
       for (const [id, entry] of failures) if (!allowed(entry.tile)) forgetFailure(id);
       queue = queue.filter(allowed);
       schedule();
     }
 
-    const onMove = () => { moving = true; pause(); };
-    const onZoom = () => { zooming = true; pause(); };
+    // Sample the motion at most once per 72 ms. The map pane itself moves
+    // every frame without a DOM scan, network restart or tile detachment.
+    function sample() {
+      if (closed || (!moving && !zooming) || timer !== null || document.hidden) return;
+      timer = setTimeout(() => refresh(true), Math.max(0, 72 - (Date.now() - lastSample)));
+    }
+    const onMove = () => { moving = true; };
+    const onZoom = () => { zooming = true; };
     const moved = () => { moving = false; schedule(); };
     const zoomed = () => { zooming = false; schedule(); };
-    const events = {movestart:onMove, zoomstart:onZoom, moveend:moved, zoomend:zoomed, resize:schedule};
+    const events = {movestart:onMove, zoomstart:onZoom, move:sample, moveend:moved, zoomend:zoomed, resize:schedule};
     function destroy() {
       if (closed) return;
       closed = true;
-      pause();
-      for (const item of records.values()) release(item);
+      clearTimeout(timer);
+      suspend(false);
       for (const [name, handler] of Object.entries(events)) map.off?.(name, handler);
       observer?.disconnect();
       document.removeEventListener?.("visibilitychange", schedule);
       window.removeEventListener?.("online", schedule);
-      failures.forEach((v, id) => forgetFailure(id));
       zoomAttached.delete(map);
     }
     const controller = {accessChanged, destroy};
@@ -757,5 +876,5 @@
     return controller;
   }
 
-  window.LLMapDetail = { attach, attachBase, terrainLevelAt, createTerrainArtwork, attachZoom };
+  window.LLMapDetail = { terrainOverlay, attach, attachBase, terrainLevelAt, createTerrainArtwork, attachZoom };
 }());

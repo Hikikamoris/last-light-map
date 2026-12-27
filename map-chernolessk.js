@@ -33,24 +33,43 @@
     const z=Math.imul(x+51,374761393)^Math.imul(y+29,668265263)^Math.imul(seed,1446648773);
     return ((Math.imul(z^(z>>>13),1274126177)>>>0)%65536)/65536;
   }
-  function noise(x,y,seed) {
-    const ix=Math.floor(x), iy=Math.floor(y);
-    const a=fade(x-ix), b=fade(y-iy);
-    const lo=hash(ix,iy,seed)*(1-a)+hash(ix+1,iy,seed)*a;
-    const hi=hash(ix,iy+1,seed)*(1-a)+hash(ix+1,iy+1,seed)*a;
-    return lo*(1-b)+hi*b;
+  // Geometry is shared by every plume. Evaluate each noise lattice point
+  // only once, keeping the original seed, interpolation and pixel values.
+  const size=104;
+  function noiseField(scale, offset, seed) {
+    const stride=scale+1, values=new Float64Array(stride*stride);
+    for(let j=0;j<stride;j++) for(let i=0;i<stride;i++) values[j*stride+i]=hash(i+offset,j,seed);
+    const weight=new Float64Array(size), index=new Uint8Array(size);
+    for(let i=0;i<size;i++) {
+      const t=(i+.5)/size*scale;
+      index[i]=Math.floor(t);
+      weight[i]=fade(t-index[i]);
+    }
+    return (x,y) => {
+      const i=index[y]*stride+index[x], a=weight[x], b=weight[y];
+      const lo=values[i]*(1-a)+values[i+1]*a;
+      const hi=values[i+stride]*(1-a)+values[i+stride+1]*a;
+      return lo*(1-b)+hi*b;
+    };
   }
+  let distances;
   function smokeSprite(seed) {
-    const size=104, canvas=bitmap(size,size), layer=canvas.getContext('2d');
+    const canvas=bitmap(size,size), layer=canvas.getContext('2d');
+    if (!distances) {
+      distances = new Float64Array(size*size);
+      for (let y=0;y<size;y++) for (let x=0;x<size;x++) {
+        distances[y*size+x]=Math.hypot((x+.5)/size*2-1,(y+.5)/size*2-1);
+      }
+    }
+    const coarse=noiseField(4,7,seed), mid=noiseField(10,3,seed+2);
+    const fine=noiseField(24,0,seed+3), shadeField=noiseField(5,0,seed+4);
     const image=layer.createImageData(size,size), data=image.data;
     for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
-      const px=(x+.5)/size, py=(y+.5)/size;
-      const u=px*2-1,v=py*2-1;
-      const distance=Math.hypot(u,v);
-      const vapor=noise(px*4+7,py*4,seed)*.58+noise(px*10+3,py*10,seed+2)*.29+noise(px*24,py*24,seed+3)*.13;
+      const py=(y+.5)/size, distance=distances[y*size+x];
+      const vapor=coarse(x,y)*.58+mid(x,y)*.29+fine(x,y)*.13;
       const edge=fade((1-distance+(vapor-.5)*.48)/.68)*fade((1-distance)/.26);
       const density=edge*fade((vapor-.15)/.65);
-      const shade=44+noise(px*5,py*5,seed+4)*29+(1-py)*12;
+      const shade=44+shadeField(x,y)*29+(1-py)*12;
       const i=(y*size+x)*4;
       data[i]=shade; data[i+1]=shade-1; data[i+2]=shade-4;
       data[i+3]=Math.round(196*density);
@@ -58,15 +77,30 @@
     layer.putImageData(image,0,0);
     return canvas;
   }
-  let smoke;
+  const smoke=[];
+  const spriteCount=13;
+  let queued=false;
+  function nextSprite() { smoke.push(smokeSprite(17+smoke.length*57)); }
+  function warmSmoke() {
+    if (queued || smoke.length===spriteCount || document.hidden) return;
+    queued=true;
+    const run=()=>{
+      queued=false;
+      if (smoke.length===spriteCount || document.hidden) return;
+      nextSprite();
+      warmSmoke();
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(run);
+    else setTimeout(run, 45);
+  }
 
   const plumeLife=10.8;
   const particleCount=22;
   function drawSmoke(ctx, time, fire) {
-    if(!smoke) smoke=Array.from({length:13},(_,i)=>smokeSprite(17+i*57));
+    while(smoke.length<spriteCount) nextSprite();
     const {x,y,plume,seed,density=1}=fire;
+    const step=(time+seed*.23)*particleCount/plumeLife;
     for(let order=particleCount-1;order>=0;order--) {
-      const step=(time+seed*.23)*particleCount/plumeLife;
       const life=Math.floor(step)-order;
       const age=(step-life)/particleCount;
       const spread=hash(life,21,seed)-.5;
@@ -159,7 +193,9 @@
 
     // Static damage is part of every raster level. Only smoke and fire animate.
     const plumes = sources.map(plumeSpec);
-    const interval = matchMedia('(pointer: coarse)').matches ? 68 : 44;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    const interval = touch ? 68 : 44;
+    let resumeTimer;
     let visible = true, moving = false, zooming = false, disposed = false;
     let timer = 0, scheduled = 0, active = [];
 
@@ -184,6 +220,7 @@
     function refresh() {
       scheduled = 0;
       if (moving || zooming || !canRender()) { stop(); return; }
+      warmSmoke();
       const view = map.getBounds();
       const quality = window.LLMapDetail.terrainLevelAt;
       if (quality(map) >= 0) {
@@ -193,6 +230,19 @@
       }
       active.forEach(plume => { if (!plume.paint) plume.paint = createPlume(map, plume); });
       if (!timer) frame();
+      // Prepare one still frame just outside the phone viewport. Starting
+      // the flame renderer as a plume first crosses the edge can block a
+      // swipe. Offscreen surfaces never run a continuous animation.
+      if (touch && quality(map) >= 0 && map.getZoom() >= 1.5) {
+        const near = view.pad(.7);
+        const zoom = map.getZoom();
+        for (const plume of plumes) {
+          if (active.includes(plume) || plume.preparedAt === zoom || !near.intersects(plume.bounds)) continue;
+          if (!plume.paint) plume.paint = createPlume(map, plume);
+          plume.paint(motion.matches ? 3.2 : performance.now() / 1000 + 3.2);
+          plume.preparedAt = zoom;
+        }
+      }
     }
 
     function scheduleRefresh() {
@@ -200,8 +250,13 @@
       scheduled = requestAnimationFrame(refresh);
     }
 
-    function onMoveStart() { moving = true; stop(); }
-    function onMoveEnd() { moving = false; scheduleRefresh(); }
+    function onMoveStart() { clearTimeout(resumeTimer); moving = true; stop(); }
+    function resume() { moving = false; scheduleRefresh(); }
+    function onMoveEnd() {
+      clearTimeout(resumeTimer);
+      if (touch && moving) resumeTimer = setTimeout(resume, 130);
+      else resume();
+    }
     function onZoomStart() { zooming = true; stop(); }
     function onZoomEnd() { zooming = false; scheduleRefresh(); }
 
@@ -220,6 +275,7 @@
     document.addEventListener('visibilitychange', scheduleRefresh);
     map.once('unload', () => {
       disposed = true;
+      clearTimeout(resumeTimer);
       stop();
       if (scheduled) cancelAnimationFrame(scheduled);
       observer.disconnect();

@@ -44,6 +44,7 @@
     const rgba = imageData.data;
     const size = width * height;
     const candidate = new Uint8Array(size);
+    let foundWater = false;
     const queue = new Int32Array(size);
     for (let i = 0; i < size; i++) {
       const j = i * 4, r = rgba[j], g = rgba[j + 1], b = rgba[j + 2];
@@ -66,10 +67,65 @@
         if ((p + 1) % width > 0 && candidate[p + 1]) { queue[count++] = p + 1; candidate[p + 1] = 0; }
       }
       if (count < 90 || total / count > 46 || tint / count > 5.2) continue;
+      foundWater = true;
       for (let n = 0; n < count; n++) rgba[queue[n] * 4 + 3] = 255;
     }
+    if (!foundWater) return null;
     ctx.putImageData(imageData, 0, 0);
     return canvas;
+  }
+
+  // A conservative occupancy index of the actual shoreline alpha. Only a
+  // proven empty viewport may skip ripples. Mask sampling stays full quality.
+  const cell = 16;
+  let coverage;
+  function indexShore(mask) {
+    if (coverage) return coverage;
+    coverage = new Promise(resolve => {
+      const w = mask.naturalWidth, h = mask.naturalHeight;
+      const cols = Math.ceil(w / cell);
+      const wet = new Uint8Array(cols * Math.ceil(h / cell));
+      const strip = makeCanvas(w, 96);
+      const read = strip.getContext('2d', {willReadFrequently:true});
+      let top = 0;
+      function sample() {
+        try {
+          const height = Math.min(strip.height, h - top);
+          read.clearRect(0,0,w,height);
+          read.drawImage(mask,0,top,w,height,0,0,w,height);
+          const pixels = read.getImageData(0,0,w,height).data;
+          for (let y = 0; y < height; y++) {
+            const row = Math.floor((top+y)/cell) * cols;
+            for (let x = 0; x < w; x++) {
+              if (pixels[4*(y*w+x)+3]) wet[row+Math.floor(x/cell)] = 1;
+            }
+          }
+          top += height;
+          if (top < h) idle(sample);
+          else resolve({w,h,cols,wet});
+        } catch { resolve(null); }
+      }
+      idle(sample);
+    });
+    return coverage;
+  }
+  function idle(fn) {
+    if (window.requestIdleCallback) window.requestIdleCallback(fn, {timeout: 300});
+    else setTimeout(fn, 35);
+  }
+  function hasWater(index, rect, w, h) {
+    if (!index) return true;
+    const [left,top,width,height] = rect;
+    const u = index.w / (cell*width), v = index.h / (cell*height);
+    // Include neighbouring cells for bilinear filtering near a shoreline.
+    const x0 = Math.max(0, Math.floor(-left*u)-1);
+    const y0 = Math.max(0, Math.floor(-top*v)-1);
+    const x1 = Math.min(index.cols, Math.ceil((w-left)*u)+1);
+    const y1 = Math.min(Math.ceil(index.h/cell), Math.ceil((h-top)*v)+1);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      if (index.wet[y*index.cols+x]) return true;
+    }
+    return false;
   }
 
   function attach(map) {
@@ -80,7 +136,7 @@
     pane.style.zIndex = '415';
     pane.style.pointerEvents = 'none';
     const canvas = makeCanvas(1, 1);
-    canvas.className = 'leaflet-zoom-hide';
+    canvas.className = 'leaflet-zoom-animated';
     canvas.setAttribute('aria-hidden', 'true');
     canvas.style.cssText = 'position:absolute;pointer-events:none';
     pane.append(canvas);
@@ -92,6 +148,8 @@
     let wave, cloud, crest, viewport, scale, pixelsPerUnit, origin, ratio, extent;
     let visible = true, moving = false, zooming = false, disposed = false, timer = null, dirty = true;
     let activeRegions = [];
+    let wet = false, painted = false, anchor, frameZoom, padX = 0, padY = 0;
+    let pendingMask = false;
     function active() {
       return !disposed && visible && !document.hidden && !reducedMotion.matches &&
         container.offsetWidth > 0 && container.offsetHeight > 0;
@@ -100,37 +158,53 @@
       if (timer !== null) clearTimeout(timer);
       timer = null;
     }
-    function clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); }
+    function clear() {
+      if (painted) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      painted = false;
+    }
 
     function project(bounds) {
       const nw = map.latLngToContainerPoint(bounds.getNorthWest());
       const se = map.latLngToContainerPoint(bounds.getSouthEast());
-      return [nw.x * ratio, nw.y * ratio, (se.x - nw.x) * ratio, (se.y - nw.y) * ratio];
+      return [(nw.x+padX) * ratio, (nw.y+padY) * ratio, (se.x - nw.x) * ratio, (se.y - nw.y) * ratio];
     }
 
     function layout() {
       viewport = map.getSize();
       ratio = Math.min(1, 1200 / Math.max(1, viewport.x), 900 / Math.max(1, viewport.y));
-      const w = Math.max(1, Math.round(viewport.x * ratio));
-      const h = Math.max(1, Math.round(viewport.y * ratio));
+      // Keep short pans covered by the last rendered frame. Never reduce
+      // pixel density or exceed the original 1200 x 900 canvas budget.
+      padX = touch ? Math.max(0, Math.floor(Math.min(viewport.x*.25,(1200/ratio-viewport.x)/2))) : 0;
+      padY = touch ? Math.max(0, Math.floor(Math.min(viewport.y*.14,(900/ratio-viewport.y)/2))) : 0;
+      const width = viewport.x+2*padX, height = viewport.y+2*padY;
+      const w = Math.max(1, Math.round(width * ratio));
+      const h = Math.max(1, Math.round(height * ratio));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = stencil.width = w;
         canvas.height = stencil.height = h;
       }
-      canvas.style.width = viewport.x + 'px';
-      canvas.style.height = viewport.y + 'px';
-      L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
-      origin = map.latLngToContainerPoint([715, 0]).multiplyBy(ratio);
+      canvas.style.width = width + 'px';
+      canvas.style.height = height + 'px';
+      anchor = map.containerPointToLatLng([-padX, -padY]);
+      frameZoom = map.getZoom();
+      L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([-padX, -padY]));
+      origin = map.latLngToContainerPoint([715, 0]).add([padX,padY]).multiplyBy(ratio);
       scale = map.options.crs.scale(map.getZoom());
       pixelsPerUnit = scale * ratio;
-      extent = map.getBounds();
+      extent = L.latLngBounds(anchor, map.containerPointToLatLng([viewport.x+padX, viewport.y+padY]));
+      wet = false;
       activeRegions = [];
       stencilCtx.clearRect(0, 0, w, h);
       for (const region of [baseRegion, ...sectors.values()]) {
+        region.rect = null;
         if (!extent.intersects(region.bounds)) continue;
         const rect = project(region.bounds);
         activeRegions.push(rect);
-        if (region.mask) stencilCtx.drawImage(region.mask, ...rect);
+        region.rect = rect;
+        if (region.mask && hasWater(region.index, rect, w, h)) {
+          wet = true;
+          stencilCtx.drawImage(region.mask, ...rect);
+        }
       }
       dirty = false;
     }
@@ -151,10 +225,6 @@
     // staggered with quiet intervals, and each bank dissolves at either end.
     function clouds(t) {
       if (!cloud || !activeRegions.length) return;
-      ctx.save();
-      ctx.beginPath();
-      for (const rect of activeRegions) ctx.rect(...rect);
-      ctx.clip();
       const elapsed = t + 42;
       const cycle = Math.floor(elapsed / 138);
       const age = elapsed % 138;
@@ -167,7 +237,6 @@
         cloudBank(cx - 118, cy + 40, 135, .12 * fade);
         cloudBank(cx + 166, cy - 36, 104, .095 * fade);
       }
-      ctx.restore();
     }
 
     function cloudBank(x, y, units, opacity) {
@@ -175,8 +244,14 @@
       const left = origin.x + x * pixelsPerUnit - w / 2;
       const top = origin.y + y * pixelsPerUnit - h / 2;
       if (left + w < 0 || top + h < 0 || left >= canvas.width || top >= canvas.height) return;
+      ctx.save();
+      ctx.beginPath();
+      for (const rect of activeRegions) ctx.rect(...rect);
+      ctx.clip();
       ctx.globalAlpha = opacity;
       ctx.drawImage(cloud, left, top, w, h);
+      ctx.restore();
+      painted = true;
     }
 
     function tick() {
@@ -186,7 +261,8 @@
       if (dirty) layout();
       clear();
       const seconds = performance.now() / 1000;
-      if (crest && activeRegions.length) {
+      if (crest && wet) {
+        painted = true;
         ripples(seconds, 1, .10, .19, .40);
         ripples(seconds, 1.77, -.05, .11, .26);
         ctx.globalAlpha = 1;
@@ -208,6 +284,11 @@
         loadTextures().then(([shoreline, waves, sprite]) => {
           if (disposed) return;
           baseRegion.mask = shoreline;
+          if (shoreline) indexShore(shoreline).then(index => {
+            if (disposed || !index) return;
+            baseRegion.index = index;
+            dirty = true;
+          });
           wave = waves;
           cloud = sprite;
           crest = wave && ctx.createPattern(wave, 'repeat');
@@ -215,7 +296,7 @@
           wake();
         });
       }
-      if (timer === null && (wave || cloud)) tick();
+      if (timer === null && (wave || cloud)) timer = setTimeout(tick, 0);
     }
 
     function layoutChanged() { dirty = true; wake(); }
@@ -229,47 +310,69 @@
       moving = true;
       stop();
     }
-    function resume() { moving = false; layoutChanged(); }
+    function resume() { moving = false; prepareMasks(); layoutChanged(); }
     function moveEnd() {
       clearTimeout(resumeTimer);
       if (touch && moving && !zooming) resumeTimer = setTimeout(resume, 130);
       else resume();
     }
-    function zoomStart() { zooming = true; stop(); clear(); }
+    // The upper-left point and scale are relative to the original frame,
+    // including across several continuous pinch gestures. No clear per zoom.
+    function transformFrame(event) {
+      if (!painted || !anchor) return;
+      const anim = event.type === 'zoomanim';
+      const position = anim ? map._latLngToNewLayerPoint(anchor,event.zoom,event.center)
+        : map.latLngToLayerPoint(anchor);
+      L.DomUtil.setTransform(canvas,position,map.getZoomScale(anim ? event.zoom : map.getZoom(),frameZoom));
+    }
+    function zoomStart() { zooming = true; stop(); }
     function zoomEnd() { zooming = false; layoutChanged(); }
+    // Read pixels from at most one granted image between gestures. A job
+    // pending at revocation only sees the still-authorized regions.
+    function prepareMasks() {
+      if (pendingMask || disposed || moving || zooming || reducedMotion.matches || !sectors.size) return;
+      pendingMask = true;
+      idle(() => {
+        pendingMask = false;
+        if (!active() || moving || zooming) return;
+        for (const [layer, region] of sectors) {
+          if (region.sampled) continue;
+          const element = layer.getElement();
+          if (!element?.complete || !element.naturalWidth) continue;
+          region.sampled = true;
+          try { region.mask = waterInSector(element); } catch { /* No read access. */ }
+          layoutChanged();
+          prepareMasks();
+          break;
+        }
+      });
+    }
     function addSector(layer) {
       if (!(layer instanceof L.ImageOverlay) || !layer.options.className?.split(/\s+/).includes(authorizedTerrainClass) || sectors.has(layer)) return;
       const region = { bounds: layer.getBounds(), mask: null };
       sectors.set(layer, region);
-      function prepare() {
-        if (!sectors.has(layer) || reducedMotion.matches || region.mask) return;
-        const element = layer.getElement();
-        if (!element || !element.complete || !element.naturalWidth) return;
-        try { region.mask = waterInSector(element); } catch { /* Cross-origin imagery may forbid pixel reads. */ }
-        layoutChanged();
-      }
-      region.prepare = prepare;
-      layer.on('load', prepare);
-      prepare();
+      layer.on('load', prepareMasks);
+      prepareMasks();
       layoutChanged();
     }
     function onAdd(e) { addSector(e.layer); }
     function onRemove(e) {
       const region = sectors.get(e.layer);
       if (!region) return;
-      e.layer.off('load', region.prepare);
+      e.layer.off('load', prepareMasks);
       sectors.delete(e.layer);
-      clear();
+      if (painted && region.rect) ctx.clearRect(...region.rect);
       layoutChanged();
     }
 
     function motionChange() {
-      if (!reducedMotion.matches) for (const region of sectors.values()) region.prepare();
+      prepareMasks();
       layoutChanged();
     }
 
     const observer = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
+      if (visible) prepareMasks();
       layoutChanged();
     });
     observer.observe(container);
@@ -278,19 +381,21 @@
     map.on('moveend', moveEnd);
     map.on('zoomstart', zoomStart);
     map.on('zoomend', zoomEnd);
+    map.on('zoom zoomanim viewreset', transformFrame);
     map.on('layeradd', onAdd);
     map.on('layerremove', onRemove);
     map.eachLayer(addSector);
     reducedMotion.addEventListener('change', motionChange);
-    document.addEventListener('visibilitychange', wake);
+    document.addEventListener('visibilitychange', motionChange);
     map.once('unload', () => {
       disposed = true;
       clearTimeout(resumeTimer);
       stop();
       observer.disconnect();
       reducedMotion.removeEventListener('change', motionChange);
-      document.removeEventListener('visibilitychange', wake);
-      for (const [layer, region] of sectors) layer.off('load', region.prepare);
+      document.removeEventListener('visibilitychange', motionChange);
+      map.off('zoom zoomanim viewreset', transformFrame);
+      for (const layer of sectors.keys()) layer.off('load', prepareMasks);
       sectors.clear();
       canvas.remove();
     });

@@ -39,7 +39,7 @@
   function syncMistTargets() {
     mistPaused = true;
     for (const view of drifting) {
-      if (view.ready && !view.moving && !view.mistOffscreen && view.map.getContainer().offsetWidth) {
+      if (view.ready && !view.moving && !view.mistOffscreen && view.shown) {
         mistPaused = false;
         break;
       }
@@ -68,7 +68,7 @@
     driftX += driftVx;
     driftY += driftVy;
     for (const view of drifting) {
-      if (!view.ready || view.moving || view.mistOffscreen || !view.map.getContainer().offsetWidth) continue;
+      if (!view.ready || view.moving || view.mistOffscreen || !view.shown) continue;
       view.fogPattern?.setAttribute('patternTransform','translate('+driftX.toFixed(2)+' '+driftY.toFixed(2)+')');
     }
   }
@@ -103,6 +103,11 @@
     mask.append(alpha);
     defs.append(pattern,mask);
     element.ownerSVGElement.prepend(defs);
+    // Leaflet normally clips the SVG to the viewport plus 10%. A long drag
+    // moves that clip with the map until moveend. Clip at the map container
+    // instead so the fog stays continuous on both sides during the gesture.
+    if (element.ownerSVGElement.style) element.ownerSVGElement.style.overflow = 'visible';
+    view.mist = element;
     element.setAttribute('mask','url(#'+mask.id+')');
     shape.setStyle({fillColor:'url(#'+pattern.id+') #323935'});
     view.fogPattern = pattern;
@@ -194,13 +199,14 @@
     loads++;
     try { await job(); } finally { loads--; pump(); }
   }
-  function loadImage(view, sector, fine) {
+  function loadImage(view, sector, fine, inView) {
     const id = sector.id;
     let item = view.images.get(id);
     if (!item) {
       item = {shown:null,pending:null};
       view.images.set(id,item);
     }
+    item.inView = inView;
     if (item.pending?.fine===fine) return;
     const previousRequest = item.pending;
     item.pending = null;
@@ -214,7 +220,7 @@
       item.pending = null;
       disposeImage(record);
       if (!item.shown) view.images.delete(id);
-      if (!view.reported) {
+      if (item.inView && !view.reported) {
         view.reported=true;
         toast(item.shown?'Не удалось обновить детализацию. Переместите карту, чтобы повторить.':'Участок не загрузился. Переместите карту, чтобы повторить.','error');
       }
@@ -229,10 +235,12 @@
       try {
         const response = await fetch('./assets/recon/v14/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
-        const bytes=await LLRecon.decrypt(id,await response.arrayBuffer());
+        const cipher=await response.arrayBuffer();
+        if (!current()) return;
+        const bytes=await LLRecon.decrypt(id,cipher);
         if (!current()) return;
         record.url=URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
-        const overlay=L.imageOverlay(record.url,sector.bounds,{pane:'reconTerrain',className:'recon-terrain',interactive:false,opacity:0,alt:''});
+        const overlay=(window.LLMapDetail?.terrainOverlay || L.imageOverlay)(record.url,sector.bounds,{pane:'reconTerrain',className:'recon-terrain',interactive:false,opacity:0,alt:''});
         record.overlay=overlay;
         overlay.once('load', () => {
           if (!current()) return;
@@ -252,22 +260,66 @@
     });
     pump();
   }
-  function syncImages(view) {
+  function setMistHidden(view, hidden) {
+    if (view.mistOffscreen === hidden) return;
+    view.mistOffscreen = hidden;
+    // The mask spans the entire atlas. Skip painting it over clear inland
+    // areas, including while panning between two inland locations.
+    if (view.mist?.style) view.mist.style.visibility = hidden ? 'hidden' : '';
+  }
+  function checkMist(view, viewport) {
+    const south = viewport.getSouth()-40, north = viewport.getNorth()+40;
+    const west = viewport.getWest()-40, east = viewport.getEast()+40;
+    const clear = south>0 && north<715 && west>0 && east<1280;
+    setMistHidden(view, clear || !view.closed?.some(({bounds:b}) =>
+      south<=b.getNorth() && north>=b.getSouth() && west<=b.getEast() && east>=b.getWest()));
+  }
+  function syncImages(view, viewport=view.map.getBounds()) {
     if (!view.ready) return;
-    const viewport=view.map.getBounds();
-    // Only animate the pattern when a closed cell or its soft edge is in view.
-    // The mask itself stays in place even during a fast pan.
-    const margin=40;
-    const near=L.latLngBounds([viewport.getSouth()-margin,viewport.getWest()-margin],
-                              [viewport.getNorth()+margin,viewport.getEast()+margin]);
-    view.mistOffscreen=!view.closed?.some(sector=>near.intersects(sector.bounds));
+    view.shown = !!view.map.getContainer().offsetWidth;
+    checkMist(view,viewport);
     syncMistTargets();
-    const visible=viewport.pad(0.06);
-    for(const sector of sectors.values()){
-      if(visibleSector(view,sector.id) && visible.intersects(sector.bounds) && view.map.getContainer().offsetWidth)
-        loadImage(view,sector,view.map.getZoom()>=1.5);
-      else forgetImage(view,sector.id);
+    // Start visible requests first. Keep a small, bounded margin of authorised
+    // terrain mounted during reversals. These are always under the zoom tiles.
+    const visible = viewport.pad(.06), nearby = view.map.getZoom() < 0 ? visible : viewport.pad(.85);
+    const fine = view.map.getZoom()>=1.5;
+    const fringe = [];
+    for (const sector of sectors.values()) {
+      if (!view.shown || !visibleSector(view,sector.id) || !nearby.intersects(sector.bounds)) {
+        forgetImage(view,sector.id);
+      } else if (visible.intersects(sector.bounds)) {
+        loadImage(view,sector,fine,true);
+      } else {
+        const {bounds:b} = sector;
+        const dx = Math.max(0,b.getWest()-viewport.getEast(),viewport.getWest()-b.getEast());
+        const dy = Math.max(0,b.getSouth()-viewport.getNorth(),viewport.getSouth()-b.getNorth());
+        fringe.push({sector,distance:dx*dx+dy*dy});
+      }
     }
+    fringe.sort((a,b)=>a.distance-b.distance);
+    let hd = 0, small = 0;
+    for (const {sector} of fringe) {
+      const item = view.images.get(sector.id);
+      if (fine && (item?.shown?.fine || item?.pending?.fine) && hd<1) {
+        hd++;
+        loadImage(view,sector,true,false);
+      } else if (!item?.shown?.fine && small<2) {
+        small++;
+        loadImage(view,sector,false,false);
+      } else forgetImage(view,sector.id);
+    }
+  }
+  function onDrag(view) {
+    if (!view.ready || !view.moving) return;
+    const viewport = view.map.getBounds();
+    // The renderer is clipped at the map viewport, so restore the pattern
+    // immediately as the pan approaches concealed land. Never wait for moveend.
+    if (view.mistOffscreen) checkMist(view,viewport);
+    if (!published.size || view.zooming) return;
+    const now = Date.now();
+    if (now-view.lastSync<120) return;
+    view.lastSync = now;
+    syncImages(view,viewport);
   }
   function render(view) {
     view.zoomTiles?.accessChanged();
@@ -302,10 +354,16 @@
     // The public raster now includes the approved edge artwork.
     views.set(map,view);map.whenReady(()=>{shadeFog(view);view.ready=true;render(view)});
     map.on('movestart',()=>{view.moving=true;syncMistTargets();});
-    map.on('moveend',()=>{view.moving=false;});
-    map.on('moveend zoomend resize',()=>syncImages(view));
+    map.on('zoomstart',()=>{view.zooming=true;});
+    map.on('zoomanim',()=>{if (view.closed?.length) setMistHidden(view,false);});
+    map.on('zoomend',()=>{view.zooming=false;});
+    map.on('move',()=>onDrag(view));
+    map.on('moveend',()=>{view.moving=false;syncImages(view);});
+    map.on('resize',()=>syncImages(view));
     // The map and editor can trade visibility without a Leaflet moveend.
-    const mistObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncMistTargets) : null;
+    const mistObserver = typeof ResizeObserver === "function" ? new ResizeObserver(()=>{
+      if (view.ready && !!map.getContainer().offsetWidth !== view.shown) syncImages(view);
+    }) : null;
     mistObserver?.observe(map.getContainer());
     drifting.add(view);
     syncMistTargets();
