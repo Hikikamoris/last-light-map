@@ -438,3 +438,45 @@ test('3D / custom squad border, route, saved object identity and a round trip th
   assert.equal(await page.evaluate(()=>snap()),draft);
   clean();
 });
+
+test('3D / adding a border vertex on a hillside hits the visible edge and leaves the saved ring intact',opts,async t=>{
+  const {page,clean}=await demo(t);
+  await page.evaluate(()=>location.hash='editor');
+  await page.waitForFunction(()=>window.EM?._loaded&&$('emap').clientWidth);
+  const target=await page.evaluate(async()=>{
+    const {Ground}=await import('./atlas3d/projection.mjs');
+    const g=await Ground.publicAtlas();
+    let x,z,best=0;
+    for(let i=84;i<1190;i+=36)for(let j=76;j<657;j+=27){
+      const offset=Math.abs(g.height(i,j)-(g.height(i-68,j)+g.height(i+68,j))*.5);
+      if(offset>best){best=offset;x=i;z=j;}
+    }
+    const pts=[[x-68,z],[x+68,z],[x+68,z+41],[x-68,z+41]];
+    EM.setView([715-z,x],4,{animate:false,reset:true});
+    const zone={id:'qa-hill',t:'terr',pts,c:'#ea7733',txt:'Проверка склона',fo:.16};
+    D.zones.push(zone);save();setT('sel');pick('zones',zone.id);refresh();
+    return {x,z,pts,best};
+  });
+  assert(target.best>1);
+  await mode(page,'emap');await ready(page,'emap');
+  await page.evaluate(()=>{EM.setZoom(5.5);});
+  await ready(page,'emap');await page.keyboard.press('e');await ready(page,'emap');
+  const before=await page.evaluate(({x,z})=>{
+    const line=EG.getLayers().find(l=>l instanceof L.Polygon);
+    const ll=L.latLng(715-z,x);
+    const pts=D.zones.at(-1).pts;
+    const A=EM.latLngToContainerPoint(toLL(pts[0])), B=EM.latLngToContainerPoint(toLL(pts[1]));
+    const hit=EM.latLngToContainerPoint(ll);
+    VACT='add';
+    return {count:line._rings[0].length,saved:pts.length,dist:pathDist(ll,pts,true),near:nearZoneOutline(x,z,pts),
+      difference:Math.abs(hit.y-(A.y+B.y)*.5),stroke:line._containsPoint(hit)};
+  },target);
+  assert(before.count>4&&before.saved===4&&before.dist<1e-5&&before.near&&before.stroke&&before.difference>25,JSON.stringify(before));
+  await page.mouse.click(...await point(page,'emap',target.x,target.z));
+  const result=await page.evaluate(()=>D.zones.at(-1));
+  assert.deepEqual(result.pts,[target.pts[0],[target.x,target.z],...target.pts.slice(1)]);
+  assert.equal(result.id,'qa-hill');
+  await mode(page,'emap');
+  assert(await page.evaluate(()=>!EM.deiNearestEdge&&EG.getLayers().find(l=>l instanceof L.Polygon)._rings[0].length===5));
+  clean();
+});

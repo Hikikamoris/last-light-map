@@ -229,3 +229,32 @@ test('DEI / only a ready public DEI raster inside the public extent can become a
   x=0;y=0;
   image.src='blob:http://127.0.0.1:3100/sample';assert.equal(publicTile(layer),null);
 });
+
+test('DEI / rotated lines follow the same triangles as markers and editing adds only the intended point',async()=>{
+  const {Projection,Ground}=await import('../atlas3d/projection.mjs');
+  const {section,nearestEdge}=await import('../atlas3d/paths.mjs');
+  const {random}=await import('../atlas3d/finish.mjs');
+  const rng=random(2499),ground=new Ground((x,z)=>Math.sin(x*.06)+Math.cos(z*.085)>.62);
+  const p=new Projection(ground);
+  let samples=0;
+  for(let i=0;i<420;i++){
+    const [x,z,u,v]=i===0?[-100,-143,1440,858]:i===1?[100,0,100,715]:i===2?[0,35,1280,35]:
+      [rng()*1600-160,rng()*1001-143,rng()*1600-160,rng()*1001-143];
+    const parts=section(ground,x,z,u,v);
+    p.set(x,z,rng()*8-1,rng()*720-360,i%2?61:31,412,786);
+    for(let j=1;j<parts.length;j++){
+      const a=parts[j-1],b=parts[j],f=.24;
+      const A=p.project(...a),B=p.project(...b),px=a[0]+f*(b[0]-a[0]),pz=a[1]+f*(b[1]-a[1]);
+      const direct=p.project(px,pz);
+      assert(Math.abs(direct[1]-A[1]-f*(B[1]-A[1]))<1e-5);
+      assert(a[3]<b[3]);
+      samples++;
+    }
+    const f=rng();
+    const hit=nearestEdge(p,x+f*(u-x),z+f*(v-z),[[x,z],[u,v]],false);
+    assert.equal(hit.index,0);assert(hit.distance<1e-5&&Math.abs(hit.t-f)<1e-6);
+  }
+  assert(samples>28000);
+  assert.deepEqual(nearestEdge(p,1,1,[[1,1]],true),{index:0,t:0,distance:0});
+  assert.equal(nearestEdge(p,1,1,[],false).index,-1);
+});

@@ -1,9 +1,10 @@
 import {HEIGHT, clamp} from './projection.mjs';
+import {paths,nearestEdge} from './paths.mjs';
 
 // Adapter for one Leaflet 1.9.4 instance. Its layers, groups, draft editor,
 // permissions, imagery loader and the original map CRS keep their ownership.
 export function bindProjection(map, p, hooks) {
-  const saved = new Map(), rasters = new Set();
+  const saved = new Map(), rasters = new Set(), vectors=paths(p);
   const host=map.getContainer();
   const oldBounds=map.options.maxBounds, max=map.options.maxZoom, min=map.options.minZoom, snap=map.options.zoomSnap;
   const oldAnim=map._zoomAnimated;
@@ -31,6 +32,7 @@ export function bindProjection(map, p, hooks) {
   const alpha=mask?.querySelector('image');
   const shape=host.querySelector('.recon-mist');
   function attach(layer) {
+    vectors.attach(layer);
     if(!(layer instanceof L.ImageOverlay))return;
     const image=layer.getElement();
     if (!image) return;
@@ -53,6 +55,7 @@ export function bindProjection(map, p, hooks) {
     image.style.setProperty('--dei-t','matrix('+m.join(',')+')');
   }
   function detach(layer) {
+    vectors.detach(layer);
     if (!rasters.delete(layer))return;
     const img=layer.getElement();
     if (img) {
@@ -70,6 +73,7 @@ export function bindProjection(map, p, hooks) {
     map[key]=fn;
   }
   override('_animateZoom',()=>{});
+  override('deiNearestEdge',(ll,pts,closed)=>nearestEdge(p,ll.lng,HEIGHT-ll.lat,pts,closed));
   override('latLngToLayerPoint',value=>{
     const point=L.latLng(value);
     return L.point(...p.project(point.lng,HEIGHT-point.lat));
@@ -134,6 +138,7 @@ export function bindProjection(map, p, hooks) {
     closed=true;
     settle();
     map.off('layeradd',added);map.off('layerremove',removed);
+    vectors.destroy();
     for(const layer of rasters)detach(layer);
     for(const [key,desc] of saved) {
       if(desc) Object.defineProperty(map,key,desc);
