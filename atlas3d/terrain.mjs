@@ -64,7 +64,7 @@ function dispose(mesh) {
 export function terrain(scene,p,renderer,phone) {
   const meshes=new Map(), caps=renderer.capabilities, ground=landscape(p,phone);
   const anisotropy=Math.min(phone?2:4,caps.getMaxAnisotropy());
-  let age=0;
+  let age=0,active=0;
   function show(layers,season) {
     age++;
     const b=p.box(2);
@@ -85,6 +85,7 @@ export function terrain(scene,p,renderer,phone) {
       const tile=candidates.find(t=>t.x<x && x<t.x+t.width && t.z<z && z<t.z+t.depth);
       if(tile)chosen.add(tile);
     }
+    active=chosen.size;
     const sizeBudget=phone?14e6:33e6;
     const cap=Math.sqrt(sizeBudget/Math.max(1,chosen.size));
     for (const t of chosen) {
@@ -100,12 +101,23 @@ export function terrain(scene,p,renderer,phone) {
         meshes.set(t.image,mesh);scene.add(mesh);
       }
       mesh.material.color.set(season==='winter'?0xe1e7ee:season==='autumn'?0xffe6ca:0xffffff);
-      mesh.userData.age=age;
+      mesh.visible=true;mesh.userData.age=age;
     }
-    for (const [image,mesh] of meshes) {
-      if(mesh.userData.age!==age){dispose(mesh);meshes.delete(image);}
+    // Keep at most one (two on desktop) recently crossed high zoom
+    // tiles resident. Only public imagery, never blobs or reconnaissance.
+    let keep=phone?4.1e6:8.2e6;
+    const inactive=[...meshes].filter(([,m])=>m.userData.age!==age)
+      .sort((a,b)=>b[1].userData.age-a[1].userData.age);
+    for(const [image,mesh] of inactive) {
+      mesh.visible=false;
+      const pixels=mesh.userData.limit**2;
+      if(p.zoom>=3.65&&mesh.userData.level>=2&&pixels<=keep&&age-mesh.userData.age<120){
+        keep-=pixels;
+      }else{
+        dispose(mesh);meshes.delete(image);
+      }
     }
   }
-  function clear(){meshes.forEach(dispose);meshes.clear();}
-  return {show,clear,ground,count:()=>meshes.size};
+  function clear(){meshes.forEach(dispose);meshes.clear();active=0;}
+  return {show,clear,ground,count:()=>active};
 }

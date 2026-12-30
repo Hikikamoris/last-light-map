@@ -11,9 +11,10 @@ export const kit={stone:0,brick:1,plaster:2,steel:3,felt:4,road:5,slab:6,paint:7
   court:40,clear:41,blister:42,stairs:43,crack:44,ground:45,coal:46,glasshouse:47};
 
 // Deterministic diffuse swatches. Holes, projections and silhouettes are meshes.
-function surfaceAtlas() {
-  const size=256,n=8,canvas=document.createElement('canvas');
-  canvas.width=canvas.height=size*n;
+export function swatches() {
+  const size=256,n=8;
+  const canvas=typeof document==='undefined'?new OffscreenCanvas(size*n,size*6):document.createElement('canvas');
+  canvas.width=size*n;canvas.height=size*6;
   const g=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
   const rng=random(914);
   const rect=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h);};
@@ -158,13 +159,16 @@ function surfaceAtlas() {
     const shift=(rng()+rng()-1)*21;
     for(let j=i;j<i+3;j++)pixels.data[j]+=shift;
   }
-  g.putImageData(pixels,0,0);
-  const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
-  texture.anisotropy=4;
-  return texture;
+  return new Uint8Array(pixels.data.buffer);
 }
-export function surfaces() {
-  const map=surfaceAtlas();
+export function surfaces(bytes) {
+  // A transferred RGBA atlas avoids stalling the UI to paint every brick.
+  // The synchronous path supports browsers without a 2D OffscreenCanvas.
+  const map=new T.DataTexture(bytes||swatches(),2048,1536);
+  map.colorSpace=T.SRGBColorSpace;
+  map.anisotropy=4;
+  map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;
+  map.generateMipmaps=true;map.needsUpdate=true;
   const mat=new T.MeshLambertMaterial({map,side:T.DoubleSide,vertexColors:true});
   mat.onBeforeCompile=shader=>{
     shader.vertexShader='attribute float tile; varying float swatch;\n'+shader.vertexShader
@@ -172,9 +176,9 @@ export function surfaces() {
     shader.fragmentShader='varying float swatch;\n'+shader.fragmentShader
       .replace('#include <map_fragment>',`
         float id=floor(swatch+.5);
-        vec2 base=vec2(mod(id,8.),7.-floor(id/8.));
-        vec2 coord=(base+.016+.968*fract(vMapUv))/8.;
-        vec2 dx=dFdx(vMapUv)/8.,dy=dFdy(vMapUv)/8.;
+        vec2 base=vec2(mod(id,8.),floor(id/8.));
+        vec2 coord=(base+.016+.968*vec2(fract(vMapUv.x),1.-fract(vMapUv.y)))/vec2(8.,6.);
+        vec2 dx=dFdx(vMapUv)/vec2(8.,-6.),dy=dFdy(vMapUv)/vec2(8.,-6.);
         vec4 tx=textureGrad(map,coord,clamp(dx,-.006,.006),clamp(dy,-.006,.006));
         diffuseColor*=tx;
       `);

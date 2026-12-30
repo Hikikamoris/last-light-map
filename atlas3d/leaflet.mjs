@@ -5,7 +5,7 @@ import {HEIGHT, clamp} from './projection.mjs';
 export function bindProjection(map, p, hooks) {
   const saved = new Map(), rasters = new Set();
   const host=map.getContainer();
-  const oldBounds=map.options.maxBounds, max=map.options.maxZoom, snap=map.options.zoomSnap;
+  const oldBounds=map.options.maxBounds, max=map.options.maxZoom, min=map.options.minZoom, snap=map.options.zoomSnap;
   const oldAnim=map._zoomAnimated;
   const originalView=map.setView.bind(map);
   const originalSize=map.invalidateSize.bind(map);
@@ -17,7 +17,13 @@ export function bindProjection(map, p, hooks) {
   map.setMaxBounds(null);
   enabled.forEach(name=>map[name].disable());
   map._zoomAnimated=false;
+  function viewport() {
+    // At 360 px wide the original -1.5 minimum clips both edges of the atlas.
+    const fit=Math.log2(Math.min(host.clientWidth/1600,host.clientHeight/1001)*.96);
+    if(Number.isFinite(fit))map.options.minZoom=Math.min(min,fit);
+  }
   map.options.maxZoom=7.25;
+  viewport();
   map.options.zoomSnap=0;
   const center=map.getCenter();
   originalView(center,map.getZoom(),{reset:true,animate:false});
@@ -139,11 +145,12 @@ export function bindProjection(map, p, hooks) {
     }
     map._zoomAnimated=oldAnim;
     map.options.maxZoom=max;
+    map.options.minZoom=min;
     map.options.zoomSnap=snap;
     enabled.forEach(name=>map[name].enable());
     if(!map._loaded)return;
     if(oldBounds)map.setMaxBounds(oldBounds);
     originalView([HEIGHT-p.z,p.x],clamp(p.zoom,map.getMinZoom(),max),{reset:true,animate:false});
   }
-  return {paint,settle,destroy,rasters,syncTiles};
+  return {paint,settle,destroy,rasters,syncTiles,viewport};
 }

@@ -1,12 +1,22 @@
 // The worker receives only one visible public cell's survey; it has no map, credentials or save state.
 import {Batch} from './batch.mjs';
+import {swatches} from './finish.mjs';
 import {Ground} from './projection.mjs';
 import {building} from './building.mjs';
 import {prop,street} from './streets.mjs';
 
 const ground=Object.create(Ground.prototype);
 self.onmessage=({data})=>{
-  if(data.samples){ground.samples=data.samples;return;}
+  if(data.samples) {
+    ground.samples=data.samples;
+    if(typeof OffscreenCanvas==='function') {
+      try {
+        const pixels=swatches();
+        self.postMessage({pixels},[pixels.buffer]);
+      } catch { /* Main thread uses regular Canvas2D if unavailable. */ }
+    }
+    return;
+  }
   const {id,level,buildings,details,streets}=data;
   try {
     const b=new Batch(ground);

@@ -39,6 +39,8 @@
     const city=button('home','Кварталы Чернолесска','Чернолесск',false);
     const fit=button('fit','Вся территория','',false);
     const info=button('info','Обозначения и управление','',false);
+    const places=[['park','Парк'],['yards','Дворы'],['factory','Промзона'],['canal','Канал'],['rail','Терминал'],['air','Аэродром']];
+    info.setAttribute('aria-expanded','false');
     const label=document.createElement('div');
     label.className='dei-scope';label.hidden=true;bar.prepend(label);
     let view=null,pending=false,cancelled=false;
@@ -48,11 +50,19 @@
       mode.title=enabled?'Вернуть исходную карту':'Включить 3D-карту';
       mode.setAttribute('aria-label',mode.title);
       bar.classList.toggle('dei-on',enabled);
-      label.hidden=!enabled;tip.hidden=true;
+      label.hidden=!enabled;hideTip();
     };
     function feedback(s) {
-      north.firstChild.style.transform='rotate('+(-s.yaw)+'deg)';
-      top.lastChild.textContent=s.tilt<1?'Наклон':'Сверху';
+      const angle=s.yaw*Math.PI/180;
+      // The visible north vector is foreshortened in an oblique projection.
+      const bearing=Math.atan2(Math.sin(angle),Math.cos(angle)*Math.cos(s.tilt*Math.PI/180));
+      north.firstChild.style.transform='rotate('+bearing+'rad)';
+      const textTop=s.tilt<1?'Наклон':'Сверху';
+      if(textTop!==top.lastChild.textContent)top.lastChild.textContent=textTop;
+      if(!tip.hidden) {
+        const slider=tip.querySelector('input');
+        if(slider)slider.value=Math.round(s.tilt);
+      }
       const text=s.missing?'Нет данных квартала · виден атлас':
         s.loading?'Загружаем участок…':s.detailed?'DEI · условные модели':'Рельеф · условная высота';
       if (text!==label.textContent) label.textContent=text;
@@ -87,10 +97,33 @@
     city.onclick=()=>view?.demo();
     fit.onclick=()=>view?.fit();
     top.onclick=()=>view?.tilt();
+    function hideTip() {
+      info.setAttribute('aria-expanded','false');tip.hidden=true;
+    }
     info.onclick=()=>{
-      tip.hidden=!tip.hidden;
-      tip.innerHTML='<strong>Карта DEI · 3D</strong><p>Мышь или палец двигают карту. Колесо и щипок меняют масштаб. Q и E поворачивают вид вокруг центра.</p><p>Щёлкните по земле, чтобы выбрать центр. В редакторе используйте правую кнопку или удерживайте Shift при клике. Ластик доступен на панели инструментов.</p><p>Дома привязаны к видимым крышам атласа. Высоты, фасады, растительность и детали дворов условны. За пределами реконструкции видна исходная съёмка.</p>';
+      if(!tip.hidden){hideTip();return;}
+      if(!view)return;
+      tip.innerHTML='<strong>Участки реконструкции</strong><div class="dei-places"></div>'+
+        '<label class="dei-angle">Наклон<input type="range" min="0" max="61" step="1" aria-label="Наклон камеры"></label>'+
+        '<p>Перетаскивайте карту пальцем или мышью. Щипок и колесо меняют масштаб. Q и E поворачивают карту вокруг центра.</p>'+
+        '<p>Клик по земле выбирает центр. В редакторе используйте правую кнопку или Shift и клик. Ластик находится на панели инструментов.</p>'+
+        '<p>Контуры восстановлены по видимым крышам. Высоты, фасады, растительность и детали дворов условны. Вне реконструкции видна исходная карта.</p>';
+      const list=tip.querySelector('.dei-places');
+      for(const [id,title] of places){
+        const b=document.createElement('button');
+        b.type='button';b.dataset.viewpoint=id;b.textContent=title;
+        b.onclick=()=>{hideTip();view?.demo(id);info.focus({preventScroll:true});};
+        list.append(b);
+      }
+      const slider=tip.querySelector('input');
+      slider.value=Math.round(view.status().tilt);
+      slider.oninput=()=>view?.incline(slider.valueAsNumber);
+      info.setAttribute('aria-expanded','true');tip.hidden=false;
     };
+    bar.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&!tip.hidden) {e.stopPropagation();hideTip();info.focus({preventScroll:true});}
+    });
+    host.addEventListener('pointerdown',e=>{if(!bar.contains(e.target))hideTip();});
     // Some mobile browsers discard the compatibility click immediately after
     // a swipe. Accept a stationary touch-up, but never a scroll, a pinch,
     // a delayed synthetic duplicate or a release outside the pressed button.
@@ -119,7 +152,10 @@
     L.DomEvent.disableClickPropagation(bar);
     L.DomEvent.disableScrollPropagation(bar);
     host.append(bar);
-    const resize=()=>bar.classList.toggle('dei-narrow',host.clientWidth<780);
+    const resize=()=>{
+      bar.classList.toggle('dei-narrow',host.clientWidth<780);
+      bar.classList.toggle('dei-small',host.clientWidth<380);
+    };
     const observer=new ResizeObserver(resize);observer.observe(host);resize();
     views.set(map,{open,stop,status:()=>view?.status()||{active:false,pending}});
     map.once('unload',()=>{stop();observer.disconnect();views.delete(map);bar.remove();});

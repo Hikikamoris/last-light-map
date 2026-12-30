@@ -16,12 +16,77 @@ function partition(block) {
       cells.get(id)[key].push(entry);
     }
   }
+  for(const cell of cells.values()) {
+    // Measured envelopes include long angled buildings, damaged ends and
+    // structures crossing a cell's edge. A cell is owned only by its centre.
+    let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity,high=0;
+    const include=(x,z,w,d,h)=>{
+      x0=Math.min(x0,x-w);x1=Math.max(x1,x+w);
+      z0=Math.min(z0,z-d);z1=Math.max(z1,z+d);high=Math.max(high,h);
+    };
+    for(const [x,z,w,d,n,kind,cut,angle] of cell.buildings) {
+      const t=(angle||0)*Math.PI/180,c=Math.abs(Math.cos(t)),s=Math.abs(Math.sin(t));
+      const pad=cut?18:5;
+      include(x,z,(w*c+d*s)*.5+pad,(d*c+w*s)*.5+pad,n*(kind==='F'||kind==='M'?7.2:5.9)+11);
+    }
+    for(const [w,x,z,a,b] of cell.streets) {
+      include(x,z,w+2,w+2,11);include(a,b,w+2,w+2,11);
+    }
+    for(const [kind,x,z,len,angle] of cell.details) {
+      if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
+        include(x,z,Math.abs(Math.cos(angle))*len*.5+7,Math.abs(Math.sin(angle))*len*.5+7,11);
+      }else if(['pool','court','track','tent','runway','yard'].includes(kind)){
+        include(x,z,len*.5+5,angle*.5+5,10);
+      }else{
+        const r=['crane','tower','plane','barge','ship','mast','dam'].includes(kind)?58:Math.max(14,kind==='tank'?len+4:0);
+        include(x,z,r,r,kind==='mast'?120:r);
+      }
+    }
+    if(x1>=x0)cell.extent=[(x0+x1)/(2*UNIT),(z0+z1)/(2*UNIT),(x1-x0)/(2*UNIT),(z1-z0)/(2*UNIT),high/UNIT];
+  }
   return [...cells.values()];
+}
+
+// The footprint may be below the viewport while its roof or cast shadow
+// is still visible. Project the entire prism before rejecting a chunk.
+function inView(p,[x,z,w,d,h],margin) {
+  const c=Math.abs(p.c),s=Math.abs(p.s);
+  const u=(x-p.x)*p.c-(z-p.z)*p.s;
+  if(Math.abs(u)>p.w*.5/p.scale+w*c+d*s+margin)return false;
+  const v=((x-p.x)*p.s+(z-p.z)*p.c)*p.ct+p.level*p.st;
+  const band=p.h*.5/p.scale+(w*s+d*c)*p.ct+margin;
+  return v>=-band&&v<=band+(h+4.2)*p.st;
 }
 export function districts(scene,p,dirty,phone,ground) {
   const requests=new Map(),residents=new Map(),built=new Map(),errors=new Map(),live=new Map();
   let index=null,busy=false,worker=null,material=null,closed=false,changed=false;
-  let counters={};
+  let counters={},batch=0,lastPaint=0;
+  // A short reverse swipe reuses the already uploaded buffers. Cap both
+  // count and bytes, including geometries temporarily outside the frustum.
+  const spares=new Map();
+  function retire(item) {
+    built.delete(item.id);
+    if(item.mesh)item.mesh.visible=false;
+    spares.set(item.id,item);
+    changed=true;
+  }
+  function recycle(cell) {
+    const item=spares.get(cell.id);
+    if(!item)return;
+    spares.delete(cell.id);
+    if(item.level!==cell.level){forget(item);return;}
+    built.set(cell.id,item);
+    if(item.mesh)item.mesh.visible=true;
+    changed=true;
+  }
+  function trim() {
+    let n=0,bytes=0;
+    for(const item of [...spares.values()].reverse()) {
+      if(++n>(phone?10:19)||(bytes+=item.bytes)>(phone?5e6:12e6)) {
+        spares.delete(item.id);forget(item);
+      }
+    }
+  }
   const trees=woodland(scene,p,phone);
   function showError(id,e) {
     if(closed||e.name==='AbortError')return;
@@ -50,9 +115,10 @@ export function districts(scene,p,dirty,phone,ground) {
     built.delete(item.id);changed=true;
   }
   function receive({data}) {
+    if(closed)return;
+    if(data.pixels){material=surfaces(data.pixels);return;}
     busy=false;
     const {id,level,error}=data;
-    if(closed)return;
     if(error)showError(id,Error(error));
     else if(live.get(id)?.level===level) {
       const old=built.get(id);
@@ -63,15 +129,21 @@ export function districts(scene,p,dirty,phone,ground) {
         for(const [key,[arr,size]] of Object.entries(data.attrs))geo.setAttribute(key,new T.BufferAttribute(arr,size));
         geo.setIndex(new T.BufferAttribute(data.index,1));
         geo.computeBoundingSphere();
+        material??=surfaces();
         mesh=new T.Mesh(geo,material);
         mesh.castShadow=mesh.receiveShadow=true;
         mesh.name='DEI / '+id;
         scene.add(mesh);
       }
-      built.set(id,{id,mesh,level,count:data.count||0});
+      const bytes=mesh?data.index.byteLength+Object.values(data.attrs).reduce((n,[v])=>n+v.byteLength,0):0;
+      built.set(id,{id,mesh,level,bytes,count:data.count||0});
+      batch++;
       changed=true;
     }
-    run();dirty();
+    run();
+    // Coalesce multiple worker replies before uploading the next batch
+    // and refreshing the shadow map. Always paint the last reply.
+    if(!busy || batch>=6 || performance.now()-lastPaint>80)dirty();
   }
   function run() {
     if(closed||busy)return;
@@ -87,7 +159,6 @@ export function districts(scene,p,dirty,phone,ground) {
       };
       worker.postMessage({samples:p.ground.samples});
     }
-    if(!material)material=surfaces();
     const {id,buildings,details,streets,level}=task;
     busy=true;
     worker.postMessage({id,buildings,details,streets,level});
@@ -105,7 +176,7 @@ export function districts(scene,p,dirty,phone,ground) {
         if(!requests.has('index')&&!errors.has('index'))load('index');
         missing=errors.has('index');
       }else{
-        const b=p.box(18),margin=15;
+        const b=p.box(16),margin=17+Math.min(18,9*p.st/p.ct);
         const loX=Math.max(0,Math.floor((b.x0-margin)/80)),hiX=Math.min(15,Math.floor((b.x1+margin)/80));
         const loZ=Math.max(0,Math.floor((b.z0-margin)/71.5)),hiZ=Math.min(9,Math.floor((b.z1+margin)/71.5));
         for(let j=loZ;j<=hiZ;j++)for(let i=loX;i<=hiX;i++) {
@@ -120,11 +191,12 @@ export function districts(scene,p,dirty,phone,ground) {
           }
           piece.last=stamp;
           for(const cell of piece.cells) {
+            const treeArea=p.zoom>=3.65&&cell.trees.length&&inView(p,[cell.x/UNIT,cell.z/UNIT,sx/(2*UNIT),sz/(2*UNIT),3.7],6);
+            const structures=cell.extent&&inView(p,cell.extent,2+cell.extent[4]*.78);
+            if(!treeArea&&!structures)continue;
+            cell.inFrame=structures;
             const [u,v]=p.project(cell.x/UNIT,cell.z/UNIT);
-            const dx=Math.abs(u-p.w*.5)/p.scale,dz=Math.abs(v-p.h*.5)/p.scale;
-            const radius=27;
-            if(dx>p.w/2/p.scale+radius||dz>p.h/2/p.scale+radius*p.ct+7)continue;
-            cell.distance=dx*dx+dz*dz;
+            cell.distance=(u-p.w*.5)**2+(v-p.h*.5)**2;
             cell.level=p.zoom>=4.65?2:p.zoom>=3.28?1:0;
             cells.push(cell);
           }
@@ -140,8 +212,9 @@ export function districts(scene,p,dirty,phone,ground) {
     const extra=[...residents.entries()].filter(([id])=>!needed.has(id)).sort((a,b)=>b[1].last-a[1].last);
     for(const [id] of extra.slice(phone?3:7))residents.delete(id);
     cells.sort((a,b)=>a.distance-b.distance);
-    for(const cell of cells)if(cell.buildings.length||cell.streets.length||cell.details.length)live.set(cell.id,cell);
-    for(const item of built.values())if(!live.has(item.id))forget(item);
+    for(const cell of cells)if(cell.inFrame){live.set(cell.id,cell);recycle(cell);}
+    for(const item of built.values())if(!live.has(item.id))retire(item);
+    trim();
     run();
     if(trees.show(cells,season))changed=true;
     ground.update(cells);
@@ -152,13 +225,14 @@ export function districts(scene,p,dirty,phone,ground) {
   function show(time,animate,season) {
     update(season);
     const state={changed,repeat:0};
-    changed=false;return state;
+    changed=false;batch=0;lastPaint=performance.now();return state;
   }
   function sleep() {
     live.clear();
     for(const r of requests.values())r.abort();
     for(const item of built.values())forget(item);
-    residents.clear(); trees.clear();
+    for(const item of spares.values())forget(item);
+    spares.clear();residents.clear();trees.clear();
   }
   function destroy() {
     closed=true;sleep();

@@ -84,31 +84,49 @@ function makeTree(type,style) {
 }
 export function woodland(scene,p,phone) {
   let signature='',material,texture,number=0;
-  const shapes=new Map(),groups=[];
+  const shapes=new Map(),groups=new Map();
+  function buffer(k,key,n) {
+    // Update instance attributes in place instead of destroying four GPU
+    // buffers every time a tree crosses the padded view.
+    let mesh=groups.get(k);
+    if(mesh && (mesh.geometry!==shapes.get(key)||mesh.instanceMatrix.count<n||mesh.instanceMatrix.count>Math.max(128,n*4))){
+      mesh.removeFromParent();mesh.dispose();mesh=null;
+    }
+    if(!mesh){
+      const size=Math.max(32,Math.ceil(n*1.25/32)*32);
+      mesh=new T.InstancedMesh(shapes.get(key),material,size);
+      mesh.name='DEI / canopy '+k;
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(size*3),3).setUsage(T.DynamicDrawUsage);
+      mesh.castShadow=mesh.receiveShadow=true;
+      groups.set(k,mesh);scene.add(mesh);
+    }
+    mesh.visible=true;mesh.count=n;
+    return mesh;
+  }
   const tmp=new T.Object3D();
   function clear(){
     signature='';number=0;
-    for(const g of groups) {g.removeFromParent();g.dispose();}
-    groups.length=0;
+    for(const g of groups.values()) {g.removeFromParent();g.dispose();}
+    groups.clear();
   }
   function show(cells,season){
     const far=p.zoom<3.65,style=p.zoom>=(phone?4.95:4.55)?1:0;
-    if(far||!cells.length){if(!groups.length)return false;clear();return true;}
-    const live=cells.filter(c=>c.trees.length && Math.abs(p.x-c.x/UNIT)<=p.w/p.scale*.9+p.h/p.scale+16 &&
-      Math.abs(p.z-c.z/UNIT)<=p.w/p.scale+p.h/p.scale+16);
-    const trace=[Math.round(p.x/4),Math.round(p.z/4),Math.round(p.zoom*5),Math.round(p.yaw/12),Math.round(p.tilt/8),p.w,p.h];
+    if(far||!cells.length){if(!groups.size)return false;clear();return true;}
+    const live=cells.filter(c=>c.trees.length);
+    const trace=[Math.round(p.x/3),Math.round(p.z/3),Math.round(p.zoom*8),Math.round(p.yaw/6),Math.round(p.tilt/4),p.w,p.h];
     const next=season+'|'+style+'|'+trace+'|'+live.map(v=>v.id).sort().join('/');
     if(next===signature)return false;
-    clear();signature=next;
+    number=0;signature=next;
     if(!material) {
       texture=clusters();
       material=new T.MeshLambertMaterial({map:texture,alphaTest:.49,vertexColors:true,
         side:T.DoubleSide,alphaToCoverage:true});
     }
     const sets=[[],[],[],[]];
+    const margin=(5+Math.hypot(p.w,p.h)/p.scale*.062)*p.scale;
     for(const c of live)for(const tree of c.trees){
       const [u,v]=p.project(tree[0]/UNIT,tree[1]/UNIT);
-      const margin=(6+Math.hypot(p.w,p.h)/p.scale*.14)*p.scale;
       if(u < -margin || u>p.w+margin || v < -margin || v>p.h+margin+3*p.scale)continue;
       const variety=random(tree[0]*19037+tree[1]*81)();
       const type=tree[2]<10?3:variety<.4?0:variety<.82?1:2;
@@ -116,11 +134,13 @@ export function woodland(scene,p,phone) {
     }
     for(let k=0;k<4;k++){
       const entries=sets[k];
-      if(!entries.length)continue;
+      if(!entries.length){
+        if(groups.has(k))groups.get(k).visible=false;
+        continue;
+      }
       const key=k+style*4;
       if(!shapes.has(key))shapes.set(key,makeTree(k,style));
-      const mesh=new T.InstancedMesh(shapes.get(key),material,entries.length);
-      mesh.name='DEI / canopy '+k;
+      const mesh=buffer(k,key,entries.length);
       for(let i=0;i<entries.length;i++) {
         const [x,z,height]=entries[i];
         const rng=random(x*3729+z*263);
@@ -134,9 +154,12 @@ export function woodland(scene,p,phone) {
         if(season==='winter')color.multiply(new T.Color().setRGB(.72,.72,1.15));
         mesh.setColorAt(i,color);
       }
-      mesh.castShadow=mesh.receiveShadow=true;
+      for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(0,entries.length*attr.itemSize);
+        attr.needsUpdate=true;
+      }
       number+=entries.length;mesh.computeBoundingSphere();
-      groups.push(mesh);scene.add(mesh);
     }
     return true;
   }

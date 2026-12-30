@@ -53,3 +53,16 @@
   #emapw:has(.dei-on) #est {bottom:155px}
 }
 @media(prefers-reduced-motion:reduce){.dei3d-active .dei-focal {transition:none}}
+.dei-places {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:9px 0}
+.dei-places button {
+  min-height:38px;border:1px solid #64583a;border-radius:6px;background:#282c20;color:#eddfbd;
+  font:500 12px/1.2 Rubik,system-ui,sans-serif;cursor:pointer;touch-action:manipulation
+}
+.dei-places button:hover,.dei-places button:focus-visible {border-color:#e4bd63;background:#393523;color:#fff4db}
+.dei-angle {display:flex;align-items:center;gap:14px;color:#eddfbd;margin-top:8px;touch-action:none}
+.dei-angle input {min-width:0;height:32px;margin:0;padding:0;accent-color:#e6bc57;touch-action:none}
+.dei-narrow .dei-tip {width:min(360px,calc(100vw - 26px));max-height:46dvh;box-sizing:border-box}
+.dei-narrow .dei-actions button {min-width:37px}
+.dei-small.dei-on .dei-actions {display:grid;grid-template-columns:repeat(4,45px)}
+.dei-small .dei-places {grid-template-columns:repeat(2,minmax(0,1fr))}
+.dei-small .dei-tip {padding:10px 12px}

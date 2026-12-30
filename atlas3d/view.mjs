@@ -3,6 +3,14 @@ import {bindProjection} from './leaflet.mjs';
 import {input} from './controls.mjs';
 import {makeScene} from './scene.mjs';
 
+const views = {
+  park: [416,398,5.2,-24,51],
+  yards: [392,392,4.82,-24,51],
+  factory: [421,339,5.52,-24,51],
+  canal: [509,328,4.7,-24,51],
+  rail: [185,275,5.42,-27,48],
+  air: [161,375,5.26,-29,46]
+};
 let sharedGround;
 export async function createView(map,feedback,fail) {
   const ground=await (sharedGround??=Ground.publicAtlas());
@@ -90,9 +98,11 @@ export async function createView(map,feedback,fail) {
     const zoom=Math.log2(Math.min(p.w/(bounds.getEast()-bounds.getWest()),p.h/(bounds.getNorth()-bounds.getSouth()))*.96);
     set({x:center.lng,z:HEIGHT-center.lat,tilt:0,yaw:0,zoom});
   }
-  function demo() {
-    // Measured on detail/r2c2. The ruined block, park, apartment courtyards and sports court.
-    set({x:416,z:398,yaw:-24,tilt:51,zoom:host.clientWidth<700?4.7:5.2});
+  function demo(name='park') {
+    // All viewpoints are public. They do not select or reveal game objects.
+    const [x,z,zoom,yaw,tilt]=views[name]||views.park;
+    map.closePopup();
+    set({x,z,yaw,tilt,zoom:zoom-(host.clientWidth<700 ? .5 : 0)});
   }
   function start(openDemo) {
     host.classList.add('dei3d-active');
@@ -120,5 +130,5 @@ export async function createView(map,feedback,fail) {
   function status() {
     return {active:!closed,...pose(),...scene.stats(),moving:!!tween,lastFrame:last};
   }
-  return {start,status,destroy,fit,demo,turn,north,tilt};
+  return {start,status,destroy,fit,demo,turn,north,tilt,incline:value=>set({tilt:value})};
 }
