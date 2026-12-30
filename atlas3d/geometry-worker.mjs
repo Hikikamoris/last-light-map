@@ -10,7 +10,7 @@ const ground=Object.create(Ground.prototype);
 self.onmessage=({data})=>{
   if(data.samples) {
     ground.samples=data.samples;
-    if(typeof OffscreenCanvas==='function') {
+    if(data.textures!==false&&typeof OffscreenCanvas==='function') {
       try {
         const pixels=swatches();
         self.postMessage({pixels},[pixels.buffer]);

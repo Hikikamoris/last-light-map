@@ -58,7 +58,7 @@ function inView(p,[x,z,w,d,h],margin) {
   const band=p.h*.5/p.scale+(w*s+d*c)*p.ct+margin;
   return v>=-band&&v<=band+(h+4.2)*p.st;
 }
-export function districts(scene,p,dirty,phone,ground) {
+export function districts(scene,p,dirty,phone,ground,fail) {
   const requests=new Map(),residents=new Map(),built=new Map(),errors=new Map(),live=new Map();
   let index=null,busy=false,worker=null,material=null,closed=false,changed=false;
   let counters={},batch=0,lastPaint=0;
@@ -89,27 +89,65 @@ export function districts(scene,p,dirty,phone,ground) {
     }
   }
   const trees=woodland(scene,p,phone);
+  let deadline=0;
+  const retried=new Set();
+  function clearError(id) {
+    clearTimeout(errors.get(id));errors.delete(id);retried.delete(id);
+  }
+  function retry() {
+    for(const id of errors.keys())clearError(id);
+    dirty();
+  }
   function showError(id,e) {
-    if(closed||e.name==='AbortError')return;
-    errors.set(id,Date.now()+10000);
+    if(closed)return;
+    // One automatic retry per visit. Failed assets must not spin an animation
+    // loop, starve the queue, or affect the original Leaflet layers.
+    const timer=retried.has(id)?0:setTimeout(()=>{
+      if(errors.get(id)!==timer)return;
+      errors.delete(id);retried.add(id);dirty();
+    },1800);
+    errors.set(id,timer);
     console.warn('3D public block unavailable',id,e.message);
   }
   async function load(id) {
     const controller=new AbortController();
     requests.set(id,controller);
+    let expired=false;
+    const timeout=setTimeout(()=>{expired=true;controller.abort();},12000);
     try {
       const result=await fetch(new URL(id+'.json',root),{signal:controller.signal});
       if(!result.ok)throw Error('HTTP '+result.status);
       const data=await result.json();
       if(closed||controller.signal.aborted)return;
-      if(id==='index')index=new Map(data.map(([key,n])=>[key,n]));
-      else residents.set(id,{cells:partition(data),last:performance.now()});
-      errors.delete(id);
-    } catch(e) {showError(id,e);}
-    finally {
+      if(id==='index'){
+        const manifest=new Map();
+        for(const [key,n,trees] of data) {
+          if(!/^[0-9]-(?:[0-9]|1[0-5])$/.test(key)||manifest.has(key)
+            ||![n,trees].every(i=>Number.isSafeInteger(i)&&i>=0))throw Error('Invalid public manifest');
+          manifest.set(key,[n,trees]);
+        }
+        if(!manifest.size)throw Error('Empty manifest');
+        index=manifest;
+      }else{
+        const [n,trees]=index.get(id);
+        if(data.id!==id||data.buildings.length+data.streets.length+data.details.length!==n
+          ||data.trees.length!==trees)throw Error('Mismatched public block');
+        const cells=partition(data);
+        if(cells.some(c=>Math.floor(c.z/572)+'-'+Math.floor(c.x/640)!==id))throw Error('Wrong public cell');
+        residents.set(id,{cells,last:performance.now()});
+      }
+      clearError(id);
+    } catch(e) {
+      if(requests.get(id)===controller&&(expired||!controller.signal.aborted))showError(id,e);
+    } finally {
+      clearTimeout(timeout);
       if(requests.get(id)===controller)requests.delete(id);
       if(!closed)dirty();
     }
+  }
+  function releaseWorker() {
+    clearTimeout(deadline);
+    worker?.terminate();worker=null;busy=false;
   }
   function forget(item) {
     if(item.mesh){item.mesh.removeFromParent();item.mesh.geometry.dispose();}
@@ -118,8 +156,10 @@ export function districts(scene,p,dirty,phone,ground) {
   function receive({data}) {
     if(closed)return;
     if(data.pixels){material=surfaces(data.pixels);return;}
+    clearTimeout(deadline);
     busy=false;
     const {id,level,error}=data;
+    if(!error)clearError(id);
     if(error)showError(id,Error(error));
     else if(live.get(id)?.level===level) {
       const old=built.get(id);
@@ -151,25 +191,28 @@ export function districts(scene,p,dirty,phone,ground) {
     const task=[...live.values()].find(c=>built.get(c.id)?.level!==c.level&&!errors.has(c.id));
     if(!task)return;
     if(!worker){
-      worker=new Worker(new URL('./geometry-worker.mjs',import.meta.url),{type:'module'});
-      worker.onmessage=receive;
-      worker.onerror=e=>{
-        busy=false;
-        for(const id of live.keys())errors.set(id,Infinity);
-        console.warn('3D mesh worker',e.message);dirty();
+      const target=new Worker(new URL('./geometry-worker.mjs',import.meta.url),{type:'module'});
+      worker=target;
+      target.onmessage=e=>{
+        if(target!==worker||closed)return;
+        try {receive(e);} catch(error) {fail(error);}
       };
-      worker.postMessage({samples:p.ground.samples});
+      target.onerror=target.onmessageerror=e=>{
+        e.preventDefault();
+        if(target===worker&&!closed)fail(Error('Mesh worker unavailable'));
+      };
+      worker.postMessage({samples:p.ground.samples,textures:!material});
     }
     const {id,buildings,details,streets,level}=task;
     busy=true;
+    deadline=setTimeout(()=>{if(!closed&&busy)fail(Error('Mesh worker timeout'));},18000);
     worker.postMessage({id,buildings,details,streets,level});
   }
   function update(season) {
     live.clear();
-    const stamp=performance.now(),now=Date.now();
+    const stamp=performance.now();
     const pending=[],needed=new Set(),cells=[];
     let missing=false;
-    for(const [key,t] of errors)if(t<now)errors.delete(key);
     const visible=p.box();
     if(p.zoom>=2.35 && visible.x0<1280 && visible.z0<715 && visible.x1>0 && visible.z1>0) {
       if(!index){
@@ -182,7 +225,7 @@ export function districts(scene,p,dirty,phone,ground) {
         const loZ=Math.max(0,Math.floor((b.z0-margin)/71.5)),hiZ=Math.min(9,Math.floor((b.z1+margin)/71.5));
         for(let j=loZ;j<=hiZ;j++)for(let i=loX;i<=hiX;i++) {
           const key=j+'-'+i;
-          if(!index.has(key)||(!index.get(key)&&p.zoom<3.65))continue;
+          if(!index.has(key)||(!index.get(key)[0]&&p.zoom<3.65))continue;
           needed.add(key);
           if(errors.has(key)){missing=true;continue;}
           const piece=residents.get(key);
@@ -215,6 +258,8 @@ export function districts(scene,p,dirty,phone,ground) {
     cells.sort((a,b)=>a.distance-b.distance);
     for(const cell of cells)if(cell.inFrame){live.set(cell.id,cell);recycle(cell);}
     for(const item of built.values())if(!live.has(item.id))retire(item);
+    for(const id of errors.keys())if(!needed.has(id)&&!live.has(id))clearError(id);
+    for(const id of retried)if(!needed.has(id)&&!live.has(id))retried.delete(id);
     trim();
     for(const {mesh,spans} of built.values()) {
       if(!mesh)continue;
@@ -237,15 +282,18 @@ export function districts(scene,p,dirty,phone,ground) {
     changed=false;batch=0;lastPaint=performance.now();return state;
   }
   function sleep() {
-    live.clear();
+    live.clear();releaseWorker();
+    for(const id of errors.keys())clearError(id);
+    retried.clear();
     for(const r of requests.values())r.abort();
+    requests.clear();
     for(const item of built.values())forget(item);
     for(const item of spares.values())forget(item);
     spares.clear();residents.clear();trees.clear();
   }
   function destroy() {
     closed=true;sleep();
-    trees.destroy();worker?.terminate();material?.map.dispose();material?.dispose();
+    trees.destroy();material?.map.dispose();material?.dispose();
   }
-  return {show,sleep,destroy,stats:()=>counters};
+  return {show,sleep,destroy,retry,stats:()=>counters};
 }

@@ -319,3 +319,122 @@ test('3D / narrow phone fits all corners, can revisit surveyed locations and cha
   assert.equal(await page.evaluate(()=>map.getMinZoom()),-1.5);
   clean();
 });
+
+test('3D / unavailable manifest, mismatched district and explicit recovery without reloading',opts,async t=>{
+  const {page,clean}=await demo(t);
+  let manifests=0,broken=0,allow=false;
+  await page.route('**/atlas3d/blocks/index.json',route=>{
+    manifests++;
+    if(manifests===1)return route.fulfill({status:503,body:'Unavailable'});
+    return route.fallback();
+  });
+  await page.route('**/atlas3d/blocks/5-5.json',route=>{
+    if(allow)return route.fallback();
+    broken++;
+    return route.fulfill({json:{id:'3-4',trees:[],buildings:[],streets:[],details:[]}});
+  });
+  await page.evaluate(()=>LLAtlas3D.demo(map));
+  const retry=page.locator('#map .dei-retry');
+  await retry.waitFor();
+  await page.waitForFunction(()=>LLAtlas3D.status(map).tiles>0);
+  // The atlas remains usable through both errors. The retry budget is finite.
+  await page.waitForFunction(()=>LLAtlas3D.status(map).missing&&LLAtlas3D.status(map).blocks>0&&!LLAtlas3D.status(map).loading);
+  await page.waitForTimeout(4100);
+  assert.equal(manifests,2);assert.equal(broken,2);
+  assert((await state(page)).active);
+  assert(await retry.isVisible());
+  allow=true;
+  await retry.click();
+  await ready(page,'map',true);
+  assert(!(await state(page)).missing);
+  assert(!(await retry.isVisible()));
+  assert((await state(page)).buildings>0);
+  clean();
+});
+
+test('3D / worker failure while editing preserves the local draft and allows re-entry',opts,async t=>{
+  const {page,clean}=await demo(t);
+  await page.evaluate(()=>location.hash='editor');
+  await page.waitForFunction(()=>window.EM?._loaded&&$('emap').clientWidth);
+  await page.evaluate(()=>{EM.setView([715-397,415],4,{animate:false,reset:true});setT('pt');});
+  await page.mouse.click(...await point(page,'emap',411,393));
+  const snapshot=await page.evaluate(()=>{setT('sel');return snap();});
+  assert.equal(await page.evaluate(()=>mapDraftDirty),true);
+  await page.route('**/atlas3d/geometry-worker.mjs',route=>route.abort('failed'),{times:1});
+  await mode(page,'emap');
+  await page.locator('#emap .dei-tip').waitFor();
+  assert.match(await page.locator('#emap .dei-tip').innerText(),/Открыта исходная карта/);
+  assert(await page.evaluate(()=>!LLAtlas3D.status(EM).active&&EM.getMaxZoom()===4&&mapDraftDirty));
+  assert.equal(await page.evaluate(()=>snap()),snapshot);
+  await mode(page,'emap');
+  await ready(page,'emap',true);
+  assert.equal(await page.evaluate(()=>snap()),snapshot);
+  await page.keyboard.press('q');await ready(page,'emap',true);
+  await page.evaluate(()=>{document.querySelector('#emap .dei-gl').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();});
+  await page.waitForFunction(()=>!LLAtlas3D.status(EM).active);
+  assert.equal(await page.evaluate(()=>snap()),snapshot);
+  assert(await page.evaluate(()=>mapDraftDirty&&EM.scrollWheelZoom.enabled()));
+  clean();
+});
+
+test('3D / custom squad border, route, saved object identity and a round trip through both maps',opts,async t=>{
+  const {page,clean}=await demo(t);
+  const squad={id:'qa-unit-832',n:'Учебный отряд',reg:'approved',x:408,y:397,territoryRadius:60,c:'#3dabb5',extra:{v:'keep'}};
+  await page.evaluate(s=>{
+    D.squads.push(s);save();drawMap();
+    location.hash='editor';
+  },squad);
+  await page.waitForFunction(()=>window.EM?._loaded&&$('emap').clientWidth);
+  await page.evaluate(()=>{
+    EM.setView([715-397,468],4,{animate:false,reset:true});
+    openSquadTerritory('qa-unit-832');
+  });
+  await mode(page,'emap');await ready(page,'emap',true);
+  await page.keyboard.press('q');await ready(page,'emap');
+  const before=await page.evaluate(()=>D.zones.at(-1));
+  assert.equal(before.squadId,squad.id);assert.equal(before.pts.length,8);
+  assert.deepEqual(before.pts[0],[468,397]);
+  await drag(page,await point(page,'emap',468,397),await point(page,'emap',472,400));
+  const after=await page.evaluate(()=>D.zones.at(-1));
+  assert.deepEqual(after.pts[0],[472,400]);assert.equal(after.id,before.id);
+  assert.equal(after.squadId,squad.id);assert.deepEqual(after.pts.slice(1),before.pts.slice(1));
+  const route=[[461,391],[474,393],[475,399]];
+  await page.evaluate(()=>{LT='route';setT('line');});
+  for(const [x,z] of route)await page.mouse.click(...await point(page,'emap',x,z));
+  await page.evaluate(()=>{fin();setT('sel');});
+  assert.deepEqual(await page.evaluate(()=>D.lines.at(-1).pts),route);
+  await drag(page,await point(page,'emap',474,393),await point(page,'emap',477,392));
+  assert.deepEqual(await page.evaluate(()=>D.lines.at(-1).pts[1]),[477,392]);
+  const draft=await page.evaluate(()=>snap());
+  assert(await page.evaluate(()=>publishMapDraft()));
+  await page.evaluate(()=>location.hash='map');
+  await page.waitForFunction(()=>$('map').clientWidth);
+  await page.evaluate(()=>{map.setView([715-397,468],4,{animate:false,reset:true});});
+  await mode(page,'map');await ready(page,'map',true);
+  await page.keyboard.press('e');await ready(page);
+  assert.equal(await page.evaluate(()=>snap()),draft);
+  const render=await page.evaluate(()=>{
+    const z=fx.getLayers().find(l=>l instanceof L.Polygon);
+    const v=z.getLatLngs()[0][0];
+    const expected=map.latLngToContainerPoint([715-400,472]);
+    const actual=z._rings[0][0];
+    return {name:z.options.color,err:Math.hypot(expected.x-actual.x,expected.y-actual.y),
+      caption:!![...document.querySelectorAll('#map .ml')].find(el=>el.textContent==='Учебный отряд'),
+      duplicate:terr.getLayers().length,ll:[v.lng,715-v.lat],metadata:D.squads[0].extra};
+  });
+  assert.deepEqual(render,{name:squad.c,err:0,caption:true,duplicate:0,ll:[472,400],metadata:squad.extra});
+  await page.evaluate(()=>location.hash='editor');
+  await page.waitForFunction(()=>$('emap').clientWidth);
+  await ready(page,'emap',true);
+  assert.equal(await page.evaluate(()=>snap()),draft);
+  assert.equal((await state(page,'emap')).yaw,-20);
+  assert.equal(await page.locator('#emap .dei-gl').count(),1);
+  await page.selectOption('#demo-role','b');
+  await page.waitForFunction(()=>!isMaster()&&currentView==='map');
+  await ready(page,'map');
+  await page.keyboard.press('q');await ready(page);
+  assert.equal((await state(page)).yaw,0);
+  assert.equal(await page.locator('#map .recon-terrain,#map .map-zoom-private').count(),0);
+  assert.equal(await page.evaluate(()=>snap()),draft);
+  clean();
+});

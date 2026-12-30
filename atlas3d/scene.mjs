@@ -28,7 +28,7 @@ export function makeScene(map,p,dirty,fail) {
   sun.shadow.normalBias=.095;
   let previous='',w,h,res,active=true;
   let tiles=terrain(scene,p,renderer,phone);
-  const city=districts(scene,p,dirty,phone,tiles.ground);
+  const city=districts(scene,p,dirty,phone,tiles.ground,fail);
   function lost(e){e.preventDefault();if(active)fail(Error('WebGL context lost'));}
   canvas.addEventListener('webglcontextlost',lost);
   map.getPane('mapPane').append(canvas);
@@ -77,6 +77,6 @@ export function makeScene(map,p,dirty,fail) {
     renderer.dispose();
     renderer.forceContextLoss();canvas.remove();
   }
-  return {draw,sleep,destroy,stats:()=>({...city.stats(),textures:renderer.info.memory.textures,
+  return {draw,sleep,destroy,retry:city.retry,stats:()=>({...city.stats(),textures:renderer.info.memory.textures,
     tiles:tiles.count(),triangles:renderer.info.render.triangles,draws:renderer.info.render.calls})};
 }

@@ -24,6 +24,9 @@
 .dei-tip p {margin:9px 0 0}
 .dei-scope {background:#131611dd;border-color:#aea38544;box-shadow:none;padding:4px 10px;
   margin-bottom:5px;font-size:11px;color:#ede4cf;letter-spacing:.02em;white-space:nowrap}
+.dei-dock .dei-retry {pointer-events:auto;min-height:44px;background:#1a1b13;color:#ffdc8a;
+  border:1px solid #9a7734;border-radius:10px;padding:5px 10px;margin-bottom:5px;font:inherit;max-width:100%}
+.dei-dock .dei-retry:focus-visible {outline:2px solid #f5dc9e}
 .dei3d-active {touch-action:none!important;cursor:grab}
 .dei3d-active.dei-drag {cursor:grabbing!important}
 .dei3d-active .dei-raster {

@@ -152,5 +152,5 @@ export async function createView(map,feedback,fail) {
   function status() {
     return {active:!closed,...pose(),...scene.stats(),moving:!!tween||change,lastFrame:last};
   }
-  return {start,status,destroy,fit,demo,turn,north,tilt,incline:value=>set({tilt:value})};
+  return {start,status,destroy,fit,demo,turn,north,tilt,retry:scene.retry,incline:value=>set({tilt:value})};
 }

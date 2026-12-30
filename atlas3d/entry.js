@@ -43,6 +43,11 @@
     info.setAttribute('aria-expanded','false');
     const label=document.createElement('div');
     label.className='dei-scope';label.hidden=true;bar.prepend(label);
+    const retry=document.createElement('button');
+    retry.className='dei-retry';retry.hidden=true;retry.type='button';
+    retry.textContent='Участок не загрузился · Повторить';
+    retry.onclick=()=>view?.retry();
+    bar.prepend(retry);
     let view=null,pending=false,cancelled=false;
     const toggle=enabled=>{
       for (const b of row.children) if (b!==mode)b.hidden=!enabled;
@@ -50,7 +55,7 @@
       mode.title=enabled?'Вернуть исходную карту':'Включить 3D-карту';
       mode.setAttribute('aria-label',mode.title);
       bar.classList.toggle('dei-on',enabled);
-      label.hidden=!enabled;hideTip();
+      label.hidden=!enabled;retry.hidden=true;hideTip();
     };
     function feedback(s) {
       const angle=s.yaw*Math.PI/180;
@@ -63,8 +68,8 @@
         const slider=tip.querySelector('input');
         if(slider)slider.value=Math.round(s.tilt);
       }
-      const text=s.missing?'Нет данных квартала · виден атлас':
-        s.loading?'Загружаем участок…':s.detailed?'DEI · условные модели':'Рельеф · условная высота';
+      retry.hidden=!s.missing;label.hidden=!!s.missing;
+      const text=s.loading?'Загружаем участок…':s.detailed?'DEI · условные модели':'Рельеф · условная высота';
       if (text!==label.textContent) label.textContent=text;
     }
     function stop(error) {
@@ -73,7 +78,9 @@
       try { previous?.destroy(); } finally { toggle(false); }
       if(error) {
         console.warn('3D map unavailable',error);
-        tip.textContent='Не удалось запустить 3D. Открыта исходная карта. Проверьте поддержку WebGL 2.';
+        tip.textContent=/WebGL/i.test(error.message)?
+          'Открыта исходная карта. Для 3D нужен доступ к WebGL 2.':
+          'Не удалось загрузить 3D. Открыта исходная карта. Можно повторить попытку.';
         tip.hidden=false;
       }
     }
