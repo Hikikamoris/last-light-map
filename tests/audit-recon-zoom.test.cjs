@@ -79,11 +79,13 @@ test('recon zoom keeps the old image until replacement loads and drops both on a
   await inside.evaluate(() => map.setView([795,240],2,{animate:false}));
   await firstRequest;
   assert.deepEqual(await visibleSources(), [original], 'overview must stay while fine image is pending');
+  // A pending layout/resize may schedule the retry as soon as the 503 is
+  // handled, before the next animation frame displays the toast.
+  const retryRequest = page.waitForRequest(/r-1c1\.bin$/);
   firstFine.resolve();
   await inside.waitForFunction(() => /Не удалось обновить детализацию/.test(document.querySelector('#save-toast').textContent));
   assert.deepEqual(await visibleSources(), [original], 'failed upgrade must not clear the overview');
 
-  const retryRequest = page.waitForRequest(/r-1c1\.bin$/);
   await inside.evaluate(() => map.panBy([10,0],{animate:false}));
   await retryRequest;
   assert.deepEqual(await visibleSources(), [original]);
