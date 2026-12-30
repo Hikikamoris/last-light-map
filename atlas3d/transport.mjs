@@ -58,6 +58,77 @@ function crane(b,width,span,level) {
 }
 // Generic transport silhouette sized to the measured parked aircraft. No
 // identity, faction, model name or operational state is attached to it.
+// The dark airframe, bent rotors and debris are visible on the r3c1 clearing.
+// Cross-sections follow their footprint. This is not a claim about aircraft type.
+function wreck(b,level) {
+  const patina=0x756e5e,rust=0x5b4538;
+  const shape=[[-41,2.1,1.3,1.7],[-37,4.6,4.1,4.9],[-30,6.2,6,6.6],[-24,6.7,6.8,7.6],
+    [-13,6.5,6.3,7.9],[1,6.6,6.7,8.1],[12,7,5.6,6.2],[17,7.5,4.1,4.4],[36,9.3,1.9,2.2],[71,10,1,1.31]];
+  const n=level>0?16:8;
+  for(let i=1;i<shape.length;i++) {
+    function ring(index,j) {
+      const [x,y,h,r]=shape[index],a=2*Math.PI*j/n-.34;
+      return [x,y+h*Math.sin(a),r*Math.cos(a)];
+    }
+    for(let j=0;j<n;j++){
+      const window=i<4&&(j/n<.41&&j/n>.03);
+      const burnt=(i>=4&&i<=6&&j/n<.46&&j/n>.14);
+      const paint=window?0x353c3e:burnt?0x38322f:i>7?rust:patina;
+      b.quad(ring(i-1,j),ring(i,j),ring(i,j+1),ring(i-1,j+1),window?kit.paint:kit.worn,paint,1,1,.76);
+      if(level&&i<7&&j/n<=.46) {
+        b.beam(ring(i,j),ring(i,j+1),.29,i<=3?steel:iron);
+        if(window||burnt)b.beam(ring(i-1,j),ring(i,j),.22,steel);
+      }
+    }
+  }
+  b.box(-41,1,0,.4,2.5,3.54,iron,kit.worn);
+  b.box(-5,12,0,18,3.45,7.32,0x494442,kit.vent,kit.coal);
+  b.cylinder(0,14.4,0,.94,2.52,iron,10);
+  b.cylinder(0,16.9,0,2.36,.98,0xafa393,9,1.89,kit.worn);
+  for(const s of [-1,1]) {
+    b.beam([55,9.9,0],[56,10,s*10],1.28,patina,kit.steel);
+    b.box(-7,1.1,s*6.8,15,4,3.5,0x6a6456,kit.worn,kit.worn);
+    b.beam([60,13,s*.74],[68,20,s*.23],1.5,iron);
+    b.quad([58,10,s],[71,10,s],[70,20,s*.41],[67,20,s*.41],kit.worn,patina);
+    if(!level)continue;
+    b.box(65,13.2,s*1.07,5,.9,.07,0x926048);
+    for(let j=0;j<5;j++)b.box(-25.5+j*5.55,7.3,s*7.65,3.4,2.37,.35,0x302f2b,kit.paint);
+    b.beam([68,17,0],[68,16,3.75],.65,steel);
+    b.beam([68,16,3.75],[68+5*s,16+6*s,3.75],.83,0x99937e,kit.worn);
+  }
+  if(level) {
+    for(const k of [-1,1]) {
+      b.beam([-13,4,k*6.9],[-18,.73,k*8],.88,iron);
+      b.box(-18,.12,k*8.6,3.3,2.4,1.72,coal);
+      b.box(-18,.76,k*9.52,1.18,1.18,.24,iron);
+      b.box(-10,6.3,k*8.05,5,4.1,.3,rust,kit.vent);
+      b.box(-12,11.06,k*5.2,12,2.63,2.22,0x44413c,kit.worn,kit.vent);
+      b.beam([-24,7.2,k*7.9],[-12.5,7.4,k*8.1],.21,steel);
+    }
+    b.box(-5,15.48,0,9,.21,4.5,iron,kit.vent);
+    b.box(-.5,16.3,0,3.45,.42,3.45,0x8c7c6c,kit.worn);
+  }
+  const rng=random(273);
+  for(let j=0;j<6;j++){
+    const a=rad([8,80,138,209,268,332][j]);
+    const endpoint=(v,h,shift=0)=>[v*Math.cos(a)-shift*Math.sin(a),h,v*Math.sin(a)+shift*Math.cos(a)];
+    const m=24+rng()*8,end=j%2?40:48;
+    const A=endpoint(1,17.4),B=endpoint(m,11+rng()*3),C=endpoint(end,1.35+rng()*6,j*1.3-3);
+    const [ex,,ez]=b.local(...C);
+    C[1]=Math.max(1.29,b.height(ex,ez)-b.y+C[1]);
+    b.beam(A,B,1.34,iron,kit.steel);b.beam(B,C,1.25,j%2?steel:patina,kit.worn);
+    if(level){
+      b.beam(C,endpoint(end+2.55,C[1]-1,j*2.19-3),1.1,0xbfab80,kit.worn);
+      b.beam(A,endpoint(5,17.4),1.82,steel);
+    }
+  }
+  if(level>0)for(let j=0;j<(level===2?65:19);j++) {
+    const a=rng()*Math.PI*2,r=23+rng()*44,x=Math.sin(a)*r,z=Math.cos(a)*r*.85;
+    const [wx,,wz]=b.local(x,0,z),h=b.height(wx,wz)-b.y;
+    b.beam([x,h-.4,z],[x+rng()*4,h+.3+rng()*1.7,z+rng()*2],.54+rng()*1.34,
+      [0x857463,0x383431,0x99907d][j%3],kit.coal);
+  }
+}
 function aircraft(b,level) {
   const paint=0xc0bbae,white=0xddd8cc;
   for(let i=-1;i<=1;i++)b.floor(0,.097,24+i*24,.28,24,kit.worn,0xcdab5a);
@@ -148,12 +219,46 @@ function barge(b,w,d,level) {
     for(const s of [-1,1])for(let x=-46;x<60;x+=4)b.box(x,3.4,s*r,.17,1.29,.17,rail);
   }
 }
+// Sections in the lower-left compound read as canvas halls and tent rows.
+// Only roofs that are visibly marked carry a faded field sign in the 3D view.
+function canvasHall(b,w,d,level,marked) {
+  const l=-w/2,r=-l,h=d<19?4:5.37,top=h+Math.min(5,d*.22);
+  const canopy=marked?0xd4cbb6:0xb1a58d;
+  for(const s of [-1,1]) {
+    const z=s*d/2,x=s*r;
+    b.wall(l,z,r,z,-1.7,h+1.7,kit.siding,0x948e79,Math.ceil(w/8),1,.59);
+    b.quad([l,h,z],[r,h,z],[r,top,0],[l,top,0],kit.worn,canopy,w/11,2,.82);
+    b.wall(x,-d/2,x,d/2,-1.75,h+1.75,kit.worn,0xb8a886,d/7);
+    b.quad([x,h,-d/2],[x,h,d/2],[x,top,0],[x,top,0],kit.worn,canopy);
+    b.wall(x+.12*s,-1.75,x+.12*s,1.75,.05,4.7,kit.door,0x82775f,1);
+    if(marked) {
+      const strip=(a,c,p,q)=>{
+        const y=k=>top+.09-(top-h)*k;
+        b.quad([a,y(p),z*p],[c,y(p),z*p],[c,y(q),z*q],[a,y(q),z*q],kit.worn,0x9a3e30);
+      };
+      const a=Math.min(d*.1,w*.045);
+      strip(-a*3,a*3,0,.187);strip(-a,a,.187,.61);
+    }
+    if(!level)continue;
+    const cols=Math.ceil(w/9.81);
+    for(let i=0;i<=cols;i++){
+      const u=l+w*i/cols;
+      b.beam([u,h,z],[u,top,0],.22,0x807666);
+      b.box(u,-.19,z,.23,h+.32,.37,0x807664);
+      if(i<cols&&d>15)b.wall(u+2,z+.17*s,u+w/cols-2,z+.17*s,2.4,1.54,kit.glass,0x8c9185);
+      if(level===2)b.beam([u,h,z],[u,-.28,z+2.55*s],.075,0xb4a68f);
+    }
+  }
+  b.box(0,top-.11,0,w,.19,.3,0xd1c6b5);
+}
 export function equipment(b,[kind,x,z,w,d,a],level) {
   b.place(x,z,kind==='runway'?0:rad(a||0));
   switch(kind) {
+    case 'ward':case 'canvas':canvasHall(b,w,d,level,kind==='ward');break;
     case 'barge':barge(b,w,d,level);break;
     case 'wagon':case 'engine':wagon(b,kind==='engine',w,d,level);break;
     case 'crane':crane(b,w,d,level);break;
+    case 'wreck':wreck(b,level);break;
     case 'plane':aircraft(b,level);break;
     case 'tent':tent(b,w,d,level);break;
     case 'crate':

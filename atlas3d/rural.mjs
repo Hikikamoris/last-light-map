@@ -114,13 +114,29 @@ export function farm(b,[kind,x,z,w,d,angle=0],level) {
       b.beam([-w/2,7,m],[w/2,7,m],.39,white);
     }
   } else if(kind==='logs'){
-    const n=Math.max(2,Math.floor(w/2.63));
-    for(let i=0;i<n;i++)for(let j=0;j<(level?3:1)-(i%2===0&&level?1:0);j++){
-      const u=(i+.5-n*.5)*2.56,v=d*.5-2*rng(),h=1.81+j*2.35+surface(u,0);
-      b.beam([u,h,-v],[u,h,d*.5-rng()*3],2.42,choose(rng,[wood,timber,0x615343,0x7f6041]),kit.worn);
-      if(level)b.box(u,h-.89,-v,1.83,1.73,.19,0xc99d6d,kit.siding);
+    // Long axis matches the orientation of the stockpile. At street scale
+    // use six-sided trunks with visible sawn ends and staggered courses.
+    const n=Math.max(2,Math.floor(d/1.82)),r=d/n*.447;
+    for(const u of [-w*.31,w*.31])b.box(u,-.76,0,1.52,1.57,d+1.6,wood);
+    if(!level){
+      b.box(0,.61,0,w,3.8,d,wood,kit.siding,kit.worn);
+      return;
     }
-    for(const v of [-d*.3,d*.3])b.box(0,-.8,v,w+2,1.69,1.91,wood);
+    const sides=level===2?7:5,tiers=level===2?3:2;
+    for(let j=0;j<tiers;j++)for(let i=0;i<n-j;i++) {
+      const v=(i+.5-(n-j)*.5)*d/n,rad=r*(.94+.14*rng());
+      const a=-w*.5+rng()*Math.min(3,w*.14),c=w*.5-rng()*Math.min(3,w*.11);
+      const h=surface(0,v)+.73+rad+j*1.83*r;
+      const bark=choose(rng,[wood,0x44362b,0x574535,0x6a4830,0x785a41]);
+      const end=choose(rng,[0xc39872,0xaf8057,0xb38b66,0xbe9065]);
+      for(let k=0;k<sides;k++) {
+        const point=(x,n)=>[x,h+rad*Math.sin(n*2*Math.PI/sides),v+rad*Math.cos(n*2*Math.PI/sides)];
+        const p=point(a,k),q=point(c,k),u=point(c,k+1),t=point(a,k+1);
+        b.quad(p,q,u,t,kit.worn,bark,w/13,.3);
+        b.quad(p,t,[a,h,v],[a,h,v],kit.slab,end);
+        b.quad(u,q,[c,h,v],[c,h,v],kit.slab,end);
+      }
+    }
   } else {
     const n=Math.max(2,Math.round(d/4.55)),s=d/n;
     for(let i=0;i<n;i++){

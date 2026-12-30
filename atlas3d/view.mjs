@@ -4,6 +4,15 @@ import {input} from './controls.mjs';
 import {makeScene} from './scene.mjs';
 
 const views = {
+  clearing: [265.7,468.2,5.88,1,51],
+  viaduct: [631,161,5.08,-30,57],
+  wood: [1191,628,4.94,-42,54],
+  camp: [234.5,615,5.25,-34,53],
+  lane: [834,29,5.32,-22,57],
+  mine: [1251,301,4.87,-21,56],
+  forest: [116,92,4.87,-36,56],
+  dam: [244,10,5.78,46,49],
+  radio: [837.5,632,5.08,-31,53],
   port: [592,465,5.48,1,55],
   rural: [1058,356,4.95,-18,52],
   park: [416,398,5.2,-24,51],
@@ -111,7 +120,11 @@ export async function createView(map,feedback,fail) {
     // All viewpoints are public. They do not select or reveal game objects.
     const [x,z,zoom,yaw,tilt]=views[name]||views.park;
     map.closePopup();
-    set({x,z,yaw,tilt,zoom:zoom-(host.clientWidth<700 ? .5 : 0)});
+    // The skyline of the island is taller than a typical block. Fit it
+    // above the controls even on a short, landscape-oriented phone.
+    const fitHeight=name==='radio'?990:680;
+    const adjustment=Math.min(0,Math.log2(Math.min(host.clientHeight/fitHeight,host.clientWidth/620)));
+    set({x,z,yaw,tilt,zoom:zoom+adjustment});
   }
   function start(openDemo) {
     host.classList.add('dei3d-active');

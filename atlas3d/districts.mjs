@@ -35,11 +35,11 @@ function partition(block) {
     for(const [kind,x,z,len,angle] of cell.details) {
       if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
         include(x,z,Math.abs(Math.cos(angle))*len*.5+7,Math.abs(Math.sin(angle))*len*.5+7,11);
-      }else if(['pool','court','track','tent','runway','yard','beds','glasshouse','logs'].includes(kind)){
+      }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','logs','switchyard'].includes(kind)){
         include(x,z,len*.5+5,angle*.5+5,10);
       }else{
-        const r=['crane','tower','plane','barge','ship','mast','dam'].includes(kind)?85:Math.max(14,kind==='tank'?len+4:0);
-        include(x,z,r,r,kind==='mast'?120:r);
+        const r=['crane','tower','plane','wreck','barge','ship','mast','dam','excavator','haul'].includes(kind)?85:Math.max(14,kind==='tank'?len+4:0);
+        include(x,z,r,r,kind==='mast'?120:kind==='aerial'?55:r);
       }
     }
     if(x1>=x0)cell.extent=[(x0+x1)/(2*UNIT),(z0+z1)/(2*UNIT),(x1-x0)/(2*UNIT),(z1-z0)/(2*UNIT),high/UNIT];

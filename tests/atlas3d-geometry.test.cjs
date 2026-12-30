@@ -41,6 +41,7 @@ test('DEI / saved ground points and dragging are invertible, including wet cells
 
 test('DEI / every file has a single public owner and matches the measured survey, including split wings',async()=>{
   const {survey}=await import('../tools/atlas3d/survey.mjs');
+  assert.equal(survey.length,5*8);
   assert.equal(new Set(survey.map(t=>t.image)).size,survey.length);
   assert.equal(new Set(index.map(r=>r[0])).size,index.length);
   for(const [i,[id,built,plants]] of index.entries()){
@@ -74,7 +75,7 @@ function inside(h,x,z) {
   return Math.min(w/2-Math.abs(u*Math.cos(r)+v*Math.sin(r)),d/2-Math.abs(-u*Math.sin(r)+v*Math.cos(r)));
 }
 test('DEI / road centrelines, neighbouring roof centres and vehicles do not cut through surveyed footprints',()=>{
-  const avoid=new Set(['rail','plane','wagon','engine','car','bus','tank','fountain','tent','barge']);
+  const avoid=new Set(['rail','plane','wreck','wagon','engine','car','bus','tank','fountain','tent','barge','ward','canvas','haul','excavator','mast','dish','crane','switchyard']);
   for(const h of houses) {
     const [a,b,w,d]=h;
     for(const [,x,z,x1,z1] of roads) {

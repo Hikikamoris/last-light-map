@@ -96,7 +96,7 @@ export function terrain(scene,p,renderer,phone) {
       if (mesh && limit>mesh.userData.limit && p.zoom>=4.5) {dispose(mesh);mesh=null;}
       if(!mesh){
         mesh=makeTile(p,t,limit,anisotropy);
-        ground.bind(mesh.material);
+        ground.bind(mesh.material,t);
         mesh.userData.limit=limit;
         meshes.set(t.image,mesh);scene.add(mesh);
       }

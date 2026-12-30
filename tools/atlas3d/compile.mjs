@@ -46,9 +46,9 @@ function avoid(details) {
   const pads=[];
   for(const [kind,x,y,w,d] of details) {
     if(lines.has(kind))continue;
-    const [a,b]=['yard','pool','court','track','tent','runway','glasshouse','logs','beds'].includes(kind)?[w*.5,d*.5]:
+    const [a,b]=['yard','pool','court','track','tent','ward','canvas','runway','glasshouse','logs','beds','switchyard','dam'].includes(kind)?[w*.5,d*.5]:
       ['tank','fountain','impact','tower'].includes(kind)?[w,w]:
-        kind==='plane'?[32,32]:[4,4];
+        kind==='plane'?[32,32]:kind==='wreck'?[50,36]:[4,4];
     pads.push([x-a,y-b,x+a,y+b]);
   }
   return pads;
@@ -106,7 +106,7 @@ function section(lines) {
       const lo=j*len/count,hi=(j+1)*len/count;
       const holes=gaps.filter(([a,b])=>b>lo-4&&a<hi+4).map(([a,b])=>[round(a-lo),round(b-lo)]).sort((a,b)=>a[0]-b[0]);
       const a=round(x+j*dx/count),b=round(z+j*dz/count),c=round(x+(j+1)*dx/count),d=round(z+(j+1)*dz/count);
-      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,round(j===0?start:0),round(j+1===count?end:0),holes,round(path+lo),...(edge.dirt?[1]:[])]);
+      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,round(j===0?start:0),round(j+1===count?end:0),holes,round(path+lo),...(edge.dirt?[edge.dirt]:[])]);
     }
   }
 }
@@ -128,7 +128,7 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
   const clearances=[...streets,...(tile.clear||[]),...details.filter(a=>lines.has(a[0])).map(([,x,z,u,v,w])=>[w||3,x,z,u,v])];
   for(const [w,...coords] of streets) {
     const line=[w,...coords.map((v,i)=>v+(i%2?oz:ox))];
-    line.dirt=tile.dirt || w===3.5;
+    line.dirt=tile.unsealed?.(w,coords)?2:tile.dirt||w===3.5?1:0;
     network.push(line);
   }
   const src=new URL('../../assets/maps/detail/'+name+'.webp',import.meta.url);

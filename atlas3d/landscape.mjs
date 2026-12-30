@@ -79,13 +79,51 @@ export function landscape(p,phone) {
         }
         g.restore();
       }
-      for(const [kind,a,b,angle,depth] of c.details) {
+      for(const [kind,a,b,angle,depth,rot] of c.details) {
         if(kind==='yard'){
           g.save();g.globalCompositeOperation='lighten';
           for(const [r,color] of [[4.8,'#12860031'],[2.8,'#259400b4'],[.93,'#20ff06']]){
             g.fillStyle=color;
             g.fillRect(a-angle*.5-r,b-depth*.5-r,angle+2*r,depth+2*r);
           }
+          g.restore();continue;
+        }
+        if(['ward','canvas','tent','crate','excavator','haul','logs','switchyard','plane'].includes(kind)) {
+          const item=kind==='plane'?[42,38]:[angle,depth];
+          const rotation=rad(rot||0);
+          g.save();g.translate(a,b);g.rotate(rotation);
+          const w=item[0]*.5,h=item[1]*.5;
+          for(const [d,shade] of [[4,'#1b28142b'],[2.2,'#275e1d78'],[.87,'#442d31da'],[0,'#641a3bee']]) {
+            g.fillStyle=shade;g.fillRect(-w-d,-h-d,2*(w+d),2*(h+d));
+          }
+          g.restore();continue;
+        }
+        if(kind==='wreck') {
+          // A single wreck is part of the survey. Replace the old rotor
+          // silhouette on the terrain with feathered, churned earth.
+          g.save();g.translate(a,b);g.rotate(rad(rot));g.scale(1.05,1);
+          const wash=(x,z,r)=>{
+            const shade=g.createRadialGradient(x,z,r*.72,x,z,r);
+            shade.addColorStop(0,'#1bffff');shade.addColorStop(1,'#00ffff00');
+            g.fillStyle=shade;g.fillRect(x-r,z-r,r*2,r*2);
+          };
+          wash(0,0,66);wash(43,2,38);wash(62,2,22);
+          g.restore();continue;
+        }
+        if(kind==='mast') {
+          // Remove the leaning silhouette baked into the old public island photograph.
+          // Blue values over .55 mark a displacement inside this same public tile.
+          g.save();g.translate(a,b);g.globalCompositeOperation='lighten';
+          g.strokeStyle='#0000ff';g.lineCap='round';
+          for(const [x,z,u,v,width] of [[-.7,-140,-.7,-88,14],[1,-87,1,-6,27],
+              [-5,-81,-46,-7,7],[4,-81,46,-11,7],[-1,-37,-43,-7,4],
+              [-71,-120,-70,-66,6],[-46,-9,-46,-7,16]]) {
+            g.beginPath();g.moveTo(x,z);g.lineTo(u,v);g.lineWidth=width;g.stroke();
+          }
+          g.restore();continue;
+        }
+        if(kind==='dish'||kind==='tank') {
+          g.save();g.fillStyle='#267620';g.beginPath();g.arc(a,b,angle+1.4,0,2*Math.PI);g.fill();
           g.restore();continue;
         }
         if(kind!=='bus'&&kind!=='car')continue;
@@ -98,14 +136,15 @@ export function landscape(p,phone) {
     }
     field.needsUpdate=true;
   }
-  function bind(mat) {
+  function bind(mat,tile) {
     mat.onBeforeCompile=shader=>{
       shader.uniforms.contactField={value:field};
+      shader.uniforms.atlasStep={value:new T.Vector2(1/(tile.width*UNIT),-1/(tile.depth*UNIT))};
       shader.uniforms.contactBox={value:box};
       shader.uniforms.landGrit={value:noise};
       shader.vertexShader='varying vec2 worldXZ;\n'+shader.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\nworldXZ=position.xz;');
-      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit;uniform vec4 contactBox;\n'+shader.fragmentShader
+      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit;uniform vec4 contactBox;uniform vec2 atlasStep;\n'+shader.fragmentShader
         .replace('#include <map_fragment>',`
           #include <map_fragment>
           if (contactBox.w > .001) {
@@ -117,7 +156,23 @@ export function landscape(p,phone) {
             vec4 wear=texture2D(landGrit,worldXZ.yx*.013);
             float fleck=(dirt.g-.5)*.51+(dirt.b-.5)*.42+(dirt.r-.5)*.38;
             vec3 tone=diffuseColor.rgb;
+            if(f.b>.01 && f.g>.012 && distance(worldXZ,vec2(2115.,3751.))<94.){
+              float soot=1.-smoothstep(8.,49.,distance(worldXZ,vec2(2115.,3751.))+wear.b*13.);
+              vec3 churn=mix(vec3(.12,.101,.078),vec3(.039,.032,.029),soot)*(.63+.62*wear.r+fleck);
+              tone=mix(tone,churn,smoothstep(.03,.72,f.b));
+              f=vec3(.14*soot,.0,.02);
+            } else if(f.b>.40) {
+              float shore=worldXZ.y-4935.-.33*(worldXZ.x-6697.)+8.*(dirt.r-.5);
+              float water=1.-smoothstep(-2.,1.,shore);
+              vec3 dry=texture2D(map,clamp(vMapUv-atlasStep*vec2(127.,127.),.002,.998)).rgb;
+              vec3 wet=texture2D(map,clamp(vMapUv+atlasStep*vec2(64.,-36.),.002,.998)).rgb;
+              dry=min(dry,vec3(.113,.122,.069))*(.9+.14*dirt.g);
+              vec3 repaired=mix(dry,wet,water);
+              tone=mix(tone,repaired,smoothstep(.40,.85,f.b));
+              f.b=.09*(1.-water);
+            }
             float green=smoothstep(.001,.036,tone.g-tone.b);
+            f.b*=smoothstep(.016,.043,max(tone.r,tone.g));
             vec3 soil=mix(vec3(.051,.052,.035),vec3(.155,.121,.078),wear.r)
               +vec3(.023,.037,.015)*(wear.b-.5);
             vec2 pavement=abs(fract(worldXZ*vec2(.172,.214))-.5);

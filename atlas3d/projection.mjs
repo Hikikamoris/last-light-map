@@ -36,6 +36,14 @@ export class Ground {
       this.samples[k] = (land[k]?1:0)*Math.min(.48*dry[k]+3.7*banks,low+(hill-low)*city) *
         smooth(Math.min(x,z,WIDTH-x,HEIGHT-z)/38);
     }
+    // Three exposed benches visible on r2c7. The amount of relief is a
+    // visual approximation and tapers back to zero at the access boundary.
+    for(let j=60;j<78;j++)for(let i=244;i<cols;i++) {
+      const k=j*stride+i, x=i*cellX, z=j*cellZ;
+      const r=Math.hypot((x-1282)*.79,z-319);
+      const dip=(smooth((29-r)/5)+smooth((21-r)/4)+smooth((13-r)/4))*.84;
+      this.samples[k]=Math.max(0,this.samples[k]-dip*smooth((WIDTH-x)/9));
+    }
     // Enforce an invertible slope at the steepest allowed camera angle.
     for(let pass=0;pass<6;pass++) {
       for(let k=1; k<this.samples.length-1; k++){

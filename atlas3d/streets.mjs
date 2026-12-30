@@ -1,4 +1,6 @@
 import {kit,random} from './finish.mjs';
+import {machine} from './mine.mjs';
+import {landmark} from './landmarks.mjs';
 import {farm} from './rural.mjs';
 import {equipment} from './transport.mjs';
 import {rad} from './projection.mjs';
@@ -35,6 +37,16 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
   if(first<length)pieces.push([first,length]);
   for(let i=0;i<n;i++) {
     const u=i*length/n,v=u+length/n;
+    if(dirt===2) {
+      // Unsealed vehicle apron, with a darker loose shoulder outside the ruts.
+      strip(u,v,-half,half,.115,kit.ground,0x776b5e,(v-u)/13);
+      if(level)for(const dir of [-1,1]){
+        strip(u,v,dir*half*.83,dir*(half+.74),.14,kit.coal,0x796c59,(v-u)/7);
+        strip(u,v,dir*half*.48,dir*half*.75,.15,kit.ground,0x938575,(v-u)/6);
+        strip(u,v,dir*half*.13,dir*half*.3,.16,kit.ground,0x897c6c,(v-u)/6);
+      }
+      continue;
+    }
     if(dirt) {
       // Unsealed farm paths on r2c6 have two compacted ruts and a dusty
       // verge, not sidewalks, lamps or lane markings.
@@ -148,7 +160,24 @@ function linear(b,kind,x,z,len,angle,width,level) {
     const slab=(left,right,h,tex,col,rep=3)=>{
       b.drape([a,right],[d,right],[d,left],[a,left],h,tex,col,rep,1);
     };
-    if(kind==='quay'||kind==='jetty'||kind==='wall'||kind==='levee') {
+    if(kind==='beam'){
+      // Elevated span. The open space below the deck is visible at oblique angles.
+      const k=width/2;
+      for(const dir of [-1,1]) {
+        const q=k*dir;
+        b.quad([a,u+1,q],[d,v+1,q],[d,v+2.35,q],[a,u+2.35,q],kit.worn,0x776b5a,3,1,.6);
+        if(level){
+          b.box(a,u+2.4,q,.22,1.58,.22,iron);
+          b.beam([a,u+3.99,q],[d,v+3.99,q],.15,iron);
+          b.beam([a,u+2.72,q],[d,v+2.72,q],.12,iron);
+        }
+      }
+      b.quad([a,u+2.35,k],[d,v+2.35,k],[d,v+2.35,-k],[a,u+2.35,-k],kit.slab,0xaca396,2,1);
+      if(!j){
+        b.box(a,u-1,0,2.1,2.45,width+.4,0x756d62,kit.stone);
+        b.box(a,u+1.25,0,2.75,.65,width+.93,concrete,kit.slab);
+      }
+    }else if(kind==='quay'||kind==='jetty'||kind==='wall'||kind==='levee') {
       const h=kind==='wall'?(width||2.45):kind==='jetty'?2.8:kind==='levee'?4:1.04;
       const k=kind==='wall'?.31:(width||3.1)/2;
       for(const dir of [-1,1]) {
@@ -194,10 +223,12 @@ function linear(b,kind,x,z,len,angle,width,level) {
 export function prop(b,data,level) {
   const [kind,x,z,w,d]=data;
   b.place(x,z);
-  if(['barge','wagon','engine','plane','tent','runway','crate','crane','track'].includes(kind))return equipment(b,data,level);
+  if(['ward','canvas','barge','wagon','engine','plane','wreck','tent','runway','crate','crane','track'].includes(kind))return equipment(b,data,level);
   if(['beds','glasshouse','logs'].includes(kind))return farm(b,data,level);
+  if(kind==='haul'||kind==='excavator')return machine(b,data,level);
+  if(['dam','mast','dish','aerial','switchyard'].includes(kind))return landmark(b,data,level);
   if(kind==='tank')return reservoir(b,w,d,level);
-  if(['wall','quay','jetty','pipe','conduit','levee','fence','rail'].includes(kind))
+  if(['wall','quay','jetty','pipe','conduit','levee','fence','rail','beam'].includes(kind))
     return linear(b,kind,x,z,w,d,data[5],level);
   if(kind==='court'){
     b.floor(0,.36,0,w,d,kit.court,0x9c988b);

@@ -39,7 +39,7 @@
     const city=button('home','Кварталы Чернолесска','Чернолесск',false);
     const fit=button('fit','Вся территория','',false);
     const info=button('info','Обозначения и управление','',false);
-    const places=[['park','Парк'],['yards','Дворы'],['factory','Промзона'],['canal','Канал'],['rail','Терминал'],['air','Аэродром'],['port','Причал'],['rural','Каменка']];
+    const places=[['park','Парк'],['yards','Дворы'],['factory','Промзона'],['canal','Канал'],['rail','Терминал'],['air','Аэродром'],['clearing','Поляна'],['viaduct','Мост'],['wood','Лесопилка'],['camp','Лагерь'],['lane','На шоссе'],['mine','Карьер'],['forest','В лесу'],['dam','Водосброс'],['radio','Маяк'],['port','Причал'],['rural','Каменка']];
     info.setAttribute('aria-expanded','false');
     const label=document.createElement('div');
     label.className='dei-scope';label.hidden=true;bar.prepend(label);
@@ -112,7 +112,7 @@
       for(const [id,title] of places){
         const b=document.createElement('button');
         b.type='button';b.dataset.viewpoint=id;b.textContent=title;
-        b.onclick=()=>{hideTip();view?.demo(id);info.focus({preventScroll:true});};
+        b.onclick=e=>{hideTip();view?.demo(id);if(!e.detail)info.focus({preventScroll:true});};
         list.append(b);
       }
       const slider=tip.querySelector('input');
