@@ -13,9 +13,12 @@ export function bindProjection(map, p, hooks) {
   const enabled=['dragging','keyboard','boxZoom','doubleClickZoom','touchZoom','tapHold','scrollWheelZoom']
     .filter(name=>map[name]?.enabled());
   let moving=false, zooming=false, drawing=false, closed=false;
+  // Remove Leaflet's bounds listener *before* stopping an in-flight pan.
+  // Its synchronous moveend could otherwise start a second auto-pan which
+  // would translate the pane after the first 3D frame on a narrow phone.
+  map.setMaxBounds(null);
   map._stop();
   map._onZoomTransitionEnd?.();
-  map.setMaxBounds(null);
   enabled.forEach(name=>map[name].disable());
   map._zoomAnimated=false;
   function viewport() {
@@ -105,13 +108,19 @@ export function bindProjection(map, p, hooks) {
     if(!closed)hooks.resize();
     return map;
   });
+  function alignPane() {
+    // All screen coordinates already include the camera. A residual
+    // PosAnimation step must never add another translation to this pane.
+    if(!closed&&map._mapPane&&map._moved())L.DomUtil.setPosition(map._mapPane,L.point(0,0));
+  }
+  map.on('move moveend',alignPane);
   map.eachLayer(attach);
   map.on('layeradd',added);map.on('layerremove',removed);
   function paint() {
     if(closed||!p.w||!p.h)return;
     drawing=true;
     try {
-      if(map._moved())L.DomUtil.setPosition(map.getPane('mapPane'),L.point(0,0));
+      alignPane();
       if(!moving) {moving=true; map.fire('movestart');}
       if(!zooming && p.zoom!==map.getZoom()) {zooming=true;map.fire('zoomstart');}
       // Equivalent to Leaflet's own touch handler, but no second 2D pan offset.
@@ -137,6 +146,7 @@ export function bindProjection(map, p, hooks) {
     if (closed) return;
     closed=true;
     settle();
+    map.off('move moveend',alignPane);
     map.off('layeradd',added);map.off('layerremove',removed);
     vectors.destroy();
     for(const layer of rasters)detach(layer);

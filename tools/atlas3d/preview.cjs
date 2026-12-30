@@ -8,7 +8,7 @@ const types = {'.png':'image/png','.webp':'image/webp','.html':'text/html; chars
   '.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.ico':'image/x-icon'};
 function page() {
   const raw = fs.readFileSync(path.join(root,'app.html'),'utf8');
-  const app = raw.replace('Карта, зоны и маршруты опубликованы для всех игроков.','Сохранено только в локальной демонстрации.')
+  const app = raw.replace('<head>', '<head><script src="/demo-space.js"></script>').replace('Карта, зоны и маршруты опубликованы для всех игроков.','Сохранено только в локальной демонстрации.')
     .replace(/<link[^>]+(?:https:|assets\/branding|favicon\.ico)[^>]*>/g,'')
     .replace(/<script src="\.\/firebase-config\.js"><\/script>/,'<script src="/demo-fixture.js"></script>')
     .replace(/<script type="module" src="\.\/firebase-auth\.js[^"]*"><\/script>/,'');
@@ -26,6 +26,7 @@ function start(port = 0) {
     const name = req.url.split('?')[0].slice(1);
     if (!name || name === 'app.html') return send(200,types['.html'],page());
     if (name === 'favicon.ico') return send(204,'image/x-icon','');
+    if (name === 'demo-space.js') return send(200,types['.js'],fs.readFileSync(path.join(__dirname,'space.js')));
     if (name === 'demo-fixture.js') return send(200,types['.js'],fs.readFileSync(path.join(__dirname,'fixture.js')));
     // Pure test signal, converted to a checkerboard by the isolated fixture. Never read assets/recon.
     if (/^assets\/recon\/v14\/r-1c2(?:\.(?:small|[0-3]))?\.bin$/.test(name)) {

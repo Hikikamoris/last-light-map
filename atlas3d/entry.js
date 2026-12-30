@@ -98,8 +98,8 @@
       } catch(error) {stop(error);} finally {pending=false;mode.disabled=false;}
     }
     mode.onclick=()=>view?stop():open();
-    left.onclick=()=>view?.turn(-30);
-    right.onclick=()=>view?.turn(30);
+    left.onclick=()=>view?.turn(-20);
+    right.onclick=()=>view?.turn(20);
     north.onclick=()=>view?.north();
     city.onclick=()=>view?.demo();
     fit.onclick=()=>view?.fit();
@@ -113,7 +113,7 @@
       tip.innerHTML='<strong>Участки реконструкции</strong><div class="dei-places"></div>'+
         '<label class="dei-angle">Наклон<input type="range" min="0" max="61" step="1" aria-label="Наклон камеры"></label>'+
         '<p>Перетаскивайте карту пальцем или мышью. Щипок и колесо меняют масштаб. Q и E поворачивают карту вокруг центра.</p>'+
-        '<p>Клик по земле выбирает центр. В редакторе используйте правую кнопку или Shift и клик. Ластик находится на панели инструментов.</p>'+
+        '<p>Клик по земле выбирает центр. В карточке метки нажмите «В центр обзора». В редакторе используйте правую кнопку или Shift и клик. Ластик находится на панели инструментов.</p>'+
         '<p>Контуры восстановлены по видимым крышам. Высоты, фасады, растительность и детали дворов условны. Вне реконструкции видна исходная карта.</p>';
       const list=tip.querySelector('.dei-places');
       for(const [id,title] of places){

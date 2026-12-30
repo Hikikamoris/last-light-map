@@ -74,9 +74,9 @@ function makeTree(type,style) {
         center.clone().addScaledVector(u,-k).addScaledVector(v,k),n,color,true);
     }
     spray(u,v,normal,size,col);
-    if(style) {
+    if(style||i%3===0) {
       const n2=vec(.25*Math.cos(a),1,.25*Math.sin(a)).normalize();
-      spray(u,n2.clone().cross(u),n2,size*.94,col.clone().multiplyScalar(1.05));
+      spray(u,n2.clone().cross(u),n2,size*(style?.94:.85),col.clone().multiplyScalar(1.05));
     }
   }
   const geo=new T.BufferGeometry();

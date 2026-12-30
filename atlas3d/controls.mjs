@@ -1,4 +1,4 @@
-import {clamp} from './projection.mjs';
+import {clamp,HEIGHT} from './projection.mjs';
 
 export function input(map,p,api) {
   const host=map.getContainer(),editor=host.id==='emap';
@@ -97,11 +97,37 @@ export function input(map,p,api) {
     drag=null;pointers.clear();keys.clear();blockClick=false;
     host.classList.remove('dei-drag');
   }
+  // Centre on a visible point without changing the saved marker, its
+  // location, or the user's scale. The standard popup still owns its content.
+  let action;
+  function detachButton() {
+    action?.remove();action=null;
+  }
+  function onPopup({popup}) {
+    detachButton();
+    const marker=popup._source,content=popup.getElement()?.querySelector('.leaflet-popup-content');
+    if(!(marker instanceof L.Marker)||!content)return;
+    action=document.createElement('button');
+    action.type='button'; action.className='dei-focus-point';
+    action.textContent='В центр обзора';
+    action.onclick=()=>{
+      if(!map.hasLayer(marker)||!map.hasLayer(popup))return;
+      const ll=marker.getLatLng();
+      map.closePopup(popup);api.animate({x:ll.lng,z:HEIGHT-ll.lat});
+    };
+    content.append(action);
+    popup._updateLayout();popup._updatePosition();
+  }
+  map.on('popupopen',onPopup);map.on('popupclose',detachButton);
+  if(map._popup)onPopup({popup:map._popup});
   on(host,'pointerdown',down);on(window,'pointermove',move,true);
   on(window,'pointerup',up,true);on(window,'pointercancel',up,true);
   on(window,'click',click,true);on(host,'contextmenu',context,true);
   on(host,'wheel',wheel,true);on(window,'keydown',key,true);
   on(window,'keyup',e=>keys.delete(e.code),true);on(window,'blur',cancel);
   on(document,'visibilitychange',cancel);
-  return ()=>{events.abort();cancel();};
+  return ()=>{
+    map.off('popupopen',onPopup);map.off('popupclose',detachButton);
+    detachButton();events.abort();cancel();
+  };
 }

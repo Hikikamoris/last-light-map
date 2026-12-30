@@ -77,17 +77,12 @@
     const target=document.getElementById('clock');
     if(target) {
       target.hidden=true;target.style.display='none';target.after(options);
-      options.style.cssText+=';grid-column:3;grid-row:1;justify-self:end;min-width:0;margin:0;min-height:32px';
-      const adapt=()=>{
-        const narrow=window.innerWidth<520;
-        options.style.maxWidth=narrow?'100%':'145px';
-        options.style.fontSize=narrow?'11px':'12px';
-        for(const option of options.options) {
-          option.textContent=(narrow?'':'Демо · ')+option.textContent.replace('Демо · ','');
-        }
-      };
-      adapt();
-      window.addEventListener('resize',adapt);
+      const style=document.createElement('style');
+      style.textContent='body>header #demo-role {min-width:0;margin:0;min-height:33px;justify-self:end}' +
+        '@media(max-width:700px){body>header:has(#demo-role){grid-template-rows:42px 33px;min-height:86px}'+
+        'body>header #demo-role {grid-column:2/-1;grid-row:2;min-height:32px;max-width:100%}}'+
+        '@media(min-width:701px){body>header:has(#demo-role){flex-wrap:nowrap}body>header #nav {flex:0 1 auto}}';
+      document.head.append(style);
     }
     options.value=params.get('role')||'master';
     as(options.value);

@@ -480,3 +480,46 @@ test('3D / adding a border vertex on a hillside hits the visible edge and leaves
   assert(await page.evaluate(()=>!EM.deiNearestEdge&&EG.getLayers().find(l=>l instanceof L.Polygon)._rings[0].length===5));
   clean();
 });
+
+test('3D / initial mobile pan cannot outlive the camera, marker focus holds on odd height and resize',opts,async t=>{
+  const {page,clean}=await demo(t,{phone:true});
+  await page.evaluate(async()=>{
+    map.panBy([98,92],{animate:true,duration:1.55});
+    await LLAtlas3D.demo(map);
+  });
+  await ready(page,'map',true);
+  await page.waitForTimeout(1620);
+  async function check() {
+    const diff=await page.evaluate(()=>{
+      const view=LLAtlas3D.status(map),c=map.getCenter();
+      const pane=$('map').getBoundingClientRect();
+      const canvas=document.querySelector('#map canvas.dei-gl').getBoundingClientRect();
+      const pos=map.latLngToContainerPoint([715-view.z,view.x]);
+      const role=$('demo-role').getBoundingClientRect(),bell=$('bell').getBoundingClientRect();
+      return {delta:Math.max(Math.abs(c.lng-view.x),Math.abs(c.lat+view.z-715),
+        Math.abs(pane.x-canvas.x),Math.abs(pane.y-canvas.y),
+        Math.abs(pane.width-canvas.width),Math.abs(pane.height-canvas.height),
+        Math.abs(pos.x-pane.width/2),Math.abs(pos.y-pane.height/2)),
+        covered:bell.right>role.left&&role.right>bell.left&&role.bottom>bell.top&&bell.bottom>role.top,
+        roleWidth:role.width,offset:map._getMapPanePos()};
+    });
+    assert(diff.delta<.01&&!diff.covered&&diff.roleWidth>60,JSON.stringify(diff));
+  }
+  await check();
+  await page.evaluate(()=>{map.setView([715-332,465],4.3);});
+  await ready(page);
+  await page.locator('#map .pin-caption').filter({hasText:'Чернолесск'}).locator('..').tap();
+  await page.locator('#map .dei-focus-point').tap();
+  await ready(page);
+  await page.locator('#map [data-orbit="right"]').tap();await ready(page);
+  const marker=await state(page);
+  assert.deepEqual([marker.x,marker.z,marker.yaw],[468,332,-4]);
+  for(const [width,height] of [[320,681],[844,391],[390,844]]){
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(w=>$('map').clientWidth===w&&document.querySelector('#map canvas.dei-gl').clientWidth===w,width);
+    await ready(page);await check();
+  }
+  await mode(page,'map');
+  assert.equal(await page.locator('#map .dei-focus-point').count(),0);
+  clean();
+});

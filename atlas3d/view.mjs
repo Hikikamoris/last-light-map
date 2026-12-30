@@ -123,7 +123,8 @@ export async function createView(map,feedback,fail) {
     // The skyline of the island is taller than a typical block. Fit it
     // above the controls even on a short, landscape-oriented phone.
     const fitHeight=name==='radio'?990:680;
-    const adjustment=Math.min(0,Math.log2(Math.min(host.clientHeight/fitHeight,host.clientWidth/620)));
+    const fitWidth=name==='park'?546:620;
+    const adjustment=Math.min(0,Math.log2(Math.min(host.clientHeight/fitHeight,host.clientWidth/fitWidth)));
     set({x,z,yaw,tilt,zoom:zoom+adjustment});
   }
   function start(openDemo) {
