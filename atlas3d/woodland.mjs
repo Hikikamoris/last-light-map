@@ -20,7 +20,9 @@ function clusters() {
       g.beginPath();g.ellipse(u,v,1+rng()*4,2+rng()*7,b,0,Math.PI*2);g.fill();
     }
   }
-  g.fillStyle='white';g.fillRect(0,0,15,15);
+  // The trunk samples one neutral texel. Keep the opaque patch outside
+  // the leaf UVs, even at their second mip, to avoid bright square flecks.
+  g.fillStyle='white';g.fillRect(0,0,7,7);
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
   return texture;
 }
@@ -36,8 +38,8 @@ function makeTree(type,style) {
       colors.push(tint.r,tint.g,tint.b);
       norm.push(...normal.toArray());
     }
-    if(leaf)uv.push(.04,.04,.96,.04,.96,.96,.04,.96);
-    else for(let j=0;j<4;j++)uv.push(.02,.98);
+    if(leaf)uv.push(.052,.052,.948,.052,.948,.948,.052,.948);
+    else for(let j=0;j<4;j++)uv.push(.012,.988);
   }
   function trunk(a,b,base,end,count) {
     const up=b.clone().sub(a).normalize(),u=vec(1,0,0).cross(up).normalize(),v=up.clone().cross(u);

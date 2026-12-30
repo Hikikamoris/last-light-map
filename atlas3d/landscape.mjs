@@ -64,6 +64,20 @@ export function landscape(p,phone) {
     g.fillStyle='black';g.fillRect(0,0,size,size);
     const ratio=size/extent;
     g.setTransform(ratio,0,0,ratio,-x*ratio,-z*ratio);
+    // A soft gravel verge replaces photographic highlights below modelled
+    // kerbs. Group by width, so a busy crossing only needs a few strokes.
+    const roads=new Map();
+    for(const cell of cells)for(const [width,a,b,u,v,,,,,dirt] of cell.streets) {
+      if(dirt||width<=5)continue;
+      if(!roads.has(width))roads.set(width,new Path2D());
+      const road=roads.get(width);
+      road.moveTo(a,b);road.lineTo(u,v);
+    }
+    g.save();g.lineCap='round';g.globalCompositeOperation='lighten';
+    for(const [w,path] of roads)for(const [extra,color] of [[17,'#020a02'],[13,'#0c2104'],[10,'#163d03'],[7,'#235404']]){
+      g.lineWidth=w+extra;g.strokeStyle=color;g.stroke(path);
+    }
+    g.restore();
     for(const c of cells)for(const [a,b,h] of c.trees) {
       const r=h*.51;
       if(a<x-r||a>x+extent+r||b<z-r||b>z+extent+r)continue;
@@ -196,11 +210,21 @@ export function landscape(p,phone) {
             vec2 pavement=abs(fract(worldXZ*vec2(.172,.214))-.5);
             float joint=smoothstep(.454,.493,max(pavement.x,pavement.y))*smoothstep(.26,.65,wear.r);
             vec3 dust=vec3(.161,.143,.120)*(.73+wear.g*.54-joint*.23);
-            tone=mix(tone,soil,clamp(green*.26+f.b,0.,.72));
-            tone=mix(tone,dust,min(1.,f.g*1.135));
+            float nearBuilt=smoothstep(.017,.13,f.g)+smoothstep(.013,.18,f.b);
+            float contact=clamp(nearBuilt,0.,1.);
+            // Recover the ground beneath the old overhead shadows. Mask tiny
+            // bright car roofs only next to surveyed surfaces, leaving other
+            // ground features legible (and open water unchanged).
+            float luminance=dot(tone,vec3(.27,.58,.15));
+            float highlight=smoothstep(.19,.51,luminance)*contact;
+            vec3 gravel=mix(soil,dust,clamp(.24+f.g+wear.b*.25,.0,1.));
+            tone=mix(tone,gravel,highlight);
+            float shelter=contact*(1.-smoothstep(.012,.065,luminance));
+            tone=mix(tone,soil,clamp(green*.27+f.b+shelter*.38,0.,.74));
+            tone=mix(tone,dust,min(1.,f.g*1.128));
             tone+=vec3(.052,.042,.032)*dirt.a*max(f.g,green);
-            tone+=mottle*vec3(.034,.033,.031)*f.g;
-            tone*=(1.+fleck*mix(.19,1.05,max(f.g,green)))*(1.-f.r*.81);
+            tone+=mottle*vec3(.038,.037,.032)*max(f.g,contact*.4);
+            tone*=(1.+fleck*mix(.19,1.06,max(contact,max(f.g,green))))*(1.-f.r*.78);
             diffuseColor.rgb=mix(diffuseColor.rgb,tone,contactBox.w);
           }
         `);
