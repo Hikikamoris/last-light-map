@@ -8,7 +8,10 @@ import {terminal} from './terminal.mjs';
 import {north} from './north.mjs';
 import {west} from './west.mjs';
 import {airport} from './airport.mjs';
-export const survey=[east,terminal,north,west,airport,{
+import {south} from './south.mjs';
+import {yard} from './yard.mjs';
+import {village} from './village.mjs';
+export const survey=[village,east,terminal,north,west,airport,yard,...south,{
   image:'r2c2',
   buildings:[
     // Northwest. The collapse in the courtyard continues along both wings.
@@ -96,7 +99,7 @@ export const survey=[east,terminal,north,west,airport,{
   ],
   details:[
     ['yard',875,957,77,57],['yard',830,895,38,10],['yard',687,895,36,9],
-    ['yard',859,359,78,228],['yard',1040,218,249,225],['yard',890,641,84,20],
+    ['rail',-1,886,170,1013],['rail',170,1013,352,1144],['yard',859,359,78,228],['yard',1040,218,249,225],['yard',890,641,84,20],
     ['yard',253,236,135,127],['yard',870,1074,72,65],['yard',1013,1088,109,54],
     ['fountain',764,847,13],['court',870,1074,61,56],['pool',1015,1090,93,36],
     ['impact',1077,151,14],['impact',1128,141,16],['impact',1099,173,10],

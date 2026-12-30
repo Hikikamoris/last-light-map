@@ -1,5 +1,6 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {kit} from './finish.mjs';
+import {facets} from './drape.mjs';
 import {UNIT} from './projection.mjs';
 
 const palette=new Map();
@@ -33,6 +34,21 @@ export class Batch {
     const r=t.r,g=t.g,bl=t.b;
     this.col.push(r*lower,g*lower,bl*lower, r*lower,g*lower,bl*lower, r,g,bl, r,g,bl);
     this.uv.push(0,0,u,0,u,v,0,v);
+  }
+  drape(a,b,c,d,dy,cell,color,u=1,v=1) {
+    const point=([x,z],su,sv)=>[this.x+this.cos*x-this.sin*z,this.z+this.sin*x+this.cos*z,su,sv];
+    const pieces=facets([point(a,0,0),point(b,u,0),point(c,u,v),point(d,0,v)]);
+    const t=tint(color);
+    for(const piece of pieces) {
+      const k=this.tiles.length;
+      for(let i=1;i<piece.length-1;i++)this.indices.push(k,k+i,k+i+1);
+      for(const [x,z,tu,tv] of piece) {
+        this.pos.push(x,this.height(x,z)+dy,z);
+        this.uv.push(tu,tv);
+        this.tiles.push(cell);
+        this.col.push(t.r,t.g,t.b);
+      }
+    }
   }
   wall(x,z,x1,z1,y,h,cell,color,u=1,v=1,shade=.87) {
     this.quad([x,y,z],[x1,y,z1],[x1,y+h,z1],[x,y+h,z],cell,color,u,v,shade);

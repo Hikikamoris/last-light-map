@@ -225,3 +225,97 @@ test('3D / WebGL2 unavailable, original rendering and controls stay usable',opts
   assert(await page.evaluate(()=>map.dragging.enabled()&&!document.querySelector('.dei-gl')&&map.getMaxZoom()===4));
   clean();
 });
+
+test('3D / rotated recon editor selects the actual sector, creates a private test pin and transfers visibility',opts,async t=>{
+  const {page,clean}=await demo(t);
+  await page.evaluate(()=>location.hash='editor');
+  await page.waitForFunction(()=>window.EM?._loaded&&$('emap').clientWidth);
+  await page.evaluate(()=>{EM.setView([756,400],3.75,{animate:false,reset:true});});
+  await mode(page,'emap');await ready(page,'emap');
+  await page.keyboard.press('q');await ready(page,'emap');
+  const pin=[413.5,-37.5];
+  await page.mouse.click(...await point(page,'emap',...pin));
+  const dialog=page.locator('.recon-dialog[open]');await dialog.waitFor();
+  assert.equal(await dialog.getAttribute('data-id'),'r-1c2');
+  await dialog.locator('[data-uid=b]').check();
+  await page.waitForFunction(()=>document.querySelector('[data-recon-note]').textContent.includes('сохранён'));
+  await dialog.locator('[data-uid=a]').uncheck();
+  await page.waitForFunction(()=>!document.querySelector('.recon-dialog form').inert);
+  await dialog.locator('[data-title]').fill('Пост у берега');
+  await dialog.locator('[data-description]').fill('Учебное описание\nВторой абзац');
+  await dialog.locator('[data-add]').click();
+  await dialog.waitFor({state:'hidden'});
+  const coord=await page.evaluate(()=>{
+    let pos;
+    EM.eachLayer(l=>{if(l.options?.title==='Пост у берега')pos=[l.getLatLng().lng,715-l.getLatLng().lat];});
+    return pos;
+  });
+  assert(coord&&Math.hypot(coord[0]-pin[0],coord[1]-pin[1])<.2,JSON.stringify(coord));
+  await page.evaluate(()=>location.hash='map');
+  await page.waitForFunction(()=>$('map').clientWidth);
+  await page.evaluate(()=>{map.setView([756,400],3.75,{animate:false,reset:true});});
+  await mode(page,'map');await ready(page);
+  await page.selectOption('#demo-role','b');
+  await page.locator('#map [title="Пост у берега"]').first().waitFor({state:'attached'});
+  await page.selectOption('#demo-role','a');
+  await page.waitForFunction(()=>!document.querySelector('#map [title="Пост у берега"],#map .recon-terrain,#map .map-zoom-private'));
+  await page.mouse.click(...await point(page,'map',...pin));
+  assert.match(await page.locator('#map .leaflet-popup-content').innerText(),/не разведана/);
+  clean();
+});
+
+test('3D / closing the renderer, losing the graphics context and repeating mode changes restore normal 2D controls',opts,async t=>{
+  const {page,clean}=await demo(t);
+  const initial=await page.evaluate(()=>[map.getMinZoom(),map.getMaxZoom(),map.options.zoomSnap,!!map.options.maxBounds,JSON.stringify(sharedWorldSnapshot())]);
+  for(let i=0;i<3;i++) {
+    await mode(page,'map');await ready(page);
+    assert.equal(await page.locator('#map canvas.dei-gl').count(),1);
+    if(i===1){
+      await page.evaluate(()=>{
+        const canvas=document.querySelector('#map .dei-gl');
+        canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+      });
+      await page.waitForFunction(()=>!LLAtlas3D.status(map).active);
+    }else await mode(page,'map');
+    const result=await page.evaluate(()=>[map.getMinZoom(),map.getMaxZoom(),map.options.zoomSnap,!!map.options.maxBounds,JSON.stringify(sharedWorldSnapshot())]);
+    assert.deepEqual(result,initial);
+    assert.equal(await page.locator('#map .dei-gl,#map .dei-weather,#map .dei-raster,#map .dei-focal').count(),0);
+    assert(await page.evaluate(()=>map.dragging.enabled()&&map.scrollWheelZoom.enabled()&&map.keyboard.enabled()));
+  }
+  clean();
+});
+
+test('3D / narrow phone fits all corners, can revisit surveyed locations and change tilt without recentering',opts,async t=>{
+  const {page,clean}=await demo(t,{phone:true,path:''});
+  await ready(page,'map',true);
+  for(const [width,height] of [[320,680],[390,844],[844,390]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(w=>$('map').clientWidth===w,width);
+    await page.locator('#map [data-orbit=fit]').tap();
+    await page.waitForFunction(()=>LLAtlas3D.status(map).tilt===0&&Math.abs(map.getZoom()-Math.log2(Math.min($('map').clientWidth/1600,$('map').clientHeight/1001)*.96))<1e-6);
+    await ready(page);
+    const ok=await page.evaluate(()=>{
+      const r=$('map').getBoundingClientRect();
+      const bounds=LLFrontier.bounds;
+      const corners=[bounds.getSouthEast(),bounds.getNorthWest()].map(a=>map.latLngToContainerPoint(a));
+      const row=$('map').querySelector('.dei-actions');
+      return {actual:corners,w:r.width,h:r.height,zoom:map.getZoom(),min:map.getMinZoom(),corners:corners.every(q=>q.x>=0&&q.x<=r.width&&q.y>=0&&q.y<=r.height),overflow:row.scrollWidth-row.clientWidth};
+    });
+    assert(ok.corners,JSON.stringify([width,ok]));
+    assert(ok.overflow<=1,JSON.stringify([width,ok]));
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#map [data-orbit=info]').tap();
+  await page.locator('#map [data-viewpoint="rural"]').tap();
+  await ready(page,'map',true);
+  const village=await state(page);
+  assert.equal(village.x,1058);
+  await page.locator('#map [data-orbit=info]').tap();
+  await page.locator('#map .dei-angle input').evaluate(el=>{el.value='61';el.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.waitForFunction(()=>LLAtlas3D.status(map).tilt===61);
+  const tilted=await state(page);
+  assert.deepEqual([tilted.x,tilted.z,tilted.zoom],[village.x,village.z,village.zoom]);
+  await mode(page,'map');
+  assert.equal(await page.evaluate(()=>map.getMinZoom()),-1.5);
+  clean();
+});

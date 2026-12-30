@@ -39,7 +39,7 @@
     const city=button('home','Кварталы Чернолесска','Чернолесск',false);
     const fit=button('fit','Вся территория','',false);
     const info=button('info','Обозначения и управление','',false);
-    const places=[['park','Парк'],['yards','Дворы'],['factory','Промзона'],['canal','Канал'],['rail','Терминал'],['air','Аэродром']];
+    const places=[['park','Парк'],['yards','Дворы'],['factory','Промзона'],['canal','Канал'],['rail','Терминал'],['air','Аэродром'],['port','Причал'],['rural','Каменка']];
     info.setAttribute('aria-expanded','false');
     const label=document.createElement('div');
     label.className='dei-scope';label.hidden=true;bar.prepend(label);

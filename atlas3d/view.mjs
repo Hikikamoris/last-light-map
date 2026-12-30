@@ -4,6 +4,8 @@ import {input} from './controls.mjs';
 import {makeScene} from './scene.mjs';
 
 const views = {
+  port: [592,465,5.48,1,55],
+  rural: [1058,356,4.95,-18,52],
   park: [416,398,5.2,-24,51],
   yards: [392,392,4.82,-24,51],
   factory: [421,339,5.52,-24,51],
@@ -20,7 +22,7 @@ export async function createView(map,feedback,fail) {
   const focal=document.createElement('span');
   focal.className='dei-focal';focal.setAttribute('aria-hidden','true');
   let closed=false,adapter,stopInput,raf=0,timer=0,settler=0,change=true,last=0;
-  let tween=null,observing=false;
+  let tween=null,observing=false,fitted=null;
   const scene=makeScene(map,p,dirty,fail);
   const observer=new ResizeObserver(resize);
   const season=new MutationObserver(dirty);
@@ -50,7 +52,10 @@ export async function createView(map,feedback,fail) {
       return;
     }
     if(!observing)return;
-    apply(pose());dirty();
+    adapter.viewport();
+    if(fitted) {fit(fitted);return;}
+    if(tween)tween.to=limited(tween.to);
+    apply(limited(pose()));dirty();
   }
   function frame(now) {
     raf=0;
@@ -78,11 +83,12 @@ export async function createView(map,feedback,fail) {
   }
   const goal=()=>tween?.to||pose();
   function set(next) {
-    tween=null;
+    fitted=null;tween=null;
     const target=limited({...pose(),...next});
     apply(target);dirty();
   }
   function animate(next) {
+    fitted=null;
     const target=limited({...goal(),...next});
     if(reduce.matches) {set(target);return;}
     host.classList.add('dei-aim');
@@ -94,9 +100,12 @@ export async function createView(map,feedback,fail) {
   function tilt() {animate({tilt:goal().tilt<1?51:0});}
   function scale(zoom) {animate({zoom});}
   function fit(bounds=window.LLFrontier.bounds){
+    if(!visible())return;
+    adapter?.viewport();
     const center=bounds.getCenter();
-    const zoom=Math.log2(Math.min(p.w/(bounds.getEast()-bounds.getWest()),p.h/(bounds.getNorth()-bounds.getSouth()))*.96);
+    const zoom=Math.log2(Math.min(host.clientWidth/(bounds.getEast()-bounds.getWest()),host.clientHeight/(bounds.getNorth()-bounds.getSouth()))*.96);
     set({x:center.lng,z:HEIGHT-center.lat,tilt:0,yaw:0,zoom});
+    fitted=bounds;
   }
   function demo(name='park') {
     // All viewpoints are public. They do not select or reveal game objects.

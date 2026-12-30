@@ -11,7 +11,7 @@ const blocks=new Map(),count={buildings:0,streets:0,details:0,trees:0};
 let seed=487;
 const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
 function add(type,x,z,value) {
-  if(!(x>=0&&x<10240&&z>=0&&z<5720))throw Error('Outside the public map');
+  if(!(x>=0&&x<10240&&z>=0&&z<5720))throw Error('Outside the public map '+JSON.stringify([type,x,z,value]));
   const id=Math.floor(z/572)+'-'+Math.floor(x/640);
   if(!blocks.has(id))blocks.set(id,{id,buildings:[],streets:[],details:[],trees:[]});
   blocks.get(id)[type].push(value);count[type]++;
@@ -46,7 +46,7 @@ function avoid(details) {
   const pads=[];
   for(const [kind,x,y,w,d] of details) {
     if(lines.has(kind))continue;
-    const [a,b]=['yard','pool','court','track','tent','runway'].includes(kind)?[w*.5,d*.5]:
+    const [a,b]=['yard','pool','court','track','tent','runway','glasshouse','logs','beds'].includes(kind)?[w*.5,d*.5]:
       ['tank','fountain','impact','tower'].includes(kind)?[w,w]:
         kind==='plane'?[32,32]:[4,4];
     pads.push([x-a,y-b,x+a,y+b]);
@@ -73,7 +73,8 @@ function blocked(x,z,list,roads) {
 // can be streamed in pieces without resetting its lane markings in every piece.
 function section(lines) {
   const edges=[];
-  for(const [w,...points] of lines) {
+  for(const line of lines) {
+    const [w,...points]=line;
     let path=0;
     for(let i=2;i<points.length;i+=2) {
       const x=points[i-2],z=points[i-1],dx=points[i]-x,dz=points[i+1]-z;
@@ -83,7 +84,7 @@ function section(lines) {
       const turn=a=>Math.min(.97,Math.max(-.97,Math.tan(a/2)));
       const start=i===2?0:turn(axis-Math.atan2(z-points[i-3],x-points[i-4]));
       const end=i===points.length-2?0:turn(axis-Math.atan2(points[i+3]-points[i+1],points[i+2]-points[i]));
-      edges.push({w,x,z,dx,dz,len,path,start,end,points});
+      edges.push({w,x,z,dx,dz,len,path,start,end,points,dirt:line.dirt});
       path+=len;
     }
   }
@@ -105,7 +106,7 @@ function section(lines) {
       const lo=j*len/count,hi=(j+1)*len/count;
       const holes=gaps.filter(([a,b])=>b>lo-4&&a<hi+4).map(([a,b])=>[round(a-lo),round(b-lo)]).sort((a,b)=>a[0]-b[0]);
       const a=round(x+j*dx/count),b=round(z+j*dz/count),c=round(x+(j+1)*dx/count),d=round(z+(j+1)*dz/count);
-      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,round(j===0?start:0),round(j+1===count?end:0),holes,round(path+lo)]);
+      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,round(j===0?start:0),round(j+1===count?end:0),holes,round(path+lo),...(edge.dirt?[1]:[])]);
     }
   }
 }
@@ -113,6 +114,8 @@ const network=[];
 for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
   const name='r'+row+'c'+col;
   const tile=survey.find(v=>v.image===name)||{};
+  // Editing one neighbourhood cannot reshuffle distant forests.
+  seed=487+row*16381+col*7919;
   const ox=col*1280-(col?1:0),oz=row*1144-(row?1:0);
   const {buildings=[],streets=[],details=[]}=tile;
   for(const [x,z,b,d,...options] of buildings) {
@@ -122,7 +125,12 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
   }
   features(details,ox,oz);
   const obstacles=[...buildings,...avoid(details)];
-  for(const [w,...coords] of streets)network.push([w,...coords.map((v,i)=>v+(i%2?oz:ox))]);
+  const clearances=[...streets,...(tile.clear||[]),...details.filter(a=>lines.has(a[0])).map(([,x,z,u,v,w])=>[w||3,x,z,u,v])];
+  for(const [w,...coords] of streets) {
+    const line=[w,...coords.map((v,i)=>v+(i%2?oz:ox))];
+    line.dirt=tile.dirt || w===3.5;
+    network.push(line);
+  }
   const src=new URL('../../assets/maps/detail/'+name+'.webp',import.meta.url);
   const {data,info}=await sharp(fileURLToPath(src)).removeAlpha().raw().toBuffer({resolveWithObject:true});
   // A sparse canopy model, not an inventory of individual trees. Use green chroma,
@@ -136,7 +144,7 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
       r+=data[o];g+=data[o+1];b+=data[o+2];lo=Math.min(lo,data[o+1]);hi=Math.max(hi,data[o+1]);
     }
     r/=25;g/=25;b/=25;
-    if(g<16||g>93||r>g+3.8||g-b<8||hi-lo<21||lo>54||blocked(x,z,obstacles,streets))continue;
+    if(g<16||g>93||r>g+3.8||g-b<8||hi-lo<21||lo>54||blocked(x,z,obstacles,clearances))continue;
     const mature=(g-b>=14||lo<29) && hi-lo>30;
     const h=mature? 12+Math.floor(rand()*12) : 5+Math.floor(rand()*8);
     add('trees',x+ox,z+oz,[x+ox,z+oz,h]);

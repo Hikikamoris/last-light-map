@@ -1,4 +1,5 @@
 import {kit,random} from './finish.mjs';
+import {cottage} from './rural.mjs';
 import {tint} from './batch.mjs';
 import {rad} from './projection.mjs';
 
@@ -267,6 +268,7 @@ function collapse(b,f) {
 }
 export function building(b,data,level) {
   const [x,z,width,depth,levels,kind,cut=0,angle=0]=data;
+  if(kind==='V'||kind==='L')return cottage(b,data,level);
   const seed=Math.round(x*341+z*131);
   const industrial=kind==='F'||kind==='M';
   const step=industrial?7.2:kind==='A'?5.9:5.22;

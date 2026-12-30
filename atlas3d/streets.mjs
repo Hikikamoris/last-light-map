@@ -1,4 +1,5 @@
 import {kit,random} from './finish.mjs';
+import {farm} from './rural.mjs';
 import {equipment} from './transport.mjs';
 import {rad} from './projection.mjs';
 
@@ -9,20 +10,19 @@ function lamp(b,x,z,side) {
   b.beam([x,10.8,z],[x,12,z-side*1.62],.19,iron);
   b.box(x,11.79,z-side*1.97,.58,.41,1.56,0xa69d89,kit.steel,kit.paint,concrete,true);
 }
-export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0],level) {
+export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,dirt=0],level) {
   const length=Math.hypot(x1-x,z1-z),theta=Math.atan2(z1-z,x1-x);
   const c=Math.cos(theta),s=Math.sin(theta);
   b.place(x,z,theta);
-  const h=(dx,dz)=>b.height(x+c*dx-s*dz,z+s*dx+c*dz)-b.y;
   // Continuous mitred intersections. Place every corner on the DEM.
   function strip(u,v,left,right,dy,mat,color,repeat) {
     if(v-u<.013)return;
     function pt(a,l) {
       const t=a/length;
       const p=a+l*(startSkew*(1-t)+endSkew*t);
-      return [p,h(p,l)+dy,l];
+      return [p,l];
     }
-    b.quad(pt(u,right),pt(v,right),pt(v,left),pt(u,left),mat,color,repeat);
+    b.drape(pt(u,right),pt(v,right),pt(v,left),pt(u,left),dy,mat,color,repeat);
   }
   const n=Math.max(1,Math.ceil(length/14)),half=width*.51;
   const rng=random(x*713+z*953);
@@ -35,6 +35,17 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0]
   if(first<length)pieces.push([first,length]);
   for(let i=0;i<n;i++) {
     const u=i*length/n,v=u+length/n;
+    if(dirt) {
+      // Unsealed farm paths on r2c6 have two compacted ruts and a dusty
+      // verge, not sidewalks, lamps or lane markings.
+      strip(u,v,-half,half,.105,kit.ground,0x99816a,(v-u)/6.7);
+      if(level)for(const dir of [-1,1]) {
+        const axis=dir*width*.248;
+        strip(u,v,axis-width*.098,axis+width*.098,.145,kit.slab,0xaa957c,(v-u)/5);
+        strip(u,v,dir*half*.9,dir*(half+.52),.139,kit.ground,0x82735a,(v-u)/4);
+      }
+      continue;
+    }
     strip(u,v,-half,half,.117,width<=5?kit.slab:kit.road,width<=5?0x9c9284:0x777574,(v-u)/11);
     if(!level||width<=5)continue;
     for(const dir of [-1,1]) for(const [a,d] of pieces){
@@ -46,7 +57,7 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0]
       if(level>1)strip(start,end,dir*(half+2.32),dir*(half+2.78),.16,kit.ground,0x776a57,(end-start)/3.7);
     }
   }
-  if(!level||width<8)return;
+  if(dirt||!level||width<8)return;
   for(const [a,d] of pieces) {
     for(let u=Math.max(-phase,Math.floor((phase+a)/10)*10-phase);u<d;u+=10) {
       const part=Math.max(u,a);
@@ -135,7 +146,7 @@ function linear(b,kind,x,z,len,angle,width,level) {
   for(let j=0;j<n;j++){
     const a=start+len*j/n,d=start+len*(j+1)/n,u=height(a),v=height(d);
     const slab=(left,right,h,tex,col,rep=3)=>{
-      b.quad([a,u+h,right],[d,v+h,right],[d,v+h,left],[a,u+h,left],tex,col,rep,1);
+      b.drape([a,right],[d,right],[d,left],[a,left],h,tex,col,rep,1);
     };
     if(kind==='quay'||kind==='jetty'||kind==='wall'||kind==='levee') {
       const h=kind==='wall'?(width||2.45):kind==='jetty'?2.8:kind==='levee'?4:1.04;
@@ -183,7 +194,8 @@ function linear(b,kind,x,z,len,angle,width,level) {
 export function prop(b,data,level) {
   const [kind,x,z,w,d]=data;
   b.place(x,z);
-  if(['wagon','engine','plane','tent','runway','crate','crane','track'].includes(kind))return equipment(b,data,level);
+  if(['barge','wagon','engine','plane','tent','runway','crate','crane','track'].includes(kind))return equipment(b,data,level);
+  if(['beds','glasshouse','logs'].includes(kind))return farm(b,data,level);
   if(kind==='tank')return reservoir(b,w,d,level);
   if(['wall','quay','jetty','pipe','conduit','levee','fence','rail'].includes(kind))
     return linear(b,kind,x,z,w,d,data[5],level);

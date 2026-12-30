@@ -45,9 +45,15 @@
       if (!canRead()) throw Error('Grant revoked');
       return blob.arrayBuffer();
     },
+    async updateMarkers(id,markers,previous) {
+      if(id!==test.id||user!=='master')throw Error('Доступно только мастеру демонстрации');
+      if(JSON.stringify(previous)!==JSON.stringify(test.markers))throw Error('Метки изменились в другом окне.');
+      test.markers=structuredClone(markers);
+      update();
+    },
     async setAudience(id,ids) {
       if (id!==test.id || user!=='master') throw Error('В демо доступен сектор Г1');
-      test.visibleTo=ids.filter(id=>players.some(v=>v.id===id));update();
+      test.visibleTo=ids.filter(uid=>players.some(v=>v.id===uid));update();
     }
   };
   function as(id) {

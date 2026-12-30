@@ -109,10 +109,49 @@ function tent(b,w,d,level) {
   }
   b.wall(-1.3,d/2+.11,1.3,d/2+.11,0,3.4,kit.coal,coal);
 }
+// Visible moored cargo hull in the bend south of Chernolessk.
+function barge(b,w,d,level) {
+  const rim=0x6b594b,rail=0xb3ada0;
+  const r=d*.5,a=w*.5-r;
+  const edge=[];
+  for(const s of [-1,1])for(let i=0;i<=10;i++) {
+    const t=i*Math.PI/10;
+    edge.push([s*(a+Math.sin(t)*r),s*Math.cos(t)*r]);
+  }
+  for(let i=0;i<edge.length;i++) {
+    const [x,z]=edge[i],[u,v]=edge[(i+1)%edge.length];
+    b.wall(x,z,u,v,-1,4.1,kit.worn,rim);
+    b.quad([x,3.1,z],[u,3.1,v],[0,3.1,0],[0,3.1,0],kit.blister,steel);
+    b.beam([x,3.3,z],[u,3.3,v],.6,coal);
+    if(level>1) {
+      b.box(x,3.3,z,.21,1.3,.21,rail);
+      b.beam([x,4.63,z],[u,4.63,v],.15,rail);
+    }
+  }
+  for(let k=0;k<4;k++){
+    const x=-34+k*26;
+    b.box(x,3.1,0,24,1.5,20,oxide,kit.worn,kit.coal,0x44332a);
+    if(level){
+      for(const sign of [-1,1]) {
+        b.box(x,4.2,sign*10,24,1.45,.46,rim);
+        b.box(x+sign*11.9,4.2,0,.49,1.45,20,rim);
+      }
+      for(let j=0;j<7;j++)b.box(x-10+3.3*j,4.6,0,.32,.23,19.5,iron);
+    }
+  }
+  b.box(-56,3,0,14,4.1,16,steel,kit.siding,kit.blister,rim);
+  b.box(-58,7.1,0,8,2.7,11,0x6f7473,kit.glass,kit.worn,rail);
+  b.cylinder(-50,6.3,4,1.44,5.9,coal,10);
+  if(level>1) {
+    b.cylinder(-50,10.6,4,1.47,1.05,oxide,10);
+    b.box(64,3.5,0,.22,10,.22,iron);b.box(64,11,0,.17,.22,6,iron);
+    for(const s of [-1,1])for(let x=-46;x<60;x+=4)b.box(x,3.4,s*r,.17,1.29,.17,rail);
+  }
+}
 export function equipment(b,[kind,x,z,w,d,a],level) {
-  const originZ=z;
   b.place(x,z,kind==='runway'?0:rad(a||0));
   switch(kind) {
+    case 'barge':barge(b,w,d,level);break;
     case 'wagon':case 'engine':wagon(b,kind==='engine',w,d,level);break;
     case 'crane':crane(b,w,d,level);break;
     case 'plane':aircraft(b,level);break;
@@ -123,9 +162,7 @@ export function equipment(b,[kind,x,z,w,d,a],level) {
       break;
     case 'runway': {
       const strip=(a,c,z,r,texture,color,h)=>{
-        function point(u,v){return [u,b.height(x+u,z0+v)-b.y+h,v];}
-        const z0=originZ;
-        b.quad(point(a,z+r),point(c,z+r),point(c,z-r),point(a,z-r),texture,color,(c-a)/17,r*.16);
+        b.drape([a,z+r],[c,z+r],[c,z-r],[a,z-r],h,texture,color,(c-a)/17,r*.16);
       };
       for(let j=-48;j<48;j+=12) {
         strip(j,j+12,0,d*.5,kit.road,0x736e68,.28);
