@@ -75,7 +75,7 @@ function inside(h,x,z) {
   return Math.min(w/2-Math.abs(u*Math.cos(r)+v*Math.sin(r)),d/2-Math.abs(-u*Math.sin(r)+v*Math.cos(r)));
 }
 test('DEI / road centrelines, neighbouring roof centres and vehicles do not cut through surveyed footprints',()=>{
-  const avoid=new Set(['rail','plane','wreck','wagon','engine','car','bus','tank','fountain','tent','barge','ward','canvas','haul','excavator','mast','dish','crane','switchyard']);
+  const avoid=new Set(['rail','plane','shell','wreck','wagon','engine','car','bus','tank','fountain','tent','barge','ward','canvas','haul','excavator','mast','dish','crane','switchyard']);
   for(const h of houses) {
     const [a,b,w,d]=h;
     for(const [,x,z,x1,z1] of roads) {
@@ -89,6 +89,34 @@ test('DEI / road centrelines, neighbouring roof centres and vehicles do not cut 
     for (const o of houses)if(h!==o&&inside(h,o[0],o[1])>1.3)assert.fail('roof '+h+' '+o);
     for(const [kind,x,z] of details)if(avoid.has(kind)&&inside(h,x,z)>-.5)assert.fail('overlap '+kind+' '+h);
   }
+});
+
+test('DEI / both edges of traced bends and curbs meet after sheet splits',()=>{
+  const ends=new Map();
+  for(const row of roads){
+    const [w,x,z]=row,key=[w,x,z].join('/');
+    if(!ends.has(key))ends.set(key,[]);
+    ends.get(key).push(row);
+  }
+  let joins=0;
+  for(const [w,x,z,u,v,,skew] of roads) {
+    if(!skew)continue;
+    const next=ends.get([w,u,v].join('/'))||[];
+    const angle=Math.atan2(v-z,u-x);
+    const match=next.find(([,a,b,c,d,start])=>{
+      const bend=Math.tan((Math.atan2(d-b,c-a)-angle)/2);
+      return Math.abs(bend-start)<.013 && Math.abs(start+skew)<.015;
+    });
+    assert(match,'No continuation at '+[u,v,skew]);
+    const theta=Math.atan2(match[4]-v,match[3]-u),half=w*.51+2.35;
+    for(const dir of [-1,1]){
+      const corner=(r,k)=>[u+half*dir*(k*Math.cos(r)-Math.sin(r)),v+half*dir*(k*Math.sin(r)+Math.cos(r))];
+      const [a,b]=corner(angle,skew),[c,d]=corner(theta,match[5]);
+      assert(Math.hypot(a-c,b-d)<.16,[a,b,c,d]);
+    }
+    joins++;
+  }
+  assert(joins>1250,'No matching street joins: '+joins);
 });
 
 test('DEI / road triangles follow the same terrain as the camera, with no gaps or duplicate area',async()=>{
@@ -145,6 +173,43 @@ test('DEI / generate all three levels of each structure without non-finite verti
     totals.push(triangles);
   }
   assert(totals[2]>totals[1]&&totals[1]>totals[0]&&totals[0]>0,totals.join(','));
+});
+
+test('DEI / close-range mesh culling preserves every visible vertex and its shadow across camera angles',async()=>{
+  const {clippedRun,span,sunVector}=await import('../atlas3d/ranges.mjs');
+  const {Projection,Ground,UNIT}=await import('../atlas3d/projection.mjs');
+  const {random}=await import('../atlas3d/finish.mjs');
+  const p=new Projection(new Ground()),rng=random(302);
+  let kept=0,skipped=0;
+  for(let i=0;i<320;i++) {
+    p.set(409,399,4+3.25*rng(),i*7,61*rng(),i%2?375:1600,i%2?733:870);
+    const batch={pos:[],indices:[]},spans=[];
+    const scale=UNIT/p.scale;
+    for(let j=0;j<32;j++) {
+      const first=batch.pos.length,start=batch.indices.length;
+      const offset=scale*p.w*(j/32-.5)*5;
+      const a=p.x*UNIT+offset*p.c,c=p.z*UNIT-offset*p.s;
+      const w=2+rng()*38,d=6+rng()*13,h=3+rng()*80;
+      for(const x of [a-w,a+w])for(const z of [c-d,c+d])for(const y of [0,h])batch.pos.push(x,y,z);
+      batch.indices.length+=36;
+      spans.push(span(batch,first,start));
+    }
+    const [start,count]=clippedRun(p,spans);
+    for(let j=0;j<32;j++) {
+      const visible=j*36>=start&&j*36<start+count;
+      if(visible){kept++;continue;}
+      skipped++;
+      for(let k=j*24;k<(j+1)*24;k+=3) {
+        const [x,y,z]=batch.pos.slice(k,k+3);
+        for(const t of [0,.5,1]){
+          const [sx,sy,sz]=sunVector;
+          const [u,v]=p.project((x-sx*y/sy*t)/UNIT,(z-sz*y/sy*t)/UNIT,y*(1-t)/UNIT);
+          if(u>=0&&u<=p.w&&v>=0&&v<=p.h)assert.fail('Visible object was culled');
+        }
+      }
+    }
+  }
+  assert(kept>0&&skipped>kept);
 });
 
 test('DEI / only a ready public DEI raster inside the public extent can become a terrain texture',async()=>{

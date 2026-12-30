@@ -1,4 +1,5 @@
 // The worker receives only one visible public cell's survey; it has no map, credentials or save state.
+import {span} from './ranges.mjs';
 import {Batch} from './batch.mjs';
 import {swatches} from './finish.mjs';
 import {Ground} from './projection.mjs';
@@ -19,10 +20,15 @@ self.onmessage=({data})=>{
   }
   const {id,level,buildings,details,streets}=data;
   try {
-    const b=new Batch(ground);
-    for(const o of buildings)building(b,o,level);
-    for(const o of details)prop(b,o,level);
-    for(const o of streets)street(b,o,level);
+    const b=new Batch(ground),spans=[];
+    for(const [entries,generate] of [[buildings,building],[details,prop],[streets,street]]) {
+      for(const row of entries){
+        const first=b.pos.length,start=b.indices.length;
+        generate(b,row,level);
+        const box=span(b,first,start);
+        if(box)spans.push(box);
+      }
+    }
     const mesh=b.build();
     if(!mesh){self.postMessage({id,level,empty:true});return;}
     const geo=mesh.geometry,attrs={},transfer=[];
@@ -32,6 +38,6 @@ self.onmessage=({data})=>{
     }
     const index=geo.index.array;
     transfer.push(index.buffer);
-    self.postMessage({id,level,index,attrs,count:buildings.length},transfer);
+    self.postMessage({id,level,index,attrs,spans,count:buildings.length},transfer);
   }catch(error){self.postMessage({id,level,error:error.message});}
 };

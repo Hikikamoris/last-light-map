@@ -1,5 +1,6 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {atmosphere} from './atmosphere.mjs';
+import {sunVector} from './ranges.mjs';
 import {UNIT} from './projection.mjs';
 import {terrain} from './terrain.mjs';
 import {districts} from './districts.mjs';
@@ -44,7 +45,7 @@ export function makeScene(map,p,dirty,fail) {
     sky.intensity=season==='winter'?2.29:2.13;
     sun.intensity=season==='winter'?2.12:3.47;
     sun.target.position.set(x,0,z);
-    sun.position.set(x-1.12*range,1.54*range,z-.98*range);
+    sun.position.set(x+sunVector[0]*range,sunVector[1]*range,z+sunVector[2]*range);
     Object.assign(sun.shadow.camera,{left:-range,right:range,top:range,bottom:-range,near:.1,far:range*5});
     sun.shadow.camera.updateProjectionMatrix();
     renderer.shadowMap.needsUpdate=shadows;

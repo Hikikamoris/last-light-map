@@ -80,6 +80,24 @@ export function swatches() {
       }
     }
     weather(style===5?4:26);
+    if(style===5||style===6) {
+      // Broken surface courses and faded aggregate, including irregular
+      // erosion along both kerbs. Local seeds keep window variants stable.
+      const dice=random(style*229);
+      for(let j=0;j<280;j++){
+        const a=dice()*size,b=dice()*size;
+        const wear=Math.pow(Math.abs(b-128)/128,4);
+        rect(a,b,1+dice()*11,1+dice()*4,'rgba(49,43,33,'+(.033+wear*.28)+')');
+      }
+      for(let k=0;k<8;k++){
+        let x=dice()*233,y=dice()*226;
+        for(let j=0;j<7+k;j++){
+          const a=x-2+10*dice(),b=y-4+9*dice();
+          stroke(x,y,a,b,.6,'#392c1f66');stroke(x,y+1,a,b+1,.6,'#fff8df55');
+          x=a;y=b;
+        }
+      }
+    }
   }
   function windowBay(t) {
     const row=(t-8)>>3,variant=(t-8)%8;
@@ -87,6 +105,15 @@ export function swatches() {
     const industrial=row===2, broken=variant===5||variant===6;
     const w=industrial?220:variant===1?108:146,h=industrial?136:122;
     const x=(size-w)/2,y=industrial?52:54;
+    const dust=random(16797*t);
+    const edging=g.createLinearGradient(0,0,0,256);
+    edging.addColorStop(0,'#41362a4f');edging.addColorStop(.18,'#72625100');
+    edging.addColorStop(.77,'#675d4300');edging.addColorStop(1,'#67554223');
+    rect(0,0,256,256,edging);
+    for(let i=0;i<42;i++){
+      const left=dust()*256,top=dust()*144;
+      rect(left,top,.4+dust()*4,7+dust()*101,'rgba(61,56,46,'+(.012+.087*dust())+')');
+    }
     const frame=variant===4?'#736455':variant===6?'#615a50':'#e2ddcb';
     rect(x-10,y-9,w+20,h+22,'#745f4d45');rect(x-7,y-6,w+14,h+15,'#60554898');
     rect(x-3,y-3,w+6,h+7,'#35352f');rect(x+3,y+3,w-6,h-6,frame);
@@ -106,6 +133,18 @@ export function swatches() {
       if(broken && rng()<.72) {
         rect(a,b,cw-3,d,'#191b1a');
         for(let k=0;k<5;k++)stroke(a+rng()*12,b+d,a+rng()*15,b+d-11,1,'#a8b2a7');
+      }
+      if(variant===7&&!industrial&&j===1){
+        rect(a,b,cw-4,d*.51,'#aa9c7bab');
+        for(let v=3;v<d*.51;v+=5)rect(a,b+v,cw-4,1.2,'#382f264c');
+      }else if(!broken&&variant!==2){
+        stroke(a+4,b+d*.7,a+cw*.6,b+.18*d,2.1,'#ddf5f33d');
+      }
+      if(variant===6||variant===4) {
+        const ax=a+cw*.63,ay=b+d*.56;
+        stroke(ax,ay,a+dust()*cw,b,.86,'#e1e4dc9d');
+        stroke(ax,ay,a+cw-3,b+d*.37,.74,'#c0cfc5a6');
+        stroke(ax,ay,a+1,b+d*.83,.84,'#bdcec0b0');
       }
       rect(a,b,cw-4,6,'#0407086e');rect(a,b,3,d,'#09090563');
     }
@@ -136,7 +175,17 @@ export function swatches() {
         rect(105,125,6,36,'#d3c9ad');rect(136,125,6,36,'#dfd1bd');rust();
       }
     }else if(id===35){base(7);for(let y=0;y<256;y+=21)seam(0,y,256,3);}
-    else if(id===36){base(3);rect(0,0,256,256,'#2a373bd4');for(let x=1;x<256;x+=64)rect(x,0,5,256,'#c8c0ad');}
+    else if(id===36){
+      base(3);rect(0,0,256,256,'#2a373bed');
+      for(let x=1;x<256;x+=64){
+        const light=g.createLinearGradient(x,13,x+38,224);
+        light.addColorStop(0,'#43535b55');light.addColorStop(.52,'#aabaaf99');
+        light.addColorStop(.68,'#65767566');light.addColorStop(1,'#201e16cc');
+        rect(x+7,11,54,232,light);rect(x,0,6,256,'#c8c0ad');
+        rect(x+7,164,54,2,'#24252577');rect(x+7,74,54,5,'#ada495');
+      }
+      rect(0,5,256,8,'#d7cdb5');rect(0,243,256,9,'#817769');rect(165,84,31,151,'#514c409c');
+    }
     else if(id===37){base(0);for(let y=12;y<245;y+=16){rect(12,y,232,12,'#272421');rect(12,y,232,3,'#a29a8c');}}
     else if(id===38){base(3);for(let y=0;y<256;y+=32){seam(0,y,256,5);}}
     else if(id===39){base(0);rust();weather(36);}
@@ -171,15 +220,25 @@ export function surfaces(bytes) {
   map.generateMipmaps=true;map.needsUpdate=true;
   const mat=new T.MeshLambertMaterial({map,side:T.DoubleSide,vertexColors:true});
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader='attribute float tile; varying float swatch;\n'+shader.vertexShader
-      .replace('#include <uv_vertex>','#include <uv_vertex>\nswatch=tile;');
-    shader.fragmentShader='varying float swatch;\n'+shader.fragmentShader
+    shader.vertexShader='attribute float tile; varying float swatch; varying vec3 physical;\n'+shader.vertexShader
+      .replace('#include <uv_vertex>','#include <uv_vertex>\nswatch=tile;physical=position;');
+    shader.fragmentShader='varying float swatch; varying vec3 physical;\n'+shader.fragmentShader
       .replace('#include <map_fragment>',`
         float id=floor(swatch+.5);
         vec2 base=vec2(mod(id,8.),floor(id/8.));
         vec2 coord=(base+.016+.968*vec2(fract(vMapUv.x),1.-fract(vMapUv.y)))/vec2(8.,6.);
         vec2 dx=dFdx(vMapUv)/vec2(8.,-6.),dy=dFdy(vMapUv)/vec2(8.,-6.);
         vec4 tx=textureGrad(map,coord,clamp(dx,-.006,.006),clamp(dy,-.006,.006));
+        // A second weather layer in map space breaks up identical bays,
+        // smooths material transitions and wears lane markings into the asphalt.
+        vec2 st=(physical.xz+physical.y*vec2(.749,.491))*.048;
+        vec2 stepUV=vec2(8.,6.);
+        vec3 patina=textureGrad(map,(vec2(4.,5.)+.035+.93*fract(st))/stepUV,
+                            dFdx(st)/stepUV,dFdy(st)/stepUV).rgb;
+        float age=clamp(dot(patina,vec3(.39,.46,.15))-.411,-.31,.24);
+        float gain=(id==4.||id==5.||id==6.)?.71:.38;
+        tx.rgb*=(1.+gain*age);
+        if(id==39.)tx.rgb*=1.+.67*age;
         diffuseColor*=tx;
       `);
   };

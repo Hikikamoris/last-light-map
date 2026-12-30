@@ -1,6 +1,7 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {woodland} from './woodland.mjs';
 import {surfaces} from './finish.mjs';
+import {clippedRun} from './ranges.mjs';
 import {UNIT} from './projection.mjs';
 
 const root=new URL('blocks/',import.meta.url),sx=160,sz=143;
@@ -35,7 +36,7 @@ function partition(block) {
     for(const [kind,x,z,len,angle] of cell.details) {
       if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
         include(x,z,Math.abs(Math.cos(angle))*len*.5+7,Math.abs(Math.sin(angle))*len*.5+7,11);
-      }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','logs','switchyard'].includes(kind)){
+      }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','logs','switchyard','rubble','shell'].includes(kind)){
         include(x,z,len*.5+5,angle*.5+5,10);
       }else{
         const r=['crane','tower','plane','wreck','barge','ship','mast','dam','excavator','haul'].includes(kind)?85:Math.max(14,kind==='tank'?len+4:0);
@@ -136,7 +137,7 @@ export function districts(scene,p,dirty,phone,ground) {
         scene.add(mesh);
       }
       const bytes=mesh?data.index.byteLength+Object.values(data.attrs).reduce((n,[v])=>n+v.byteLength,0):0;
-      built.set(id,{id,mesh,level,bytes,count:data.count||0});
+      built.set(id,{id,mesh,level,bytes,spans:data.spans,count:data.count||0});
       batch++;
       changed=true;
     }
@@ -215,6 +216,14 @@ export function districts(scene,p,dirty,phone,ground) {
     for(const cell of cells)if(cell.inFrame){live.set(cell.id,cell);recycle(cell);}
     for(const item of built.values())if(!live.has(item.id))retire(item);
     trim();
+    for(const {mesh,spans} of built.values()) {
+      if(!mesh)continue;
+      const [start,count]=clippedRun(p,spans),g=mesh.geometry;
+      if(g.drawRange.start!==start||g.drawRange.count!==count){
+        g.setDrawRange(start,count);changed=true;
+      }
+      mesh.visible=count>0;
+    }
     run();
     if(trees.show(cells,season))changed=true;
     ground.update(cells);

@@ -81,9 +81,13 @@ function section(lines) {
       const len=Math.hypot(dx,dz);
       if(!len)throw Error('Zero-length street');
       const axis=Math.atan2(dz,dx);
-      const turn=a=>Math.min(.97,Math.max(-.97,Math.tan(a/2)));
+      const turn=a=>Math.round(Math.tan(a/2)*1000)/1000;
       const start=i===2?0:turn(axis-Math.atan2(z-points[i-3],x-points[i-4]));
+      // Adjacent segments share the same mitre. The outgoing axis
+      // is measured in reverse at the far end of the current segment.
       const end=i===points.length-2?0:turn(axis-Math.atan2(points[i+3]-points[i+1],points[i+2]-points[i]));
+      const radius=w*.51+(w>5?2.78:.6);
+      if(!Number.isFinite(start+end)||Math.abs(end-start)*radius>=len)throw Error('Overlapping street mitres at '+[x,z]);
       edges.push({w,x,z,dx,dz,len,path,start,end,points,dirt:line.dirt});
       path+=len;
     }
@@ -106,7 +110,7 @@ function section(lines) {
       const lo=j*len/count,hi=(j+1)*len/count;
       const holes=gaps.filter(([a,b])=>b>lo-4&&a<hi+4).map(([a,b])=>[round(a-lo),round(b-lo)]).sort((a,b)=>a[0]-b[0]);
       const a=round(x+j*dx/count),b=round(z+j*dz/count),c=round(x+(j+1)*dx/count),d=round(z+(j+1)*dz/count);
-      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,round(j===0?start:0),round(j+1===count?end:0),holes,round(path+lo),...(edge.dirt?[edge.dirt]:[])]);
+      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,j===0?start:0,j+1===count?end:0,holes,round(path+lo),...(edge.dirt?[edge.dirt]:[])]);
     }
   }
 }

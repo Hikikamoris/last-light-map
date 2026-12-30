@@ -1,5 +1,6 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {random} from './finish.mjs';
+import {sunVector} from './ranges.mjs';
 import {UNIT} from './projection.mjs';
 
 function clusters() {
@@ -83,7 +84,7 @@ function makeTree(type,style) {
   return geo;
 }
 export function woodland(scene,p,phone) {
-  let signature='',material,texture,number=0;
+  let signature='',material,texture,number=0,anchorX,anchorZ;
   const shapes=new Map(),groups=new Map();
   function buffer(k,key,n) {
     // Update instance attributes in place instead of destroying four GPU
@@ -96,6 +97,10 @@ export function woodland(scene,p,phone) {
       const size=Math.max(32,Math.ceil(n*1.25/32)*32);
       mesh=new T.InstancedMesh(shapes.get(key),material,size);
       mesh.name='DEI / canopy '+k;
+      mesh.userData.slots=[];
+      // Screen-space culling above is tighter than one sphere for a whole
+      // forest. Visible groups must upload every edited range in this frame.
+      mesh.frustumCulled=false;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(size*3),3).setUsage(T.DynamicDrawUsage);
       mesh.castShadow=mesh.receiveShadow=true;
@@ -114,35 +119,60 @@ export function woodland(scene,p,phone) {
     const far=p.zoom<3.65,style=p.zoom>=(phone?4.95:4.55)?1:0;
     if(far||!cells.length){if(!groups.size)return false;clear();return true;}
     const live=cells.filter(c=>c.trees.length);
-    const trace=[Math.round(p.x/3),Math.round(p.z/3),Math.round(p.zoom*8),Math.round(p.yaw/6),Math.round(p.tilt/4),p.w,p.h];
+    const trace=[p.zoom,p.yaw,p.tilt,p.w,p.h];
     const next=season+'|'+style+'|'+trace+'|'+live.map(v=>v.id).sort().join('/');
-    if(next===signature)return false;
-    number=0;signature=next;
+    // Camera motion is allowed inside the extra ring. The ring also includes
+    // the crown and shadows cast into view by trees outside the screen.
+    if(next===signature&&Math.hypot(anchorX-p.x,anchorZ-p.z)<1.12)return false;
+    let changed=false;
+    number=0;signature=next;anchorX=p.x;anchorZ=p.z;
     if(!material) {
       texture=clusters();
       material=new T.MeshLambertMaterial({map:texture,alphaTest:.49,vertexColors:true,
         side:T.DoubleSide,alphaToCoverage:true});
     }
     const sets=[[],[],[],[]];
-    const margin=(5+Math.hypot(p.w,p.h)/p.scale*.062)*p.scale;
+    const pr=p.scale/UNIT;
+    const su=(p.s*sunVector[2]-p.c*sunVector[0])/sunVector[1];
+    const sv=-(p.s*sunVector[0]+p.c*sunVector[2])*p.ct/sunVector[1];
     for(const c of live)for(const tree of c.trees){
       const [u,v]=p.project(tree[0]/UNIT,tree[1]/UNIT);
-      if(u < -margin || u>p.w+margin || v < -margin || v>p.h+margin+3*p.scale)continue;
+      const h=tree[2]*1.18*pr,buffer=1.46*p.scale+h*.63;
+      if(u < -buffer-Math.max(0,su*h) || u>p.w+buffer-Math.min(0,su*h) ||
+        v < -buffer-Math.max(0,sv*h) || v>p.h+buffer+Math.max(p.st,-sv)*h)continue;
       const variety=random(tree[0]*19037+tree[1]*81)();
       const type=tree[2]<10?3:variety<.4?0:variety<.82?1:2;
       sets[type].push(tree);
     }
     for(let k=0;k<4;k++){
       const entries=sets[k];
+      const prev=groups.get(k);
       if(!entries.length){
-        if(groups.has(k))groups.get(k).visible=false;
+        if(prev?.visible){prev.visible=false;changed=true;}
         continue;
       }
       const key=k+style*4;
       if(!shapes.has(key))shapes.set(key,makeTree(k,style));
+      if(!prev?.visible)changed=true;
       const mesh=buffer(k,key,entries.length);
-      for(let i=0;i<entries.length;i++) {
-        const [x,z,height]=entries[i];
+      const slots=mesh.userData.slots;
+      const count=entries.length;
+      number+=count;
+      // Preserve slots of unchanged trees. A horizontal drag across two
+      // adjacent cells should only stream the narrow strip that just entered.
+      const keep=new Set(entries),used=new Set();
+      const recolor=mesh.userData.season!==season;
+      mesh.userData.season=season;
+      let modified=slots.length!==count||recolor;
+      slots.length=count;
+      for(let i=0;i<count;i++)if(keep.has(slots[i]))used.add(slots[i]);
+      const fill=entries.filter(tree=>!used.has(tree));
+      let low=count,high=-1,head=0;
+      for(let i=0;i<count;i++) {
+        const original=slots[i],maintain=used.has(original);
+        if(maintain&&!recolor)continue;
+        if(!maintain)slots[i]=fill[head++];
+        const [x,z,height]=slots[i];
         const rng=random(x*3729+z*263);
         tmp.position.set(x,p.ground.height(x/UNIT,z/UNIT)*UNIT,z);
         tmp.rotation.y=rng()*Math.PI*2;
@@ -153,15 +183,18 @@ export function woodland(scene,p,phone) {
         if(season==='autumn'&&k!==2)color.multiply(new T.Color().setRGB(1.52,.62,.44));
         if(season==='winter')color.multiply(new T.Color().setRGB(.72,.72,1.15));
         mesh.setColorAt(i,color);
+        low=Math.min(low,i);high=i;
+        modified=true;
       }
-      for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
+      if(!modified)continue;
+      if(high>=low)for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
         attr.clearUpdateRanges();
-        attr.addUpdateRange(0,entries.length*attr.itemSize);
+        attr.addUpdateRange(low*attr.itemSize,(high-low+1)*attr.itemSize);
         attr.needsUpdate=true;
       }
-      number+=entries.length;mesh.computeBoundingSphere();
+      changed=true;
     }
-    return true;
+    return changed;
   }
   function destroy(){
     clear();for(const shape of shapes.values())shape.dispose();

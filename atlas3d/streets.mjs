@@ -1,4 +1,6 @@
 import {kit,random} from './finish.mjs';
+import {vehicle} from './vehicles.mjs';
+import {aftermath} from './aftermath.mjs';
 import {machine} from './mine.mjs';
 import {landmark} from './landmarks.mjs';
 import {farm} from './rural.mjs';
@@ -97,28 +99,6 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
       b.cylinder(0,.122,-dir*2.35,.76,.072,0x413b36,10,.76,kit.coal,0x55514b);
       b.cylinder(0,.193,-dir*2.35,.6,.072,0x423e37,10,.6,kit.coal,0x392e24);
     }
-  }
-}
-function vehicle(b,bus,seed) {
-  const paint=[0x8c806f,0x707877,0x925c45,0xb3a99a,0x525b50,0x6a483d][seed%6];
-  const l=bus?17:7.45,d=bus?4.1:3.0;
-  b.box(0,.27,0,l*.96,.58,d*.92,0x292925);
-  b.box(0,.78,0,l,bus?1.87:.87,d,paint,kit.worn);
-  if(bus) {
-    b.box(0,2.65,0,l-.2,1.78,d-.23,0xa09a8f,kit.glass);
-    b.box(0,4.39,0,l+.12,.33,d,concrete,kit.blister);
-    b.box(-3,4.71,0,2.5,.25,1.8,iron,kit.vent);
-    return;
-  }
-  b.box(-.25,1.58,0,l*.62,.84,d*.9,0x374242,kit.paint,kit.blister,paint);
-  b.box(-.35,2.34,0,l*.58,.22,d*.88,paint,kit.worn);
-  for(const s of [-1,1]){
-    b.box(.2,1.48,s*d*.459,.15,.98,.12,paint);
-    for(const x of [-2.49,2.48]){
-      b.box(x,.12,s*d*.487,1.36,1.15,.32,0x242323);
-      b.box(x,.38,s*d*.542,.63,.66,.08,0x85827b);
-    }
-    b.box(l/2,1.04,s*.88,.12,.32,.6,0xcac0ad);
   }
 }
 function bench(b,x,z,angle) {
@@ -227,6 +207,8 @@ export function prop(b,data,level) {
   if(['beds','glasshouse','logs'].includes(kind))return farm(b,data,level);
   if(kind==='haul'||kind==='excavator')return machine(b,data,level);
   if(['dam','mast','dish','aerial','switchyard'].includes(kind))return landmark(b,data,level);
+  if(kind==='shell'||kind==='car'||kind==='bus')return vehicle(b,data,level);
+  if(kind==='rubble')return aftermath(b,data,level);
   if(kind==='tank')return reservoir(b,w,d,level);
   if(['wall','quay','jetty','pipe','conduit','levee','fence','rail','beam'].includes(kind))
     return linear(b,kind,x,z,w,d,data[5],level);
@@ -280,9 +262,6 @@ export function prop(b,data,level) {
       const a=rng()*Math.PI*2,v=w*(.59+rng()*.42);
       b.box(Math.sin(a)*v,0,Math.cos(a)*v,1+rng()*2,rng()*2,1+rng()*2,0x7e7567,kit.coal);
     }
-  } else if(level>0&&(kind==='car'||kind==='bus')){
-    b.place(x,z,rad(w));
-    vehicle(b,kind==='bus',Math.abs(Math.round(x*13+z*79)));
   }
 }
 const tinColor=0xaca8a1;

@@ -98,6 +98,15 @@ export function landscape(p,phone) {
           }
           g.restore();continue;
         }
+        if(kind==='rubble'||kind==='shell'){
+          const wreck=kind==='shell',r=wreck?angle*.94:angle*.59;
+          g.save();g.translate(a,b);g.rotate(rad(rot));g.scale(1,(depth+(wreck?5:3))/angle);
+          const shade=g.createRadialGradient(0,0,r*.26,0,0,r);
+          shade.addColorStop(0,wreck?'#d8ec09':'#a3680d');
+          shade.addColorStop(.64,wreck?'#a1f111fe':'#9a5706da');
+          shade.addColorStop(1,wreck?'#64fd1100':'#6b4c1100');
+          g.fillStyle=shade;g.fillRect(-r,-r,r*2,r*2);g.restore();continue;
+        }
         if(kind==='wreck') {
           // A single wreck is part of the survey. Replace the old rotor
           // silhouette on the terrain with feathered, churned earth.
@@ -129,7 +138,9 @@ export function landscape(p,phone) {
         if(kind!=='bus'&&kind!=='car')continue;
         g.save();g.translate(a,b);g.rotate(rad(angle));
         const w=kind==='bus'?11:6;
-        g.fillStyle='#387c01e8';g.fillRect(-w,-3.3,2*w,6.6);
+        const edge=g.createRadialGradient(0,0,.4,0,0,1.22);
+        edge.addColorStop(0,'#5de501');edge.addColorStop(.68,'#32da01f0');edge.addColorStop(1,'#2fd10100');
+        g.save();g.scale(w,4.62);g.fillStyle=edge;g.fillRect(-1.22,-1.22,2.44,2.44);g.restore();
         g.scale(kind==='bus'?3.3:1.85,1);g.drawImage(shadow,-5,-5,10,10);
         g.restore();
       }
@@ -158,7 +169,7 @@ export function landscape(p,phone) {
             vec3 tone=diffuseColor.rgb;
             if(f.b>.01 && f.g>.012 && distance(worldXZ,vec2(2115.,3751.))<94.){
               float soot=1.-smoothstep(8.,49.,distance(worldXZ,vec2(2115.,3751.))+wear.b*13.);
-              vec3 churn=mix(vec3(.12,.101,.078),vec3(.039,.032,.029),soot)*(.63+.62*wear.r+fleck);
+              vec3 churn=mix(vec3(.093,.083,.061),vec3(.022,.019,.016),soot)*(.63+.62*wear.r+fleck);
               tone=mix(tone,churn,smoothstep(.03,.72,f.b));
               f=vec3(.14*soot,.0,.02);
             } else if(f.b>.40) {
@@ -175,12 +186,20 @@ export function landscape(p,phone) {
             f.b*=smoothstep(.016,.043,max(tone.r,tone.g));
             vec3 soil=mix(vec3(.051,.052,.035),vec3(.155,.121,.078),wear.r)
               +vec3(.023,.037,.015)*(wear.b-.5);
+            // Fine, world-locked dry blades and loose ballast break the
+            // low-frequency photographic shadows without changing coastlines.
+            float turf=smoothstep(.011,.044,tone.g-tone.b)*smoothstep(.013,.035,tone.g);
+            vec3 tufts=texture2D(landGrit,worldXZ*.034+vec2(.44,.67)).rgb;
+            float mottle=(tufts.b-.5)*.51 + (wear.r-.5)*.41;
+            tone=mix(tone,vec3(.084,.083,.045)*(.91+mottle+fleck),turf*.31);
+            tone+=turf*max(0.,tufts.g-.62)*vec3(.094,.088,.054);
             vec2 pavement=abs(fract(worldXZ*vec2(.172,.214))-.5);
-            float joint=smoothstep(.454,.493,max(pavement.x,pavement.y));
+            float joint=smoothstep(.454,.493,max(pavement.x,pavement.y))*smoothstep(.26,.65,wear.r);
             vec3 dust=vec3(.161,.143,.120)*(.73+wear.g*.54-joint*.23);
             tone=mix(tone,soil,clamp(green*.26+f.b,0.,.72));
             tone=mix(tone,dust,min(1.,f.g*1.135));
             tone+=vec3(.052,.042,.032)*dirt.a*max(f.g,green);
+            tone+=mottle*vec3(.034,.033,.031)*f.g;
             tone*=(1.+fleck*mix(.19,1.05,max(f.g,green)))*(1.-f.r*.81);
             diffuseColor.rgb=mix(diffuseColor.rgb,tone,contactBox.w);
           }
