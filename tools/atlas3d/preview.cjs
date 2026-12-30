@@ -8,7 +8,7 @@ const types = {'.png':'image/png','.webp':'image/webp','.html':'text/html; chars
   '.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.ico':'image/x-icon'};
 function page() {
   const raw = fs.readFileSync(path.join(root,'app.html'),'utf8');
-  const app = raw.replace('<head>', '<head><script src="/demo-space.js"></script>').replace('Карта, зоны и маршруты опубликованы для всех игроков.','Сохранено только в локальной демонстрации.')
+  const app = raw.includes('src="/demo-space.js"') ? raw : raw.replace('<head>', '<head><script src="/demo-space.js"></script>').replace('Карта, зоны и маршруты опубликованы для всех игроков.','Сохранено только в локальной демонстрации.')
     .replace(/<link[^>]+(?:https:|assets\/branding|favicon\.ico)[^>]*>/g,'')
     .replace(/<script src="\.\/firebase-config\.js"><\/script>/,'<script src="/demo-fixture.js"></script>')
     .replace(/<script type="module" src="\.\/firebase-auth\.js[^"]*"><\/script>/,'');
@@ -48,7 +48,7 @@ function start(port = 0) {
     server.listen(port,'127.0.0.1',()=>resolve(server));
   });
 }
-module.exports = {start};
+module.exports = {start,page};
 if (require.main === module) start(Number(process.argv[2] || 48637)).then(server=>{
   const url = 'http://127.0.0.1:'+server.address().port+'/#map';
   console.log('DEI • Локальная 3D-демонстрация. Откройте '+url+'   Ctrl+C — остановить');

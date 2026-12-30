@@ -43,8 +43,8 @@ export function landscape(p,phone) {
   shadow.width=shadow.height=48;
   const ctx=shadow.getContext('2d');
   const gradient=ctx.createRadialGradient(24,24,1,24,24,24);
-  gradient.addColorStop(0,'#ff003e');gradient.addColorStop(.24,'#ae005bd1');
-  gradient.addColorStop(.72,'#69005161');gradient.addColorStop(1,'#34003a00');
+  gradient.addColorStop(0,'#d0004f');gradient.addColorStop(.24,'#78006dca');
+  gradient.addColorStop(.72,'#3a005a71');gradient.addColorStop(1,'#21003500');
   ctx.fillStyle=gradient;ctx.fillRect(0,0,48,48);
   let signature='';
   function update(cells) {
@@ -79,7 +79,7 @@ export function landscape(p,phone) {
     }
     g.restore();
     for(const c of cells)for(const [a,b,h] of c.trees) {
-      const r=h*.51;
+      const r=h*.64;
       if(a<x-r||a>x+extent+r||b<z-r||b>z+extent+r)continue;
       g.drawImage(shadow,a-r,b-r,r*2,r*2);
     }
@@ -196,6 +196,9 @@ export function landscape(p,phone) {
               tone=mix(tone,repaired,smoothstep(.40,.85,f.b));
               f.b=.09*(1.-water);
             }
+            // Tree bases already have real shadows. Lift the deepest old
+            // photographic silhouettes only next to measured vegetation.
+            float grove=smoothstep(.014,.131,f.b)*(1.-smoothstep(.19,.42,f.b));
             float green=smoothstep(.001,.036,tone.g-tone.b);
             f.b*=smoothstep(.016,.043,max(tone.r,tone.g));
             vec3 soil=mix(vec3(.051,.052,.035),vec3(.155,.121,.078),wear.r)
@@ -221,6 +224,9 @@ export function landscape(p,phone) {
             tone=mix(tone,gravel,highlight);
             float shelter=contact*(1.-smoothstep(.012,.065,luminance));
             tone=mix(tone,soil,clamp(green*.27+f.b+shelter*.38,0.,.74));
+            vec3 moss=mix(vec3(.045,.054,.023),vec3(.103,.087,.049),wear.b);
+            moss*=.85+mottle*.5+fleck*.78;
+            tone=mix(tone,moss,grove*.88*(1.-smoothstep(.024,.084,luminance)));
             tone=mix(tone,dust,min(1.,f.g*1.128));
             tone+=vec3(.052,.042,.032)*dirt.a*max(f.g,green);
             tone+=mottle*vec3(.038,.037,.032)*max(f.g,contact*.4);

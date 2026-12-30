@@ -24,7 +24,8 @@ export function makeScene(map,p,dirty,fail) {
   scene.add(sky,sun,sun.target);
   const shadowResolution=Math.min(renderer.capabilities.maxTextureSize,phone?1024:2048);
   sun.shadow.mapSize.set(shadowResolution,shadowResolution);
-  sun.shadow.bias=-.000048;
+  // Scale depth offset with the texel footprint, including 1K mobile shadows.
+  sun.shadow.bias=-.305/shadowResolution;
   sun.shadow.normalBias=.095;
   let previous='',w,h,res,active=true;
   let tiles=terrain(scene,p,renderer,phone);
@@ -42,7 +43,7 @@ export function makeScene(map,p,dirty,fail) {
     if(!changed&&previous===key)return;
     previous=key;
     sun.castShadow=shadows;
-    sky.intensity=season==='winter'?2.29:2.13;
+    sky.intensity=season==='winter'?2.23:1.88;
     sun.intensity=season==='winter'?2.12:3.47;
     sun.target.position.set(x,0,z);
     sun.position.set(x+sunVector[0]*range,sunVector[1]*range,z+sunVector[2]*range);
