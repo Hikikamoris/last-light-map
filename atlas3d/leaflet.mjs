@@ -75,6 +75,21 @@ export function bindProjection(map, p, hooks) {
     saved.set(key,Object.getOwnPropertyDescriptor(map,key));
     map[key]=fn;
   }
+  // Leaflet 1.9.4 synthesises dblclick for two touch clicks within 250ms
+  // even when a user taps opposite sides of the editor. Do not lose a
+  // vertex or finish a route early. Keep real double-clicks and double taps.
+  if(host.id==='emap') {
+    const dispatch=map._fireDOMEvent;
+    let previous,near=false;
+    override('_fireDOMEvent',function(e,type,...rest) {
+      if(type==='click') {
+        near=!!previous && Math.hypot(previous.x-e.clientX,previous.y-e.clientY)<=16;
+        previous={x:e.clientX,y:e.clientY};
+      }
+      if(type==='dblclick' && e._simulated && !near)return;
+      return dispatch.call(this,e,type,...rest);
+    });
+  }
   override('_animateZoom',()=>{});
   override('deiNearestEdge',(ll,pts,closed)=>nearestEdge(p,ll.lng,HEIGHT-ll.lat,pts,closed));
   override('latLngToLayerPoint',value=>{

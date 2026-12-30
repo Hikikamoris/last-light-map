@@ -523,3 +523,46 @@ test('3D / initial mobile pan cannot outlive the camera, marker focus holds on o
   assert.equal(await page.locator('#map .dei-focus-point').count(),0);
   clean();
 });
+
+test('3D / real mobile edit tools place and move a marker on a rotated map, then create a zone using touch',opts,async t=>{
+  const {page,clean}=await demo(t,{phone:true});
+  await page.evaluate(()=>location.hash='editor');
+  await page.waitForFunction(()=>window.EM?._loaded&&$('emap').clientWidth);
+  await page.evaluate(()=>EM.setView([715-397,415],4,{animate:false,reset:true}));
+  const tap=selector=>page.locator(selector).tap({timeout:8000});
+  await tap('#emap [data-orbit="cube"]');await ready(page,'emap',true);
+  await tap('#emap [data-orbit="right"]');await ready(page,'emap');
+  assert.equal((await state(page,'emap')).yaw,20);
+  await tap('#etools [data-t="pt"]');
+  await page.touchscreen.tap(...await point(page,'emap',413,394));
+  const pin=await page.evaluate(()=>D.pts.at(-1));
+  assert.deepEqual([pin.x,pin.y],[413,394]);
+  await tap('#editor-panel-toggle');
+  assert.equal(await page.locator('#emap .dei-dock').isVisible(),false);
+  await page.locator('#einsp [data-ip="n"]').fill('Условный пост');
+  await page.locator('#einsp [data-ip="n"]').blur();
+  await tap('#editor-panel-toggle');
+  await tap('#etools [data-t="sel"]');
+  const cdp=await page.context().newCDPSession(page);
+  const a=await point(page,'emap',413,394),b=await point(page,'emap',420,395);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:a[0],y:a[1],id:1}]});
+  for(let i=1;i<=9;i++){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[
+      {x:a[0]+(b[0]-a[0])*i/9,y:a[1]+(b[1]-a[1])*i/9,id:1}]});
+  }
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  const moved=await page.evaluate(()=>D.pts.at(-1));
+  assert.deepEqual([moved.id,moved.x,moved.y,moved.n],[pin.id,420,395,'Условный пост']);
+  await tap('#etools [data-t="zone"]');
+  const pts=[[409,395],[416,391],[419,400],[410,403]];
+  for(const [x,z] of pts)await page.touchscreen.tap(...await point(page,'emap',x,z));
+  await tap('#editor-draw-actions [data-ia="fin"]');
+  const zone=await page.evaluate(()=>D.zones.at(-1));
+  assert.deepEqual(zone.pts,pts);
+  await tap('#emap [data-orbit="left"]');await ready(page,'emap');
+  assert.equal((await state(page,'emap')).yaw,0);
+  assert.deepEqual(await page.evaluate(()=>D.zones.at(-1)),zone);
+  assert.equal(await page.evaluate(()=>D.pts.length),2);
+  assert.equal(await page.evaluate(()=>mapDraftDirty),true);
+  clean();
+});
