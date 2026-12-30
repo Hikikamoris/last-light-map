@@ -1,0 +1,124 @@
+import {Ground,Projection,HEIGHT,clamp} from './projection.mjs';
+import {bindProjection} from './leaflet.mjs';
+import {input} from './controls.mjs';
+import {makeScene} from './scene.mjs';
+
+let sharedGround;
+export async function createView(map,feedback,fail) {
+  const ground=await (sharedGround??=Ground.publicAtlas());
+  const host=map.getContainer(), c=map.getCenter();
+  const p=new Projection(ground).set(c.lng,HEIGHT-c.lat,map.getZoom(),0,46,host.clientWidth,host.clientHeight);
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+  const focal=document.createElement('span');
+  focal.className='dei-focal';focal.setAttribute('aria-hidden','true');
+  let closed=false,adapter,stopInput,raf=0,timer=0,settler=0,change=true,last=0;
+  let tween=null,observing=false;
+  const scene=makeScene(map,p,dirty,fail);
+  const observer=new ResizeObserver(resize);
+  const season=new MutationObserver(dirty);
+  const visible=()=>!closed && !document.hidden && host.clientWidth && host.clientHeight;
+  const pose=()=>({x:p.x,z:p.z,zoom:p.zoom,yaw:p.yaw,tilt:p.tilt});
+  function limited(q) {
+    q.zoom=clamp(q.zoom,map.getMinZoom(),map.getMaxZoom());
+    q.x=clamp(q.x,-160,1440);q.z=clamp(q.z,-143,858);
+    q.tilt=clamp(q.tilt,0,61);
+    return q;
+  }
+  function apply(q) {
+    p.set(q.x,q.z,q.zoom,q.yaw,q.tilt,host.clientWidth,host.clientHeight);
+    change=true;
+  }
+  function dirty() {
+    if(!closed&&!raf&&visible()) {
+      clearTimeout(timer);
+      raf=requestAnimationFrame(frame);
+    }
+  }
+  function resize() {
+    if(!visible()) {
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);raf=0;
+      if(observing)scene.sleep();
+      return;
+    }
+    if(!observing)return;
+    apply(pose());dirty();
+  }
+  function frame(now) {
+    raf=0;
+    if(!visible()||!adapter)return;
+    try {
+      if(tween){
+        const t=clamp((now-tween.begin)/tween.duration,0,1);
+        const q={}, k=1-(1-t)**3;
+        for(const [name,n] of Object.entries(tween.to)) q[name]=t===1?n:tween.from[name]+(n-tween.from[name])*k;
+        apply(q);
+        if(t===1)tween=null;
+      }
+      if(change) {
+        adapter.paint(); change=false;
+        clearTimeout(settler);
+        settler=setTimeout(()=>{if(!closed) {adapter.settle();host.classList.remove('dei-aim');}},110);
+      }
+      adapter.syncTiles();
+      const repeat=scene.draw(adapter.rasters,now/1000,!reduce.matches);
+      feedback(status());
+      if(tween)dirty();
+      else if(repeat)timer=setTimeout(dirty,repeat);
+      last=now;
+    } catch (e) {fail(e);}
+  }
+  const goal=()=>tween?.to||pose();
+  function set(next) {
+    tween=null;
+    const target=limited({...pose(),...next});
+    apply(target);dirty();
+  }
+  function animate(next) {
+    const target=limited({...goal(),...next});
+    if(reduce.matches) {set(target);return;}
+    host.classList.add('dei-aim');
+    tween={from:pose(),to:target,begin:performance.now(),duration:next.tilt==null?220:350};
+    dirty();
+  }
+  function turn(deg) { animate({yaw:goal().yaw+deg}); }
+  function north() {animate({yaw:360*Math.round(goal().yaw/360)});}
+  function tilt() {animate({tilt:goal().tilt<1?51:0});}
+  function scale(zoom) {animate({zoom});}
+  function fit(bounds=window.LLFrontier.bounds){
+    const center=bounds.getCenter();
+    const zoom=Math.log2(Math.min(p.w/(bounds.getEast()-bounds.getWest()),p.h/(bounds.getNorth()-bounds.getSouth()))*.96);
+    set({x:center.lng,z:HEIGHT-center.lat,tilt:0,yaw:0,zoom});
+  }
+  function demo() {
+    // Measured on detail/r2c2. The ruined block, park, apartment courtyards and sports court.
+    set({x:416,z:398,yaw:-24,tilt:51,zoom:host.clientWidth<700?4.7:5.2});
+  }
+  function start(openDemo) {
+    host.classList.add('dei3d-active');
+    host.append(focal);
+    adapter=bindProjection(map,p,{set,scale,fit,resize,dirty});
+    stopInput=input(map,p,{set,animate,turn,scale,goal,cancelMotion(){tween=null;}});
+    observer.observe(host);
+    season.observe(host,{attributes:true,attributeFilter:['data-season']});
+    observing=true;
+    document.addEventListener('visibilitychange',resize);
+    if(openDemo)demo();
+    else dirty();
+  }
+  function destroy() {
+    if(closed)return;
+    closed=true;
+    clearTimeout(settler);clearTimeout(timer);cancelAnimationFrame(raf);
+    observer.disconnect();season.disconnect();
+    document.removeEventListener('visibilitychange',resize);
+    stopInput?.();
+    host.classList.remove('dei3d-active','dei-aim');
+    focal.remove();
+    scene.destroy();adapter?.destroy();
+  }
+  function status() {
+    return {active:!closed,...pose(),...scene.stats(),moving:!!tween,lastFrame:last};
+  }
+  return {start,status,destroy,fit,demo,turn,north,tilt};
+}

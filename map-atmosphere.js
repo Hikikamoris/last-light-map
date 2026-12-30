@@ -151,7 +151,7 @@
     let wet = false, painted = false, anchor, frameZoom, padX = 0, padY = 0;
     let pendingMask = false;
     function active() {
-      return !disposed && visible && !document.hidden && !reducedMotion.matches;
+      return !disposed && visible && !document.hidden && !reducedMotion.matches && !container.classList.contains('dei3d-active');
     }
     function stop() {
       if (timer !== null) clearTimeout(timer);

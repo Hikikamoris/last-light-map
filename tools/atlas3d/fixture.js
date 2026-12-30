@@ -1,0 +1,100 @@
+// Loaded by preview.cjs in place of BOTH Firebase entry points, never imported from the site.
+(() => {
+  'use strict';
+  if (location.hostname !== '127.0.0.1') throw Error('Local demonstration only');
+  const params = new URLSearchParams(location.search);
+  const city = {id:'sample-city', t:'city', n:'Чернолесск', x:468, y:332, c:'#d64331', caption:'Чернолесск',
+    d:'Демонстрационная метка. Геометрия кварталов восстановлена по открытой части атласа DEI.',tags:'Условная реконструкция'};
+  const world = {v:2,mw:1280,mh:715,turn:1,me:null,log:[],posts:[],squads:[],pts:[city],lines:[],zones:[],labels:[],zoneTypes:[]};
+  if (!localStorage.getItem('lastlight')) localStorage.setItem('lastlight',JSON.stringify(world));
+
+  const players = ['a','b'].map((id,i)=>({id,role:'player',status:'active',displayName:i?'Игрок Б':'Игрок А'}));
+  const test = {id:'r-1c2',visibleTo:['a'],markers:[{
+    x:400,y:-41,symbol:'post',title:'Учебный сектор',caption:'Учебный сектор',description:'Доступен по тестовому разрешению',color:'#66c8ba'
+  }]};
+  const personal = {id:'local-only',x:409,y:391,symbol:'post',title:'Личная метка А',caption:'Метка А',visibleTo:['a']};
+  let user = 'guest', changed, receiver;
+  const canRead = () => user==='master' || test.visibleTo.includes(user);
+  const update = () => changed?.(canRead() ? [structuredClone(test)] : []);
+  window.LLAuth = {
+    listMapPreviewPlayers: async()=>players,
+    listUsers: async()=>players,
+    listMasterNotes: async()=>[],
+    watchMapPreviewMarkers(id,callback) {
+      receiver = () => callback(personal.visibleTo.includes(id)?[personal]:[]);
+      receiver();
+      return () => { receiver = null; };
+    },
+    async publishWorldMap(draft) {
+      if (user !== 'master') throw Error('Only local master');
+      const data=JSON.parse(localStorage.getItem('lastlight'));
+      localStorage.setItem('lastlight',JSON.stringify({...data,...draft}));
+    }
+  };
+  window.LLRecon = {
+    watch(fn) { changed=fn; update(); return ()=>{changed=null;}; },
+    async decrypt(id,bytes) {
+      if (id!==test.id || !canRead() || new TextDecoder().decode(bytes)!=='DEI-OFFLINE-SAMPLE') throw Error('Invalid sample');
+      const canvas=document.createElement('canvas');
+      canvas.width=320;canvas.height=286;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#135653';ctx.fillRect(0,0,320,286);
+      ctx.strokeStyle='#4f9e89';ctx.lineWidth=1;
+      for(let x=-285;x<320;x+=24){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x+286,286);ctx.stroke();}
+      const blob=await new Promise(r=>canvas.toBlob(r,'image/webp'));
+      if (!canRead()) throw Error('Grant revoked');
+      return blob.arrayBuffer();
+    },
+    async setAudience(id,ids) {
+      if (id!==test.id || user!=='master') throw Error('В демо доступен сектор Г1');
+      test.visibleTo=ids.filter(id=>players.some(v=>v.id===id));update();
+    }
+  };
+  function as(id) {
+    user=id;
+    const profile=id==='master'?{role:'master',status:'active',displayName:'Локальный мастер'}:players.find(v=>v.id===id);
+    const state = {ready:true,configured:false,profile:profile||null,user:profile?{uid:id,displayName:profile.displayName}:null};
+    update();
+    window.dispatchEvent(new CustomEvent('ll:auth-state',{detail:state}));
+    window.dispatchEvent(new CustomEvent('ll:private-markers',{detail:user==='master'||personal.visibleTo.includes(id)?[personal]:[]}));
+    update();
+  }
+  window.addEventListener('load',()=>{
+    const options = document.createElement('select');
+    options.title='Локальный просмотр. Данные и разрешения учебные.';
+    options.setAttribute('aria-label','Роль в локальной демонстрации');
+    options.id='demo-role';
+    options.style.cssText='max-width:145px;width:auto;font-size:12px;padding:5px 6px;border-color:#635537;color:#e2c57f';
+    for (const [id,label] of [['master','Мастер'],['a','Игрок А'],['b','Игрок Б'],['guest','Гость']])
+      options.add(new Option('Демо · '+label,id));
+    options.onchange=()=>as(options.value);
+    const target=document.getElementById('clock');
+    if(target) {
+      target.hidden=true;target.style.display='none';target.after(options);
+      options.style.cssText+=';grid-column:3;grid-row:1;justify-self:end;min-width:0;margin:0;min-height:32px';
+      const adapt=()=>{
+        const narrow=window.innerWidth<520;
+        options.style.maxWidth=narrow?'100%':'145px';
+        options.style.fontSize=narrow?'11px':'12px';
+        for(const option of options.options) {
+          option.textContent=(narrow?'':'Демо · ')+option.textContent.replace('Демо · ','');
+        }
+      };
+      adapt();
+      window.addEventListener('resize',adapt);
+    }
+    options.value=params.get('role')||'master';
+    as(options.value);
+    const stored=JSON.parse(localStorage.getItem('lastlight'));
+    window.dispatchEvent(new CustomEvent('ll:world-data',{detail:{map:copyMapState(stored),squads:stored.squads}}));
+    // The local example opens in the surveyed neighbourhood, with the real app and camera.
+    if (!params.has('plain')) {
+      const open = () => {
+        if (!window.mapViewInitialized || !window.LLAtlas3D) return setTimeout(open,60);
+        if (getComputedStyle(document.getElementById('leg')).display!=='none') document.getElementById('b-leg').click();
+        window.LLAtlas3D.demo(window.map);
+      };
+      setTimeout(open,180);
+    }
+  },{once:true});
+})();

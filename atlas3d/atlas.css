@@ -1,0 +1,55 @@
+.dei-dock.leaflet-control {
+  position:absolute; bottom:max(14px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+  display:flex; flex-direction:column; align-items:center; z-index:840; pointer-events:none; margin:0;
+  font:500 13px/1.35 Rubik,system-ui,sans-serif; color:var(--tx,#ede9dc); user-select:none;
+}
+.dei-dock [hidden] {display:none!important}
+.dei-actions,.dei-tip,.dei-scope {
+  background:linear-gradient(180deg,#22251df7,#11140ff7); border:1px solid #736039;
+  box-shadow:inset 0 1px #fff1,0 4px 14px #0005; border-radius:12px;
+}
+.dei-actions {display:flex;align-items:center;padding:3px;pointer-events:auto}
+.dei-actions button {
+  display:flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:40px;height:40px;
+  padding:0 10px;border:none;border-radius:9px;color:#e3ddc9;background:transparent;white-space:nowrap;touch-action:manipulation
+}
+.dei-actions button:hover,.dei-actions button:focus-visible {background:#f0d48420;color:#fff4d8}
+.dei-actions button[data-orbit=cube] {color:#ebc568;font-weight:700}
+.dei-on .dei-actions button[data-orbit=cube] {background:#d8b4561c;margin-right:4px}
+.dei-actions button[data-orbit=home] {color:#ebc568}
+.dei-actions button[data-orbit=left] span,.dei-actions button[data-orbit=right] span {color:#b4ad97;font-size:11px}
+.dei-tip {position:absolute;bottom:calc(100% + 6px);width:min(355px,76vw);padding:15px 18px;font-size:13px;
+  line-height:1.55;max-height:min(350px,48vh);overflow:auto;pointer-events:auto;touch-action:pan-y;z-index:2}
+.dei-tip strong {color:#ebc568;font-size:15px}
+.dei-tip p {margin:9px 0 0}
+.dei-scope {background:#131611dd;border-color:#aea38544;box-shadow:none;padding:4px 10px;
+  margin-bottom:5px;font-size:11px;color:#ede4cf;letter-spacing:.02em;white-space:nowrap}
+.dei3d-active {touch-action:none!important;cursor:grab}
+.dei3d-active.dei-drag {cursor:grabbing!important}
+.dei3d-active .dei-raster {
+  width:var(--dei-w)!important;height:var(--dei-h)!important;transform:var(--dei-t)!important;transform-origin:0 0!important
+}
+.dei3d-active .leaflet-mapAtmosphere-pane,.dei3d-active .leaflet-chernolesskAtmosphere-pane,
+.dei3d-active .leaflet-map-atmosphere-pane,.dei3d-active .leaflet-chernolessk-atmosphere-pane {display:none}
+.dei3d-active .dei-weather {position:absolute;z-index:415;top:0;left:0;display:block;pointer-events:none}
+.dei3d-active .dei-gl {position:absolute;z-index:413;top:0;left:0;display:block;pointer-events:none}
+.dei3d-active .dei-focal {
+  position:absolute; left:50%;top:50%; width:12px;height:12px; border:1px solid #f6db95;
+  border-radius:50%; transform:translate(-50%,-50%);box-shadow:0 0 0 1px #19140abb;
+  pointer-events:none;z-index:640; opacity:0;transition:opacity .28s
+}
+.dei3d-active.dei-aim .dei-focal {opacity:.85}
+.dei3d-active .map-detail-status {bottom:100px}
+.dei-narrow.dei-dock {left:8px;transform:none;bottom:max(9px,env(safe-area-inset-bottom));max-width:calc(100% - 78px)}
+.dei-narrow .dei-actions {max-width:100%;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.dei-narrow .dei-actions button {min-width:38px;height:43px;padding:0 6px}
+.dei-narrow .dei-actions button[data-orbit=cube] {margin:0;min-width:42px}
+.dei-narrow .dei-actions button[data-orbit=cube] svg,.dei-narrow .dei-actions button:not([data-orbit=cube]) span {display:none}
+.dei-narrow .dei-tip {left:0}
+.dei-narrow .dei-scope {font-size:10px}
+@media (max-width:1000px) {
+  #emap .dei-dock {bottom:66px}
+  .editor-panel-open #emap .dei-dock {display:none}
+  #emapw:has(.dei-on) #est {bottom:155px}
+}
+@media(prefers-reduced-motion:reduce){.dei3d-active .dei-focal {transition:none}}

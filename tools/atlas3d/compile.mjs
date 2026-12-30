@@ -1,0 +1,152 @@
+// Optional authoring tool. Runtime needs no Node, package manager or native dependencies.
+// node tools/atlas3d/compile.mjs (sharp is used to read the public v14 detail samples only).
+import {createRequire} from 'node:module';
+import {writeFile,mkdir} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {survey} from './survey.mjs';
+const sharp=createRequire(import.meta.url)('sharp');
+const out=new URL('../../atlas3d/blocks/',import.meta.url);
+await mkdir(out,{recursive:true});
+const blocks=new Map(),count={buildings:0,streets:0,details:0,trees:0};
+let seed=487;
+const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+function add(type,x,z,value) {
+  if(!(x>=0&&x<10240&&z>=0&&z<5720))throw Error('Outside the public map');
+  const id=Math.floor(z/572)+'-'+Math.floor(x/640);
+  if(!blocks.has(id))blocks.set(id,{id,buildings:[],streets:[],details:[],trees:[]});
+  blocks.get(id)[type].push(value);count[type]++;
+}
+// Long physical structures are segmented before partitioning. The cell of
+// the midpoint owns each segment, avoiding double objects at streaming seams.
+const lines=new Set(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee']);
+function features(details,ox,oz) {
+  for(const [kind,x,z,...args] of details) {
+    if(kind==='yard'&&(args[0]>108||args[1]>108)) {
+      const nx=Math.ceil(args[0]/108),nz=Math.ceil(args[1]/108),w=args[0]/nx,d=args[1]/nz;
+      for(let j=0;j<nz;j++)for(let i=0;i<nx;i++) {
+        const a=x+ox+(i+.5-nx*.5)*w,b=z+oz+(j+.5-nz*.5)*d;
+        add('details',a,b,[kind,a,b,w,d]);
+      }
+      continue;
+    }
+    if(!lines.has(kind)) {
+      add('details',x+ox,z+oz,[kind,x+ox,z+oz,...args]);
+      continue;
+    }
+    const [ex,ez,width]=args,dx=ex-x,dz=ez-z;
+    const length=Math.hypot(dx,dz),n=Math.ceil(length/93);
+    for(let i=0;i<n;i++) {
+      const px=ox+x+dx*(i+.5)/n,pz=oz+z+dz*(i+.5)/n;
+      const round=v=>Math.round(v*1000)/1000;
+      add('details',px,pz,[kind,round(px),round(pz),round(length/n),round(Math.atan2(dz,dx)),width||0]);
+    }
+  }
+}
+function avoid(details) {
+  const pads=[];
+  for(const [kind,x,y,w,d] of details) {
+    if(lines.has(kind))continue;
+    const [a,b]=['yard','pool','court','track','tent','runway'].includes(kind)?[w*.5,d*.5]:
+      ['tank','fountain','impact','tower'].includes(kind)?[w,w]:
+        kind==='plane'?[32,32]:[4,4];
+    pads.push([x-a,y-b,x+a,y+b]);
+  }
+  return pads;
+}
+function blocked(x,z,list,roads) {
+  for(const [a,b,c,d,levels,kit,cut,rotation] of list) {
+    const u=x-(a+c)/2,v=z-(b+d)/2;
+    if(Math.abs(u)+Math.abs(v)>c-a+d-b+12)continue;
+    const r=(rotation||0)*Math.PI/180;
+    if(Math.abs(u*Math.cos(r)+v*Math.sin(r))<(c-a)/2+5 &&
+       Math.abs(v*Math.cos(r)-u*Math.sin(r))<(d-b)/2+5)return true;
+  }
+  for(const [w,...points] of roads)for(let i=2;i<points.length;i+=2){
+    const u=x-points[i-2],v=z-points[i-1];
+    const a=points[i]-points[i-2],b=points[i+1]-points[i-1];
+    const t=Math.max(0,Math.min(1,(a*u+b*v)/(a*a+b*b)));
+    if((u-t*a)**2+(v-t*b)**2<(w*.5+3)**2)return true;
+  }
+  return false;
+}
+// Miter each bend and trim pavements at actual intersections. A long street
+// can be streamed in pieces without resetting its lane markings in every piece.
+function section(lines) {
+  const edges=[];
+  for(const [w,...points] of lines) {
+    let path=0;
+    for(let i=2;i<points.length;i+=2) {
+      const x=points[i-2],z=points[i-1],dx=points[i]-x,dz=points[i+1]-z;
+      const len=Math.hypot(dx,dz);
+      if(!len)throw Error('Zero-length street');
+      const axis=Math.atan2(dz,dx);
+      const turn=a=>Math.min(.97,Math.max(-.97,Math.tan(a/2)));
+      const start=i===2?0:turn(axis-Math.atan2(z-points[i-3],x-points[i-4]));
+      const end=i===points.length-2?0:turn(axis-Math.atan2(points[i+3]-points[i+1],points[i+2]-points[i]));
+      edges.push({w,x,z,dx,dz,len,path,start,end,points});
+      path+=len;
+    }
+  }
+  for(const edge of edges) {
+    const {w,x,z,dx,dz,len,path,start,end,points}=edge,gaps=[];
+    for(const o of edges) {
+      if(o.points===points)continue;
+      const det=dx*o.dz-dz*o.dx;
+      if(Math.abs(det)<len*o.len*.115)continue;
+      const u=((o.x-x)*o.dz-(o.z-z)*o.dx)*len/det;
+      const v=((o.x-x)*dz-(o.z-z)*dx)*o.len/det;
+      if(u<-o.w||u>len+o.w||v<-w*.68||v>o.len+w*.68)continue;
+      const space=(o.w*.54+1.55)/Math.max(.69,Math.abs(det)/(len*o.len));
+      gaps.push([u-space,u+space]);
+    }
+    const count=Math.ceil(len/122);
+    const round=n=>Math.round(n*100)/100;
+    for(let j=0;j<count;j++){
+      const lo=j*len/count,hi=(j+1)*len/count;
+      const holes=gaps.filter(([a,b])=>b>lo-4&&a<hi+4).map(([a,b])=>[round(a-lo),round(b-lo)]).sort((a,b)=>a[0]-b[0]);
+      const a=round(x+j*dx/count),b=round(z+j*dz/count),c=round(x+(j+1)*dx/count),d=round(z+(j+1)*dz/count);
+      add('streets',(a+c)/2,(b+d)/2,[w,a,b,c,d,round(j===0?start:0),round(j+1===count?end:0),holes,round(path+lo)]);
+    }
+  }
+}
+const network=[];
+for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
+  const name='r'+row+'c'+col;
+  const tile=survey.find(v=>v.image===name)||{};
+  const ox=col*1280-(col?1:0),oz=row*1144-(row?1:0);
+  const {buildings=[],streets=[],details=[]}=tile;
+  for(const [x,z,b,d,...options] of buildings) {
+    if(b<=x||d<=z)throw Error('Invalid footprint '+name+': '+x+','+z);
+    const cx=ox+(x+b)/2,cz=oz+(z+d)/2;
+    add('buildings',cx,cz,[cx,cz,b-x,d-z,...options]);
+  }
+  features(details,ox,oz);
+  const obstacles=[...buildings,...avoid(details)];
+  for(const [w,...coords] of streets)network.push([w,...coords.map((v,i)=>v+(i%2?oz:ox))]);
+  const src=new URL('../../assets/maps/detail/'+name+'.webp',import.meta.url);
+  const {data,info}=await sharp(fileURLToPath(src)).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  // A sparse canopy model, not an inventory of individual trees. Use green chroma,
+  // local contrast and a dark neighbour to exclude asphalt, open fields and water.
+  const step = buildings.length>40?10:14;
+  for(let j=6;j<1140-step;j+=step)for(let i=6;i<1276-step;i+=step){
+    const x=i+Math.floor(rand()*step),z=j+Math.floor(rand()*step);
+    let r=0,g=0,b=0,lo=255,hi=0;
+    for(let v=-4;v<=4;v+=2)for(let u=-4;u<=4;u+=2) {
+      const o=((z+v)*info.width+x+u)*3;
+      r+=data[o];g+=data[o+1];b+=data[o+2];lo=Math.min(lo,data[o+1]);hi=Math.max(hi,data[o+1]);
+    }
+    r/=25;g/=25;b/=25;
+    if(g<16||g>93||r>g+3.8||g-b<8||hi-lo<21||lo>54||blocked(x,z,obstacles,streets))continue;
+    const mature=(g-b>=14||lo<29) && hi-lo>30;
+    const h=mature? 12+Math.floor(rand()*12) : 5+Math.floor(rand()*8);
+    add('trees',x+ox,z+oz,[x+ox,z+oz,h]);
+  }
+}
+section(network);
+const index=[];
+for(const [id,block] of [...blocks].sort(([a],[b])=>a.localeCompare(b))) {
+  index.push([id,block.buildings.length+block.streets.length+block.details.length,block.trees.length]);
+  await writeFile(new URL(id+'.json',out),JSON.stringify(block)+'\n');
+}
+await writeFile(new URL('index.json',out),JSON.stringify(index)+'\n');
+console.log(count,blocks.size);

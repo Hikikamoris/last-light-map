@@ -204,7 +204,7 @@
     }
 
     function canRender() {
-      return !disposed && !paused && visible && !document.hidden;
+      return !disposed && !paused && visible && !document.hidden && !node.classList.contains('dei3d-active');
     }
 
     function frame() {
