@@ -52,7 +52,7 @@ test('a revealed sector with invalid image bytes is removed and can recover afte
   const page = await browser.newPage({ viewport: {width:360,height:800}, hasTouch:true });
   await page.addInitScript(() => {
     window.LLRecon = {
-      watch(update) { update([{id:'r-1c1',markers:[]}]); return () => {}; },
+      watch(update) { LLAuthState.user={uid:'audit-player'}; LLAuthState.profile={role:'player',status:'active'}; update([{id:'r-1c1',visibleTo:['audit-player'],markers:[]}]); return () => {}; },
       decrypt(_id, bytes) { return bytes; }
     };
   });
@@ -78,6 +78,7 @@ test('a revealed sector with invalid image bytes is removed and can recover afte
   const frame = page.frameLocator('#app');
   await frame.locator('#map .leaflet-map-pane').waitFor({state:'attached'});
   const inside = page.frames().find(frame => frame.url().includes('app.html'));
+  await inside.waitForFunction(()=>mapViewInitialized);
   await inside.evaluate(() => map.setView([795,240],0,{animate:false}));
   await inside.waitForFunction(() => {
     const img = document.querySelector('#map .recon-terrain');

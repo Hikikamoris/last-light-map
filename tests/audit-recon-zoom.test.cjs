@@ -21,8 +21,9 @@ test('recon zoom keeps the old image until replacement loads and drops both on a
   await page.addInitScript(() => {
     window.LLRecon = {
       watch(update) {
+        LLAuthState.user={uid:'audit-player'}; LLAuthState.profile={role:'player',status:'active'};
         window.updateReconFixture = update;
-        update([{id:'r-1c1',markers:[]}]);
+        update([{id:'r-1c1',visibleTo:['audit-player'],markers:[]}]);
         return () => {};
       },
       decrypt(_id, bytes) { return bytes; }
@@ -66,6 +67,7 @@ test('recon zoom keeps the old image until replacement loads and drops both on a
   const frame = page.frameLocator('#app');
   await frame.locator('#map .leaflet-map-pane').waitFor({state:'attached'});
   const inside = page.frames().find(frame => frame.url().includes('app.html'));
+  await inside.waitForFunction(()=>mapViewInitialized);
   await inside.evaluate(() => map.setView([795,240],0,{animate:false}));
   const visibleSources = () => inside.locator(selector).evaluateAll(imgs => imgs.filter(img => img.naturalWidth && img.style.opacity === '1').map(img => img.src));
   const waitForNewImage = old => inside.waitForFunction(old => {

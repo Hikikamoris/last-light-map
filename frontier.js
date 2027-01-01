@@ -4,7 +4,7 @@
   const columns = 'АБВГДЕЖЗИК';
   const sectors = new Map();
   const views = new Map();
-  let published = new Map();
+  let published = new Map(), publishedScope = '';
   let unsubscribe;
   let formSnapshot, renderAudience, audienceWrite;
   let picked;
@@ -159,10 +159,25 @@
     if (x >= 0 && x <= 1280 && y >= 0 && y <= 715) return null;
     return sectors.get('r' + Math.floor(y / 143) + 'c' + Math.floor(x / 160));
   }
+  // The store notifies asynchronously. Never render its previous account's
+  // grants while the new authentication state or profile is taking effect.
+  function reconScope() {
+    const {user, profile} = window.LLAuthState || {};
+    if (!user?.uid) return '';
+    if (['owner','master'].includes(profile?.role)) return user.uid + ':master';
+    return profile?.role === 'player' && profile.status === 'active' ? user.uid + ':player' : '';
+  }
   function visibleSector(view, id) {
+    const scope = reconScope();
+    if (!scope || scope !== publishedScope) return null;
     const data = published.get(id);
+    if (!data) return null;
+    const master = scope.endsWith(':master');
+    if (!master) {
+      return !view.editor && data.visibleTo?.includes(window.LLAuthState.user.uid) ? data : null;
+    }
     const uid = !view.editor && window.LLMapPreview?.uid();
-    return data && (!uid || (window.LLMapPreview.canSeeRecon?.() && data.visibleTo?.includes(uid))) ? data : null;
+    return !uid || (window.LLMapPreview.canSeeRecon?.() && data.visibleTo?.includes(uid)) ? data : null;
   }
   // A grant can disappear while a request, a response body or a decryption
   // is pending. Recheck the live view (including the GM's player preview) at
@@ -180,8 +195,17 @@
   function disposeImage(record) {
     if (!record) return;
     record.abort.abort();
-    if (record.overlay) record.overlay.remove();
-    if (record.url) URL.revokeObjectURL(record.url);
+    if (record.overlay) {
+      const image = record.overlay.getElement?.();
+      record.overlay.remove();
+      // Revoking a blob URL alone does not clear an already loaded image.
+      image?.removeAttribute('src');
+      record.overlay = null;
+    }
+    if (record.url) {
+      URL.revokeObjectURL(record.url);
+      record.url = null;
+    }
   }
   function forgetImage(view,id) {
     const item = view.images.get(id);
@@ -639,8 +663,8 @@
     if(!window.LLRecon || unsubscribe)return;
     unsubscribe=LLRecon.watch(entries=>{
       reconError='';
-      const next=new Map(entries.map(v=>[v.id,v]));
-      published=next;
+      publishedScope = reconScope();
+      published = publishedScope ? new Map(entries.map(v=>[v.id,v])) : new Map();
       for(const view of views.values())render(view);
       if(panel.open&&(!isMaster()||panel.dataset.draftOwner!==syncDraftOwner())){panel.close();clearForm();}
       const latest=published.get(panel.dataset.id);
@@ -663,6 +687,14 @@
   });
   window.addEventListener('ll:recon-activation',()=>{reconError='';showActivation();});
   window.addEventListener('ll:auth-state',()=>{
+    const scope = reconScope();
+    if (scope !== publishedScope) {
+      // Purge both mounted images and detached zoom records immediately;
+      // do not wait for the next recon snapshot or the end of a gesture.
+      published = new Map();
+      publishedScope = scope;
+      for (const view of views.values()) render(view);
+    }
     const owner=syncDraftOwner();
     if(panel.open&&(!isMaster()||panel.dataset.draftOwner!==owner)){panel.close();clearForm();}
     bind();

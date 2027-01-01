@@ -144,7 +144,12 @@ service cloud.firestore {
 
       match /comments/{commentId} {
         function canReadParentBroadcast() {
-          return canReadBroadcastData(get(/databases/$(database)/documents/broadcasts/$(broadcastId)).data);
+          // A recon envelope only contains metadata. Its child atlas contains
+          // the decryption key and private markers, which must not be readable
+          // by an observer who remains on an old recipient list.
+          return canReadBroadcastData(get(/databases/$(database)/documents/broadcasts/$(broadcastId)).data) &&
+            (!broadcastId.matches('recon-v1-r(-1|[0-5])c(-1|[0-8])') ||
+              isMaster() || isActivePlayer());
         }
         allow get, list: if canReadParentBroadcast();
         allow create: if canReadParentBroadcast() && (isActivePlayer() || isMaster()) &&

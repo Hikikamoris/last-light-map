@@ -148,7 +148,7 @@ export function createReconStore(context) {
   function sync() {
     const {db,state,query,collection,where,onSnapshot} = context();
     const master = ["owner","master"].includes(state.profile?.role);
-    const allowed = db && state.user && (master || state.profile?.status === "active");
+    const allowed = db && state.user && (master || (state.profile?.role === "player" && state.profile.status === "active"));
     const next = allowed && subscribers.size ? state.user.uid + (master ? ":master" : ":player") : "";
     if (next === identity) return;
     suspend();
@@ -168,7 +168,7 @@ export function createReconStore(context) {
         available.add(id);
         const existing = sectors.get(id);
         if (existing) { existing.readers = readers; continue; }
-        const sector = {readers, payload:null, stopListener:() => {}, retryTimer:null, retryDelay:2000,
+        const sector = {readers, payload:null, keyEpoch:0, stopListener:() => {}, retryTimer:null, retryDelay:2000,
           stop() { this.stopListener(); clearTimeout(this.retryTimer); this.retryTimer=null; }};
         sectors.set(id,sector);
         const attachPayload = () => {
@@ -176,8 +176,11 @@ export function createReconStore(context) {
           sector.stopListener = onSnapshot(refs(id).payload, {includeMetadataChanges:true}, data => {
             if (epoch !== generation || sectors.get(id) !== sector || data.metadata.fromCache) return;
             sector.retryDelay=2000;
-            try { sector.payload = data.exists() ? parsePayload(id, data) : null; }
-            catch (error) { sector.payload = null; problem(error); }
+            let payload = null;
+            try { payload = data.exists() ? parsePayload(id, data) : null; }
+            catch (error) { problem(error); }
+            if (sector.payload?.key !== payload?.key) sector.keyEpoch++;
+            sector.payload = payload;
             if (master && !data.metadata.hasPendingWrites) {
               if (!data.exists()) requestSetup();
               else if (sectors.size === sectorCount && [...sectors.values()].every(s => s.payload)) stopSetup();
@@ -186,6 +189,7 @@ export function createReconStore(context) {
           }, error => {
             if (epoch !== generation || sectors.get(id) !== sector) return;
             sector.payload = null;
+            sector.keyEpoch++;
             problem(new Error(error.code === "permission-denied" ? "Доступ к сектору пока не подтвердился. Повторяем подключение…" : (error.message || "Повторяем подключение к сектору…")));
             notify();
             clearTimeout(sector.retryTimer);
@@ -221,14 +225,22 @@ export function createReconStore(context) {
   }
   function acceptShared(snapshot) {
     const {state} = context();
-    if (!state.user || !snapshot) return;
+    if (!state.user || !snapshot || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
     sharedUid = state.user.uid;
     sharedSnapshot = snapshot;
     if (identity.endsWith(":player")) receiveShared?.(snapshot);
   }
-  function sharedFailure(error) {
+  function sharedFailure(error, report = true) {
+    // A terminal error (including a failed direct-document refresh) no longer
+    // confirms the previous recipient list. Fail closed until a server read
+    // succeeds, without losing the subscription for the next verified result.
+    sharedUid = "";
+    sharedSnapshot = null;
     if (!identity.endsWith(":player")) return;
-    problem(new Error(error?.message || "Не удалось загрузить доступные сектора."));
+    for (const sector of sectors.values()) sector.stop();
+    sectors.clear();
+    notify();
+    if (report) problem(new Error(error?.message || "Не удалось загрузить доступные сектора."));
   }
   function ensureMaster() {
     const {state,db} = context();
@@ -323,12 +335,16 @@ export function createReconStore(context) {
     });
   }
   async function decrypt(id, bytes) {
-    const key = sectors.get(id)?.payload?.key, generation = epoch;
+    const sector = sectors.get(id), key = sector?.payload?.key, generation = epoch;
+    const keyEpoch = sector?.keyEpoch;
     if (!key) throw new Error("Сектор пока не открыт.");
     const cryptoKey = await crypto.subtle.importKey("raw",Uint8Array.from(atob(key),c=>c.charCodeAt(0)),{name:"AES-GCM"},false,["decrypt"]);
     const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     const result = await crypto.subtle.decrypt({name:"AES-GCM",iv:data.subarray(0,12)},cryptoKey,data.subarray(12));
-    if (epoch !== generation || sectors.get(id)?.payload?.key !== key) throw new Error("Доступ к сектору изменился.");
+    // A revoke/regrant can restore the same immutable key, but it is a new
+    // permission lifetime. Never return plaintext from the previous grant.
+    if (epoch !== generation || sectors.get(id) !== sector || sector.keyEpoch !== keyEpoch ||
+        sector.payload?.key !== key) throw new Error("Доступ к сектору изменился.");
     return result;
   }
   function watch(receive,fail) {
