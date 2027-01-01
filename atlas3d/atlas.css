@@ -75,3 +75,11 @@
 .dei-small.dei-on .dei-actions {display:grid;grid-template-columns:repeat(4,45px)}
 .dei-small .dei-places {grid-template-columns:repeat(2,minmax(0,1fr))}
 .dei-small .dei-tip {padding:10px 12px}
+.dei-only:not(.dei3d-active) .leaflet-map-pane,
+.dei-only .dei-dock:not(.dei-on) .dei-actions {display:none!important}
+.dei-only .dei-dock:has(.dei-retry:not([hidden])) {bottom:50%;left:50%;transform:translate(-50%,50%);width:min(320px,80vw)}
+@media (max-width:780px), (pointer:coarse) {
+  .dei-only .dei-dock .dei-actions,.dei-only .dei-dock .dei-tip,
+  .dei-only .dei-dock .dei-scope {display:none!important}
+  #emapw:has(.dei-only .dei-on) #est {bottom:66px}
+}

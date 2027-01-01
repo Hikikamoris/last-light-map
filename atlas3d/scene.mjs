@@ -2,7 +2,7 @@ import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {atmosphere} from './atmosphere.mjs';
 import {sunVector} from './ranges.mjs';
 import {Projection,UNIT} from './projection.mjs';
-import {terrain} from './terrain.mjs';
+import {terrain} from './terrain.mjs?v=only1';
 import {districts} from './districts.mjs';
 
 export function makeScene(map,view,dirty,fail) {
@@ -36,7 +36,7 @@ export function makeScene(map,view,dirty,fail) {
   sun.shadow.bias=-.305/shadowResolution;
   sun.shadow.normalBias=.095;
   let previous='',w,h,res,active=true;
-  let tiles=terrain(scene,p,renderer,phone,invalidate);
+  let tiles=terrain(scene,p,renderer,phone,invalidate,host.classList.contains("dei-only"));
   const city=districts(scene,p,invalidate,phone,tiles.ground,fail);
   function lost(e){e.preventDefault();if(active)fail(Error('WebGL context lost'));}
   canvas.addEventListener('webglcontextlost',lost);

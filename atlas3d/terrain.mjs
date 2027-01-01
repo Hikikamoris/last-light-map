@@ -32,7 +32,7 @@ function surface(p) {
 
 // Public imagery is an availability signal only. Draw one stable relief
 // surface with the model's material maps. No photographic LOD or tile upload.
-export function terrain(scene,p,renderer,phone,invalidate) {
+export function terrain(scene,p,renderer,phone,invalidate,standalone=false) {
   const ground=landscape(p,phone,invalidate);
   let mesh,indices,windowBounds;
   // Retain the shared positions and normals. Pack only the visible rectangle
@@ -61,7 +61,7 @@ export function terrain(scene,p,renderer,phone,invalidate) {
   function show(layers,season) {
     let changed=ground.consume();
     if(!mesh){
-      if(![...layers].some(publicTile))return changed;
+      if(standalone?!p.publicFrame:![...layers].some(publicTile))return changed;
       const material=new T.MeshLambertMaterial();
       ground.bind(material);
       mesh=new T.Mesh(surface(p),material);

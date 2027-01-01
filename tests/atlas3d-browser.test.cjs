@@ -29,8 +29,9 @@ async function demo(t,{phone=false,path='?plain',noGL=false}={}) {
     const getContext=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(name,...args){return name==='webgl2'?null:getContext.call(this,name,...args);};
   });
+  if(path!=='?default')await page.addInitScript(()=>{window.__atlasCompare=true;});
   await page.goto(base+'/'+path+'#map');
-  await page.waitForFunction(()=>mapViewInitialized && document.querySelector('#map [data-orbit="cube"]'));
+  await page.waitForFunction(()=>mapViewInitialized && document.querySelector('#map .dei-dock'));
   if(!phone)await page.evaluate(()=>{if(getComputedStyle($('leg')).display!=='none')$('b-leg').click();});
   const clean=()=>{
     assert.deepEqual(errors,[]);
@@ -57,13 +58,24 @@ async function point(page,id,x,z) {
 async function drag(page,a,b){
   await page.mouse.move(...a); await page.mouse.down();await page.mouse.move(...b,{steps:8});await page.mouse.up();
 }
-test('3D / production start opens the atlas at the real overview and restores 2D on demand',opts,async t=>{
-  const {page,clean}=await demo(t,{path:'?default'});
-  await ready(page);
-  await page.waitForFunction(()=>LLAtlas3D.status(map).tiles>0);
-  assert((await state(page)).zoom<2);
-  await mode(page,'map');
-  assert(await page.evaluate(()=>!LLAtlas3D.status(map).active&&map.dragging.enabled()));
+for(const phone of [false,true])test('3D only / map and editor '+(phone?'touch':'desktop'),opts,async t=>{
+  const {page,clean,requests}=await demo(t,{path:'?default',phone});
+  for(const id of ['map','emap']){
+    if(id==='emap')await page.evaluate(()=>location.hash='editor');
+    await ready(page,id);
+    assert.equal(await page.locator('#'+id+' [data-orbit=cube]').count(),0);
+    assert.equal(await page.locator('#'+id+' .dei-actions').isVisible(),!phone);
+    await page.evaluate(id=>(id==='map'?map:EM).setView([715-397,415],5),id);
+    await ready(page,id,true);
+    assert((await state(page,id)).tiles>0);
+  }
+  assert(!requests.some(r=>r.includes('/assets/maps/')));
+  clean();
+});
+test('3D only / WebGL failure offers a retry without a flat map',opts,async t=>{
+  const {page,clean}=await demo(t,{path:'?default',phone:true,noGL:true});
+  await page.locator('#map .dei-retry').waitFor();
+  assert.equal(await page.locator('#map .leaflet-map-pane').isVisible(),false);
   clean();
 });
 test('3D / mobile city pan reuses the public buffer without drifting or exposing edges',opts,async t=>{

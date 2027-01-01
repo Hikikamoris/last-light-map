@@ -1,7 +1,7 @@
 import {Ground,Projection,HEIGHT,clamp} from './projection.mjs';
 import {bindProjection} from './leaflet.mjs';
 import {input} from './controls.mjs';
-import {makeScene} from './scene.mjs';
+import {makeScene} from './scene.mjs?v=only1';
 
 const views = {
   clearing: [265.7,468.2,5.88,1,51],

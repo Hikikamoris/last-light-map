@@ -886,9 +886,9 @@
       }
       enabled = true;
       const bounds = map.getBounds();
-      const tiles = zoomCells(bounds, canRead);
+      const tiles = zoomCells(bounds, canRead).filter(tile => tile.restricted || !window.LLAtlas3D?.only);
       const ids = new Set(tiles.map(tile => tile.id));
-      const ahead = neighbours(bounds, ids);
+      const ahead = window.LLAtlas3D?.only ? [] : neighbours(bounds, ids);
       const signature = tiles.map(t => t.id).sort().join(",") + "|" + ahead.map(t => t.id).sort().join(",");
       if (inMotion && signature === rangeKey) {
         if (staged.size) reveal();

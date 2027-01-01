@@ -1,9 +1,10 @@
-/* Optional map mode. No renderer, geometry, private resources or WebGL context on the 2D path. */
+/* The old renderer remains available only to the loopback regression suite. */
 (() => {
   'use strict';
   if (!window.L?.Map?.addInitHook) return;
+  const only=!(location.hostname==='127.0.0.1'&&window.__atlasCompare===true);
   const views=new WeakMap();
-  const moduleUrl=new URL('./view.mjs',document.currentScript.src);
+  const moduleUrl=new URL('./view.mjs?v=only1',document.currentScript.src);
   const icons={
     cube:'<path d="M12 2 2 7v10l10 5 10-5V7z M2 7l10 5 10-5 M12 12v10 M7 4.5l10 5"/>',
     north:'<path d="m12 2 7 19-7-5-7 5z" fill="#e2bb66" stroke="none"/><path d="M12 2v14l-7 5z" fill="#a88243" stroke="none"/>',
@@ -32,6 +33,10 @@
       return b;
     };
     const mode=button('cube','Включить 3D-карту','3D');
+    if(only){
+      mode.remove();
+      host.classList.add('dei-only');
+    }
     const left=button('left','Повернуть влево (Q)','Q',false);
     const north=button('north','Ориентировать на север','',false);
     const right=button('right','Повернуть вправо (E)','E',false);
@@ -46,7 +51,7 @@
     const retry=document.createElement('button');
     retry.className='dei-retry';retry.hidden=true;retry.type='button';
     retry.textContent='Участок не загрузился · Повторить';
-    retry.onclick=()=>view?.retry();
+    retry.onclick=()=>view?view.retry():open();
     bar.prepend(retry);
     let view=null,pending=false,cancelled=false,showDemo=false;
     const toggle=enabled=>{
@@ -68,6 +73,7 @@
         const slider=tip.querySelector('input');
         if(slider)slider.value=Math.round(s.tilt);
       }
+      retry.textContent='Участок не загрузился · Повторить';
       retry.hidden=!s.missing;label.hidden=!!s.missing;
       const text=s.loading?'Загружаем участок…':s.detailed?'DEI · условные модели':'Рельеф · условная высота';
       const message=s.software&&!s.loading?'Без ускорения GPU · см. ⓘ':text;
@@ -79,6 +85,11 @@
       try { previous?.destroy(); } finally { toggle(false); }
       if(error) {
         console.warn('3D map unavailable',error);
+        if(only){
+          retry.textContent=/WebGL/i.test(error.message)?'Для карты нужен WebGL 2 · Повторить':'Не удалось открыть карту · Повторить';
+          retry.hidden=false;
+          return;
+        }
         tip.textContent=/WebGL/i.test(error.message)?
           'Открыта исходная карта. Для 3D нужен доступ к WebGL 2.':
           'Не удалось загрузить 3D. Открыта исходная карта. Можно повторить попытку.';
@@ -88,6 +99,7 @@
     async function open(demo=false) {
       if (pending) {if(demo)showDemo=true;return;}
       if (view) { if (demo)view.demo();return; }
+      retry.hidden=true;
       showDemo=demo;cancelled=false;pending=true;mode.disabled=true;mode.lastChild.textContent='…';
       try {
         const {createView}=await import(moduleUrl);
@@ -115,10 +127,10 @@
         '<label class="dei-angle">Наклон<input type="range" min="0" max="61" step="1" aria-label="Наклон камеры"></label>'+
         '<p>Перетаскивайте карту пальцем или мышью. Зажмите колёсико и ведите мышь влево или вправо для поворота. Прокрутка меняет масштаб. На телефоне поворачивайте и раздвигайте два пальца одновременно. Поворот с клавиатуры — Q и E.</p>'+
         '<p>Клик по земле выбирает центр. В карточке метки нажмите «В центр обзора». В редакторе используйте правую кнопку или Shift и клик. Ластик находится на панели инструментов.</p>'+
-        '<p>Контуры восстановлены по видимым крышам. Высоты, фасады, растительность и детали дворов условны. Вне реконструкции видна исходная карта.</p>';
+        '<p>Контуры восстановлены по видимым крышам. Высоты, фасады, растительность и детали дворов условны.</p>';
       if(view.status().software) {
         const warning=document.createElement('p');
-        warning.textContent='Браузер рисует 3D на процессоре. Для плавной работы включите аппаратное ускорение в настройках браузера и перезапустите его. На Windows можно открыть демо через DEI-3D-Chrome.cmd.';
+        warning.textContent='Браузер рисует 3D на процессоре. Для плавной работы включите аппаратное ускорение в настройках браузера и перезапустите его.';
         tip.prepend(warning);
       }
       const list=tip.querySelector('.dei-places');
@@ -173,7 +185,7 @@
     views.set(map,{open,stop,status:()=>view?.status()||{active:false,pending}});
     map.once('unload',()=>{stop();observer.disconnect();views.delete(map);bar.remove();});
   }
-  window.LLAtlas3D={
+  window.LLAtlas3D={only,
     open:map=>views.get(map)?.open(),
     demo:map=>views.get(map)?.open(true),
     status:map=>views.get(map)?.status()
