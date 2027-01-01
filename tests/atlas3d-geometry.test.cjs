@@ -157,8 +157,33 @@ test('DEI / close-range surfaces span the road network including bridges and til
     }
   }
 });
+test('DEI / quarry floor, shared rim, frontmost click and revocation at both mesh densities',async()=>{
+  const {excavate}=await import('../atlas3d/openpit.mjs');
+  const {Ground,Projection}=await import('../atlas3d/projection.mjs');
+  const {localGround}=await import('../atlas3d/perimeter.mjs');
+  for(const mobile of [false,true]){
+    const ground=localGround({},new Ground(()=>false));
+    const build=east=>{
+      const parent={geometry:{index:{array:new Uint32Array(256*160*6)}},add(){}};
+      return excavate(parent,east,{bind(){}},null,()=>0,mobile,ground);
+    };
+    const left=build(false),right=build(true);
+    for(let z=286;z<335;z+=.25)assert(Math.abs(ground.pit.get(false)(1280,z)-ground.pit.get(true)(1280,z))<1e-5);
+    assert(ground.surfaceHeight(1284,307)<-12);
+    for(const angle of [0,45,165,270]){
+      const p=new Projection(ground).set(1280,308,4,angle,46,1240,880);
+      for(const pixel of [[612,450],[839,469],[435,578],[560,369]]){
+        const hit=p.pick(...pixel),actual=p.project(...hit);
+        assert(Math.hypot(actual[0]-pixel[0],actual[1]-pixel[1])<.001);
+      }
+    }
+    right();assert.equal(ground.pit.size,1);
+    left();assert.equal(ground.pit.size,0);
+  }
+});
+
 test('DEI / authored survey matches the pit edge, rejects a misplaced sheet and has no legacy trace',async()=>{
-  const {decode,elevation}=await import('../atlas3d/survey.mjs?v=cut3');
+  const {decode,elevation}=await import('../atlas3d/survey.mjs?v=pit4');
   const {Ground}=await import('../atlas3d/projection.mjs');
   const meta={x:10240,z:2288,roads:[],buildings:[],trees:[],details:[]};
   const source=Buffer.concat([Buffer.from('DEI3'),Buffer.alloc(320*286*2),Buffer.from(JSON.stringify(meta))]);
@@ -174,7 +199,7 @@ test('DEI / authored survey matches the pit edge, rejects a misplaced sheet and 
 });
 
 test('DEI / all 30 recon grids meet the datum and never share grants across views',async()=>{
-  const {classify,install,sectors}=await import('../atlas3d/survey.mjs?v=cut3');
+  const {classify,install,sectors}=await import('../atlas3d/survey.mjs?v=pit4');
   const {localGround}=await import('../atlas3d/perimeter.mjs');
   const pixels=new Uint8Array(160*143*4).fill(90);
   const a={fire(){}},b={fire(){}},ground=localGround(a,{height:()=>0});

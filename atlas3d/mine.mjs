@@ -73,7 +73,64 @@ function spoil(b,x,z,a,level){
     }
   }
 }
+// Screening house, belt truss and a stockpile of graded ore.
+function crusher(b,x,z,a,level){
+  b.place(x,z,rad(a));
+  const frame=0x5d493b,sheet=0x898273;
+  b.box(-47,-3,0,31,4,27,steel,kit.slab);
+  for(const u of [-59,-38])for(const v of [-10,10]){
+    b.box(u,0,v,1.8,24,1.8,frame,kit.steel);
+    b.beam([u,1,v],[u,16,-v],.9,frame);
+  }
+  b.cylinder(-48,6,0,3,11,frame,8,11,kit.worn);
+  b.box(-48,16,0,27,13,26,sheet,kit.siding,kit.felt);
+  b.box(-48,29,0,29,1,28,iron,kit.siding);
+  b.box(-48,20,13.2,22,4,.5,windowTint,kit.glass);
+  b.box(-49,15,14,30,1,3,yellow);
+  b.box(-30,0,-8,12,8,10,iron,kit.vent);
+  const height=u=>13+(u+38)*.17;
+  for(const u of [-21,18,47]){
+    for(const v of [-3,3]){
+      b.box(u,-4,v,1.25,height(u)+4,1.25,frame,kit.worn);
+      b.beam([u,0,v],[u,height(u),-v],.7,steel);
+    }
+    b.box(u,-3,0,6,4,11,steel,kit.stone);
+  }
+  b.beam([-38,13,0],[61,height(61),0],4.6,rubber,kit.coal);
+  for(const v of [-3,3]){
+    for(const h of [-2,3])b.beam([-38,13+h,v],[61,height(61)+h,v],1,0x95602f,kit.worn);
+    if(level)for(let k=0;k<22;k++){
+      const u=-38+k*4.5;
+      b.beam([u,height(u)+(k%2?3:-2),v],[u+4.5,height(u+4.5)+(k%2?-2:3),v],.63,yellow);
+    }
+  }
+  b.box(60,24,0,7,9,7,steel,kit.vent);
+  const rng=random(826);
+  for(const [u,v,r,h] of [[60,0,25,20],[30,22,14,10],[4,21,10,7]]){
+    const [X,,Z]=b.local(u,0,v);
+    const y=b.height(X,Z)-2;
+    b.cylinder(u,y-b.y,v,r,h,0x413b34,13,r*.14,kit.coal);
+    if(level)for(let j=0;j<46;j++){
+      const t=rng()*6.28,d=rng(),k=1+rng()*3;
+      b.cylinder(u+Math.cos(t)*r*d,y-b.y+h*(1-d)-2,v+Math.sin(t)*r*d,k,k+1,0x514b44,5,k*.24,kit.coal);
+    }
+  }
+}
 export function machine(b,[kind,x,z,w,d,a],level) {
+  if(kind==='crusher')return crusher(b,x,z,a,level);
+  if(kind==='excavator'&&x>10240&&x<10600&&z>2300&&z<2650){
+    // The working face has its own surveyed bench, below the drape grid.
+    b.place(10402,2475,rad(-20),-85);
+    excavator(b,level);
+    b.place(10329,-89.5,2528,rad(177));
+    haul(b,27,15,level);
+    return;
+  }
+  if(kind==='haul'&&x===9980&&z===2466){
+    b.place(9946,2391,rad(113));
+    haul(b,w,d,level);
+    return;
+  }
   b.place(x,z,rad(a));
   if(kind==='haul')haul(b,w,d,level);
   else {

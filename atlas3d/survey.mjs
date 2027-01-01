@@ -1,5 +1,5 @@
 import {quarry} from './benches.mjs';
-import {water,connections,finishSurvey} from './continuity.mjs?v=cut3';
+import {water,connections,finishSurvey} from './continuity.mjs?v=pit4';
 // Private survey data exists only for the lifetime of an authorised record,
 // scoped to a single Leaflet view. Never serialize or send it to the public worker.
 const active=new WeakMap();
@@ -29,6 +29,14 @@ export async function decode(bytes,sector,fine,current){
       mask[k*4]=raw[4+n+k];
       mask[k*4+1]=raw[4+k];
       mask[k*4+3]=255;
+    }
+    // Retire the obsolete inner tracks before drawing either the overview
+    // or the close mesh. The replacement switchback is carved into the cut.
+    if(t.x===10240&&t.z===2288){
+      t.roads=t.roads.filter(({points:[[a,b]],dirt,width})=>
+        dirt!==2||a>=10600||b>=2680||!(width===5||width===6||b===2496));
+      const rim=t.roads.find(r=>r.dirt===2&&r.points[0][1]===2299);
+      if(rim)rim.points.splice(-1,1,[10375,2701],[10404,2724]);
     }
     return shape({...t,w,h,mask});
   }

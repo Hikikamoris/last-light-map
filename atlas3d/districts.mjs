@@ -40,7 +40,7 @@ function partition(block) {
       else if(kind==='crossing')include(x,z,36,36,11);
       else if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
         include(x,z,Math.abs(Math.cos(angle))*len*.5+7,Math.abs(Math.sin(angle))*len*.5+7,11);
-      }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','logs','switchyard','rubble','shell'].includes(kind)){
+      }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','crusher','logs','switchyard','rubble','shell'].includes(kind)){
         if(kind==='switchyard')include(x,z,Math.hypot(len,angle)*.5+1,Math.hypot(len,angle)*.5+1,16);
         else include(x,z,len*.5+5,angle*.5+5,10);
       }else{
@@ -123,7 +123,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     let expired=false;
     const timeout=setTimeout(()=>{expired=true;controller.abort();},12000);
     try {
-      const result=await fetch(new URL(id+'.json?v=cut3',root),{signal:controller.signal});
+      const result=await fetch(new URL(id+'.json?v=pit4',root),{signal:controller.signal});
       if(!result.ok)throw Error('HTTP '+result.status);
       const data=await result.json();
       if(closed||controller.signal.aborted)return;
@@ -200,7 +200,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     const task=[...live.values()].find(c=>built.get(c.id)?.level!==c.level&&!errors.has(c.id));
     if(!task)return;
     if(!worker){
-      const target=new Worker(new URL('./geometry-worker.mjs?v=cut3',import.meta.url),{type:'module'});
+      const target=new Worker(new URL('./geometry-worker.mjs?v=pit4',import.meta.url),{type:'module'});
       worker=target;
       target.onmessage=e=>{
         if(target!==worker||closed)return;

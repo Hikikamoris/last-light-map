@@ -35,12 +35,12 @@ function grit() {
 export function landscape(p,phone,invalidate) {
   let alive=true,changed=false;
   const coverage={value:0};
-  const cover=new T.TextureLoader().load(new URL('./cover.png?v=cut3',import.meta.url).href,()=>{
+  const cover=new T.TextureLoader().load(new URL('./cover.png?v=pit4',import.meta.url).href,()=>{
     if(!alive){cover.dispose();return;}
     coverage.value=1;changed=true;invalidate();
   });
   cover.flipY=false;cover.generateMipmaps=false;cover.minFilter=T.LinearFilter;
-  const distant=new T.TextureLoader().load(new URL('./overview.png?v=cut3',import.meta.url).href,()=>{
+  const distant=new T.TextureLoader().load(new URL('./overview.png?v=pit4',import.meta.url).href,()=>{
     if(!alive){distant.dispose();return;}
     changed=true;invalidate();
   });
@@ -168,8 +168,8 @@ export function landscape(p,phone,invalidate) {
     }
     field.needsUpdate=true;
   }
-  function bind(mat,survey=null) {
-    mat.customProgramCacheKey=()=>survey?'survey':'atlas';
+  function bind(mat,survey=null,pit=false) {
+    mat.customProgramCacheKey=()=>(survey?'survey':'atlas')+(pit?'-rock':'');
     mat.onBeforeCompile=shader=>{
       shader.uniforms.contactField={value:field};
       shader.uniforms.overview={value:survey?.overview||distant};
@@ -222,24 +222,7 @@ export function landscape(p,phone,invalidate) {
             float ripple=texture2D(landGrit,worldXZ*vec2(.029,.24)).g;
             waterTone+=vec3(.014,.019,.019)*smoothstep(.52,.78,ripple)*(.4+wear.b);
             tone=mix(tone,waterTone,wet);
-            // The haul road crosses the survey edge. Shade the cut in world
-            // space so the faces and shelves meet at every level of detail.
-            vec2 pit=(worldXZ-vec2(10240.,2480.))/vec2(392.,231.);
-            if(max(abs(pit.x),abs(pit.y))<1.23){
-              float a=abs(pit.x+.084*sin(5.*pit.y)+.05*cos(9.*pit.y+2.*pit.x));
-              float b=abs(pit.y+.1*sin(4.*pit.x)+.06*cos(8.*pit.x+3.*pit.y)-.09*pit.x);
-              float r=max(max(a,b),max(.8*a+.57*b,.48*a+.86*b));
-              r+=.034*(wear.r-.5)+.043*(clumps.b-.5)+.009*(dirt.b-.5);
-              float ledge=fract((r-.04)/.24);
-              float face=smoothstep(.32,.44,ledge)*(1.-smoothstep(.88,1.,ledge));
-              float strata=.5+.24*sin(142.*r+5.*wear.g)+.35*(dirt.b-.5)+.22*mottle;
-              vec3 rock=mix(vec3(.051,.046,.041),vec3(.132,.12,.104),strata);
-              vec3 bench=mix(vec3(.193,.157,.118),rock,face);
-              bench*=.78+.32*smoothstep(.04,.31,ledge)+.23*pit.y;
-              bench=mix(vec3(.042,.039,.037),bench,smoothstep(.13,.25,r));
-              bench*=.71+.28*wear.b+.48*clumps.r+.49*mottle+1.14*fleck;
-              tone=mix(tone,bench,1.-smoothstep(.995,1.12,r+.04*(clumps.g-.5)));
-            }
+            // The high-resolution excavation overrides the road overview below.
             if(fade.y>0.){
               vec3 lod=texture2D(overview,worldXZ/vec2(10240.,5720.)).rgb;
               tone=mix(tone,vec3(.033,.043,.018)*(.92+mottle),lod.r*fade.y*(1.-wet));
@@ -249,6 +232,33 @@ export function landscape(p,phone,invalidate) {
             diffuseColor.rgb*=tone;
           }
         `);
+      if(pit){
+        shader.vertexShader='attribute vec4 cut;varying vec4 bench;\n'+shader.vertexShader.replace('worldXZ=position.xz;', 'worldXZ=position.xz;bench=cut;');
+        shader.fragmentShader='varying vec4 bench;\n'+shader.fragmentShader.replace('diffuseColor.rgb*=tone;',`
+          float altitude=bench.w;
+          vec3 slope=normalize(cross(dFdx(vec3(worldXZ.x,altitude,worldXZ.y)),dFdy(vec3(worldXZ.x,altitude,worldXZ.y))));
+          float face=1.-smoothstep(.48,.91,abs(slope.y));
+          vec2 uvRock=vec2(dot(worldXZ,vec2(.71,.61)),altitude)*vec2(.021,.055);
+          vec3 vein=texture2D(landGrit,uvRock).rgb;
+          float strata=altitude+worldXZ.x*.042+sin(worldXZ.y*.046)*2.8+vein.b*3.8;
+          float coal=smoothstep(.49,.99,sin(strata*.27)+.48*sin(strata*.92)+.62*(wear.r-.5));
+          float crack=smoothstep(.52,.77,vein.g+.16*wear.b);
+          vec3 cliff=mix(vec3(.175,.133,.094),vec3(.055,.058,.061),smoothstep(4.,56.,-altitude));
+          cliff=mix(cliff,vec3(.018,.017,.017),coal*.79);
+          cliff*=.52+vein.r*1.01-crack*.38+fleck+.33*(clumps.g-.5);
+          cliff+=vec3(.039,.032,.024)*smoothstep(.59,.8,dirt.b+.24*vein.r);
+          vec3 gravel=mix(vec3(.235,.181,.122),vec3(.095,.086,.073),smoothstep(0.,92.,-altitude));
+          gravel*=.69+.45*wear.r+.29*tufts.b+fleck;
+          vec3 floorTone=mix(gravel,cliff,face);
+          float tracks=(1.-smoothstep(.48,1.6,abs(bench.y-3.5)))*smoothstep(10090.,10136.,worldXZ.x);
+          floorTone=mix(floorTone,vec3(.195,.146,.094)*(.86+fleck+.31*wear.r-.26*tracks),1.-smoothstep(7.,10.,bench.y));
+          floorTone*=1.-.39*smoothstep(0.,98.,-altitude);
+          floorTone*=1.-.18*smoothstep(.24,.76,clumps.g)*smoothstep(66.,92.,-altitude);
+          vec3 mineral=mix(vec3(.105,.157,.128),vec3(.008,.036,.038),smoothstep(.56,1.,bench.z));
+          floorTone=mix(floorTone,mineral*(.9+.3*ripple+.22*fleck),smoothstep(.49,.8,bench.z));
+          tone=mix(tone,floorTone,bench.x);
+          diffuseColor.rgb*=tone;`);
+      }
       if(survey)shader.fragmentShader=shader.fragmentShader
         .replaceAll('worldXZ/vec2(10240.,5720.)','(worldXZ-sectorOrigin)/vec2(1280.,1144.)')
         .replace('float wet=zonesReady*smoothstep',`

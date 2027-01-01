@@ -81,7 +81,7 @@ export class Ground {
   }
   static async publicAtlas() {
     const img = new Image();
-    img.src = new URL('./cover.png?v=cut3',import.meta.url).href;
+    img.src = new URL('./cover.png?v=pit4',import.meta.url).href;
     try {
       await img.decode();
       const c=document.createElement('canvas');
@@ -108,7 +108,7 @@ export class Projection {
     this.ct=Math.cos(rad(tilt)); this.st=Math.sin(rad(tilt));
     return this;
   }
-  project(x,z,level=this.ground.height(x,z)) {
+  project(x,z,level=this.ground.surfaceHeight?.(x,z)??this.ground.height(x,z)) {
     const dx=x-this.x, dz=z-this.z;
     return [this.w/2+(this.c*dx-this.s*dz)*this.scale,
       this.h/2+((this.s*dx+this.c*dz)*this.ct-(level-this.level)*this.st)*this.scale];
@@ -128,11 +128,28 @@ export class Projection {
     return [a,b];
   }
   unproject(px,py) { return this.offset(this.x,this.z,px-this.w/2,py-this.h/2); }
+  // Steep faces can intersect an orthographic ray more than once.
+  // Choose the frontmost hit for editing. Dragging uses the smooth pivot.
+  pick(px,py){
+    const hit=this.unproject(px,py),[x,z]=hit;
+    if(!this.st||!this.ground.pit?.size||Math.abs(x-1280)>82||Math.abs(z-310)>57)return hit;
+    const level=this.ground.height(x,z),dx=this.s*this.st/this.ct,dz=this.c*this.st/this.ct;
+    const above=h=>h>this.ground.surfaceHeight(x+(h-level)*dx,z+(h-level)*dz);
+    for(let low=4.5;low>=-14;low-=.125)if(!above(low)){
+      let high=low+.125;
+      for(let i=0;i<20;i++){
+        const mid=(low+high)*.5;
+        if(above(mid))high=mid;else low=mid;
+      }
+      return [x+(low-level)*dx,z+(low-level)*dz];
+    }
+    return hit;
+  }
   box(pad=0) {
     const corners=[[-pad,-pad],[this.w+pad,-pad],[-pad,this.h+pad],[this.w+pad,this.h+pad]];
-    // Heights vary between -4.5 and 4.2 units, including between the four rays.
+    // Heights vary between -14 and 4.2 units, including between the four rays.
     let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
-    for(const [a,b] of corners) for(const level of [-4.5,4.2]){
+    for(const [a,b] of corners) for(const level of [-14,4.2]){
       const u=(a-this.w/2)/this.scale, v=((b-this.h/2)/this.scale+(level-this.level)*this.st)/this.ct;
       const x=this.x+u*this.c+v*this.s, z=this.z-u*this.s+v*this.c;
       x0=Math.min(x,x0);x1=Math.max(x,x1);z0=Math.min(z,z0);z1=Math.max(z,z1);

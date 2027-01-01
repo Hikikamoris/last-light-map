@@ -17,12 +17,20 @@ export function section(ground,x,z,u,v) {
   cross(x/cellX,u/cellX,cols);
   cross(z/cellZ,v/cellZ,rows);
   cross(x/cellX+z/cellZ,u/cellX+v/cellZ,cols+rows);
+  if(ground.pit?.size&&Math.max(x,u)>=1230&&Math.min(x,u)<=1330&&Math.max(z,v)>=286&&Math.min(z,v)<=336){
+    // Refine only the portion crossing the excavation.
+    const n=Math.ceil(Math.max(Math.abs(dx),Math.abs(dz))*4);
+    for(let i=1;i<n;i++){
+      const t=i/n;
+      if(Math.abs(x+dx*t-1280)<51&&Math.abs(z+dz*t-311)<26)stops.push(t);
+    }
+  }
   const out=[];
   for(const t of stops.sort((a,b)=>a-b)) {
     const prev=out.at(-1);
     if(prev&&t-prev[3]<1e-10&&t<1)continue;
     const px=x+dx*t,pz=z+dz*t;
-    const point=[px,pz,ground.height(px,pz),t];
+    const point=[px,pz,ground.surfaceHeight?.(px,pz)??ground.height(px,pz),t];
     if(out.length>=2) {
       const first=out.at(-2);
       const h=first[2]+(point[2]-first[2])*(prev[3]-first[3])/(t-first[3]);
@@ -68,7 +76,7 @@ export function paths(p) {
     const vertices=[],n=source.length;
     for(let i=0;i<n;i++) {
       const [x,z]=source[i], [u,v]=source[(i+1)%n];
-      if(!closed&&i===n-1){vertices.push([x,z,p.ground.height(x,z)]);break;}
+      if(!closed&&i===n-1){vertices.push([x,z,p.ground.surfaceHeight?.(x,z)??p.ground.height(x,z)]);break;}
       const stops=section(p.ground,x,z,u,v);
       for(let j=0;j<stops.length-1;j++)vertices.push(stops[j]);
     }

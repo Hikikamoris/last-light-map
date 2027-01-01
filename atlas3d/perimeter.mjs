@@ -1,11 +1,12 @@
+import {excavate} from './openpit.mjs';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import {sectors,elevation} from './survey.mjs?v=cut3';
+import {sectors,elevation} from './survey.mjs?v=pit4';
 import {woodland} from './woodland.mjs';
 import {Batch} from './batch.mjs';
 import {building} from './building.mjs';
 
 import {kit} from './finish.mjs';
-import {street,prop} from './streets.mjs?v=cut3';
+import {street,prop} from './streets.mjs?v=pit4';
 
 // Cut the first cross-section on the sheet edge and miter subsequent bends.
 // Use the atlas pavement palette and UV phase even on diagonal hand-offs.
@@ -50,9 +51,11 @@ export function localGround(map,base){
     const tile=live.get('r'+Math.floor(z/143)+'c'+Math.floor(x/160));
     return tile?elevation(tile,x*8,z*8)/8:base.height(x,z);
   };
+  ground.pit=new Map();
+  ground.surfaceHeight=(x,z)=>ground.pit.get(x>1280)?.(x,z)??ground.height(x,z);
   return ground;
 }
-function relief(t,land){
+function relief(t,land,phone,ground){
   const geo=new T.PlaneGeometry(1280,1144,32,32);
   geo.rotateX(-Math.PI/2);
   geo.translate(t.x+640,0,t.z+572);
@@ -66,10 +69,12 @@ function relief(t,land){
   const overview=new T.DataTexture(t.overview,320,286);
   overview.generateMipmaps=true;overview.minFilter=T.LinearMipmapLinearFilter;overview.magFilter=T.LinearFilter;
   overview.needsUpdate=true;
-  land.bind(mat,{field,overview,origin:new T.Vector2(t.x,t.z)});
+  const survey={field,overview,origin:new T.Vector2(t.x,t.z)};
+  land.bind(mat,survey);
   const mesh=new T.Mesh(geo,mat);
   mesh.receiveShadow=true;
-  return {mesh,field,overview,models:null,lod:''};
+  const releasePit=t.x===10240&&t.z===2288?excavate(mesh,true,land,survey,(x,z)=>elevation(t,x,z),phone,ground):null;
+  return {mesh,field,overview,releasePit,models:null,lod:''};
 }
 export function perimeter(map,scene,p,phone,land,city){
   const live=sectors(map),drawn=new Map(),woods=woodland(scene,p,phone);
@@ -78,7 +83,7 @@ export function perimeter(map,scene,p,phone,land,city){
     const piece=drawn.get(id);
     if(!piece)return;
     const {mesh,field,models}=piece;
-    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();field.dispose();piece.overview.dispose();
+    piece.releasePit?.();mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();field.dispose();piece.overview.dispose();
     if(models){models.removeFromParent();models.geometry.dispose();}
     drawn.delete(id);
   }
@@ -97,7 +102,7 @@ export function perimeter(map,scene,p,phone,land,city){
       if(!inFrame){if(drawn.has(id)){discard(id);changed=true;}continue;}
       let part=drawn.get(id);
       if(!part){
-        part=relief(t,land);drawn.set(id,part);scene.add(part.mesh);changed=true;
+        part=relief(t,land,phone,p.ground);drawn.set(id,part);scene.add(part.mesh);changed=true;
       }
       part.mesh.material.color.set(season==='winter'?0xe1e7ee:season==='autumn'?0xffe6ca:0xffffff);
       if(p.zoom>=3.65){

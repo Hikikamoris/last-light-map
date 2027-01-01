@@ -1,5 +1,6 @@
+import {excavate} from './openpit.mjs';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import {landscape} from './landscape.mjs?v=cut3';
+import {landscape} from './landscape.mjs?v=pit4';
 import {cellX,cellZ,cols,rows,HEIGHT,WIDTH,UNIT} from './projection.mjs';
 
 const levels=new Map([['map-base-overview',0],['map-base-full',1],['map-detail-tile',2],['map-zoom-public',3]]);
@@ -34,7 +35,7 @@ function surface(p) {
 // surface with the model's material maps. No photographic LOD or tile upload.
 export function terrain(scene,p,renderer,phone,invalidate,standalone=false) {
   const ground=landscape(p,phone,invalidate);
-  let mesh,indices,windowBounds;
+  let mesh,indices,windowBounds,releasePit;
   // Retain the shared positions and normals. Pack only the visible rectangle
   // into one draw, reusing the range until the camera leaves its guard band.
   function clip(geo) {
@@ -65,6 +66,7 @@ export function terrain(scene,p,renderer,phone,invalidate,standalone=false) {
       const material=new T.MeshLambertMaterial();
       ground.bind(material);
       mesh=new T.Mesh(surface(p),material);
+      releasePit=excavate(mesh,false,ground,null,(x,z)=>p.ground.height(x/8,z/8)*8,phone,p.ground);
       const index=mesh.geometry.index;
       indices=index.array.slice();
       index.setUsage(T.DynamicDrawUsage);
@@ -78,7 +80,7 @@ export function terrain(scene,p,renderer,phone,invalidate,standalone=false) {
   }
   function clear(){
     if(!mesh)return;
-    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();mesh=null;indices=null;windowBounds=null;
+    releasePit();mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();mesh=null;indices=null;windowBounds=null;
   }
   return {show,clear,ground,count:()=>mesh?1:0,loading:()=>false};
 }

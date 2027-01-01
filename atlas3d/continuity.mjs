@@ -1,4 +1,4 @@
-import {exits} from './exits.mjs';
+import {exits} from './exits.mjs?v=pit4';
 
 // Constant work per pixel even on the full-resolution permission grid.
 function average(mask,w,h,k,r,convert){

@@ -1,5 +1,5 @@
 import {HEIGHT, clamp} from './projection.mjs';
-import {paths,nearestEdge} from './paths.mjs?v=cut3';
+import {paths,nearestEdge} from './paths.mjs?v=pit4';
 
 // Adapter for one Leaflet 1.9.4 instance. Its layers, groups, draft editor,
 // permissions, imagery loader and the original map CRS keep their ownership.
@@ -107,7 +107,7 @@ export function bindProjection(map, p, hooks) {
     return L.point(...p.project(point.lng,HEIGHT-point.lat));
   });
   override('layerPointToLatLng',point=>{
-    const {x,y}=L.point(point), [lon,z]=p.unproject(x,y);
+    const {x,y}=L.point(point), [lon,z]=p.pick(x,y);
     return L.latLng(HEIGHT-z,lon);
   });
   override('getBounds',()=>{

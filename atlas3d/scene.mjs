@@ -1,10 +1,10 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {atmosphere} from './atmosphere.mjs';
 import {sunVector} from './ranges.mjs';
-import {Projection,UNIT} from './projection.mjs?v=cut3';
-import {terrain} from './terrain.mjs?v=cut3';
-import {districts} from './districts.mjs?v=cut3';
-import {perimeter} from './perimeter.mjs?v=cut3';
+import {Projection,UNIT} from './projection.mjs?v=pit4';
+import {terrain} from './terrain.mjs?v=pit4';
+import {districts} from './districts.mjs?v=pit4';
+import {perimeter} from './perimeter.mjs?v=pit4';
 
 export function makeScene(map,view,dirty,fail) {
   // Orthographic translation is independent of depth. Keep the last public
