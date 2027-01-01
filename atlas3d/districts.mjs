@@ -177,7 +177,8 @@ export function districts(scene,p,dirty,phone,ground,fail) {
         const geo=new T.BufferGeometry();
         for(const [key,[arr,size]] of Object.entries(data.attrs))geo.setAttribute(key,new T.BufferAttribute(arr,size));
         geo.setIndex(new T.BufferAttribute(data.index,1));
-        geo.computeBoundingSphere();
+        // Batch.build already measured the bounds in the worker.
+        geo.boundingSphere=new T.Sphere(new T.Vector3().fromArray(data.sphere),data.sphere[3]);
         material??=surfaces();
         mesh=new T.Mesh(geo,material);
         mesh.castShadow=mesh.receiveShadow=true;

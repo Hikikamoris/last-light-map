@@ -212,6 +212,90 @@ test('3D / live audience, preview A and B, delayed revocation and account switch
   clean();
 });
 
+test('3D / middle orbit stays centred, releases cleanly and retains wheel zoom',opts,async t=>{
+  const {page,clean}=await demo(t,{path:''});
+  await ready(page,'map',true);
+  const first=await state(page),mouse=page.mouse;
+  const [x,y]=await point(page,'map',first.x,first.z);
+  await mouse.move(x-180,y+60);
+  await mouse.down({button:'middle'});
+  await mouse.move(x+140,y-30,{steps:14});
+  const mid=await state(page);
+  assert(Math.abs(mid.yaw-first.yaw-112)<1);
+  assert.equal(mid.zoom,first.zoom);
+  assert.equal(mid.x,first.x);assert.equal(mid.z,first.z);
+  await mouse.up({button:'middle'});
+  await mouse.move(x-100,y+50);
+  await ready(page);
+  assert.equal((await state(page)).yaw,mid.yaw);
+  await mouse.wheel(0,-95);
+  await page.waitForFunction(z=>LLAtlas3D.status(map).zoom>z,first.zoom);
+  await ready(page);
+  const after=await state(page);
+  assert.equal(after.yaw,mid.yaw);assert.equal(after.x,first.x);assert.equal(after.z,first.z);
+  await drag(page,[x-90,y],[x-10,y]);
+  const end=await state(page);
+  assert.equal(end.yaw,mid.yaw);assert.notEqual(end.x,first.x);
+  assert(!await page.locator('#map').evaluate(el=>el.classList.contains('dei-drag')));
+  clean();
+});
+test('3D / two-finger twist with pinch holds its moving ground anchor across 180 degrees',opts,async t=>{
+  const {page,clean}=await demo(t,{phone:true,path:''});
+  await ready(page,'map',true);
+  const rect=await page.locator('#map').boundingBox();
+  const x=rect.x+rect.width/2-34,y=rect.y+rect.height/2-62;
+  const cdp=await page.context().newCDPSession(page);
+  const first=await state(page);
+  const ground=await page.evaluate(([x,y])=>{
+    const a=map.containerPointToLatLng([x,y]);return [a.lng,715-a.lat];
+  },[x-rect.x,y-rect.y]);
+  for(let i=0;i<=12;i++){
+    const a=(150+i*6)*Math.PI/180,r=48+3*i;
+    const touchPoints=[-1,1].map((s,id)=>({x:x+i+s*r*Math.cos(a),y:y+2*i+s*r*Math.sin(a),id}));
+    await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints});
+    // Chromium may coalesce pointer updates until the next display frame.
+    await page.waitForFunction(yaw=>Math.abs(LLAtlas3D.status(map).yaw-yaw)<1,first.yaw+i*6,{timeout:2000});
+    const v=await state(page),[px,py]=await point(page,'map',...ground);
+    assert(Math.abs(v.yaw-first.yaw-i*6)<1,'angle '+v.yaw);
+    assert(Math.hypot(px-x-i,py-y-2*i)<1,'drift at '+i);
+    assert(Math.abs(v.zoom-first.zoom-Math.log2(r/48))<.02);
+  }
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await ready(page);
+  const end=await state(page);
+  assert(Math.abs(end.yaw-first.yaw-72)<1);
+  assert(end.tiles&&end.buildings);
+  clean();
+});
+test('3D / switching from twist to one finger retains the anchor and restores pan margins',opts,async t=>{
+  const {page,clean}=await demo(t,{phone:true,path:''});
+  await ready(page,'map',true);
+  const check=await page.evaluate(async()=>{
+    const host=map.getContainer(),r=host.getBoundingClientRect();
+    const pointer=(type,pointerId,x,y)=>host.dispatchEvent(new PointerEvent('pointer'+type,{
+      pointerId,pointerType:'touch',clientX:r.left+x,clientY:r.top+y,bubbles:true,cancelable:true
+    }));
+    const next=()=>new Promise(requestAnimationFrame);
+    const snapshot=()=>LLAtlas3D.status(map);
+    pointer('down',8,100,230);pointer('down',9,210,230);
+    pointer('move',9,190,295);await next();
+    const before=snapshot(),anchor=map.containerPointToLatLng([100,230]);
+    pointer('up',9,190,295);
+    const release=snapshot();
+    pointer('move',8,188,270);await next();
+    const p=map.latLngToContainerPoint(anchor),pan=snapshot();
+    pointer('cancel',8,188,270);pointer('move',8,50,300);
+    return {before,release,pan,after:snapshot(),drag:host.classList.contains('dei-drag'),x:p.x,y:p.y};
+  });
+  for(const key of ['zoom','yaw','x','z']){
+    assert.equal(check.before[key],check.release[key]);
+    assert.equal(check.pan[key],check.after[key]);
+  }
+  assert.equal(check.before.yaw,check.pan.yaw);
+  assert(!check.drag&&Math.hypot(check.x-188,check.y-270)<.1);
+  assert(check.pan.rendered>check.before.rendered);
+  clean();
+});
 test('3D / two-finger pinch and swipes on a touch viewport, retained detail and exit',opts,async t=>{
   const {page,clean}=await demo(t,{phone:true,path:''});
   await ready(page,'map',true);

@@ -65,7 +65,7 @@ export function makeScene(map,view,dirty,fail) {
     sun.shadow.camera.updateProjectionMatrix();
     renderer.shadowMap.needsUpdate=shadows;
   }
-  let pendingScale=false,queued=false,lastPaint=-Infinity;
+  let pendingScale=false,cropped=false,queued=false,lastPaint=-Infinity;
   function draw(layers,time,animate,scaling) {
     const season=host.dataset.season;
     const dpr=Math.min(devicePixelRatio||1,phone?2:2.5,Math.sqrt((phone?2400000:5500000)/(view.w*view.h)));
@@ -83,16 +83,26 @@ export function makeScene(map,view,dirty,fail) {
     if(!redraw) {
       const [x,y]=view.project(p.x,p.z,p.level);
       dx=x-w*k*.5;dy=y-h*k*.5;
-      redraw=dx>.0001||dy>.0001||dx+w*k<view.w-.0001||dy+h*k<view.h-.0001;
+      // During an orbit only the inner viewport was drawn. Never expose
+      // blank margins when returning to a pan, including a one-finger drag.
+      redraw=Math.abs(x-view.w/2)>(p.w*k-view.w)/2+.0001||
+        Math.abs(y-view.h/2)>(p.h*k-view.h)/2+.0001;
     }
     if(redraw){
-      p.set(view.x,view.z,view.zoom,view.yaw,view.tilt,view.w+2*padX,view.h+2*padY);
+      // Overscan pays for itself on a pan, but every new azimuth needs
+      // a fresh frame. Keep the backing store and pixel density fixed.
+      const orbit=scaling&&!!stamp&&(p.yaw!==view.yaw||p.tilt!==view.tilt);
+      const left=orbit?Math.max(0,padX-3):0,top=orbit?Math.max(0,padY-3):0;
+      cropped=!!(left||top);
+      p.fullW=view.w+2*padX;p.fullH=view.h+2*padY;
+      p.set(view.x,view.z,view.zoom,view.yaw,view.tilt,p.fullW-2*left,p.fullH-2*top);
       p.publicFrame=publicFrame;
-      if(w!==p.w||h!==p.h||res!==dpr) {
-        w=p.w;h=p.h;
+      if(w!==p.fullW||h!==p.fullH||res!==dpr) {
+        w=p.fullW;h=p.fullH;
         if(res!==dpr)renderer.setPixelRatio(dpr);
         res=dpr;renderer.setSize(w,h,true);
       }
+      renderer.setViewport(left,top,p.w,p.h);
       dx=-padX;dy=-padY;stamp=key;force=false;
     }
     const scale=redraw?1:k;
@@ -101,7 +111,7 @@ export function makeScene(map,view,dirty,fail) {
     air.move();
     if(!redraw&&!invalid){reused++;return 0;}
     invalid=false;
-    const halfW=w*UNIT/(2*p.scale), halfH=h*UNIT/(2*p.scale);
+    const halfW=p.w*UNIT/(2*p.scale), halfH=p.h*UNIT/(2*p.scale);
     Object.assign(camera,{left:-halfW,right:halfW,top:halfH,bottom:-halfH});
     target.set(p.x*UNIT,p.level*UNIT,p.z*UNIT);
     camera.position.set(p.s*p.st,p.ct,p.c*p.st).multiplyScalar(20000).add(target);
@@ -118,13 +128,13 @@ export function makeScene(map,view,dirty,fail) {
       queued=true;invalid=true;
       return Math.ceil(1000*(batchTime-(time-lastPaint)));
     }
-    shade(2*Math.hypot(halfW,halfH/p.ct),season,step.changed||queued,scaling,time);
+    shade(Math.hypot(w,h/p.ct)*UNIT/p.scale,season,step.changed||queued,scaling,time);
     queued=false;lastPaint=time;
     renderer.render(scene,camera);
     rendered++;
     return step.repeat;
   }
-  function settle(){if(pendingScale||deferredShadow){force=true;dirty();}}
+  function settle(){if(cropped||pendingScale||deferredShadow){force=true;dirty();}}
   function sleep(){stamp='';invalid=true;air.sleep();tiles.clear();tiles.ground.reset();city.sleep();previous='';}
   function destroy(){
     active=false;

@@ -34,7 +34,30 @@ function surface(p) {
 // surface with the model's material maps. No photographic LOD or tile upload.
 export function terrain(scene,p,renderer,phone,invalidate) {
   const ground=landscape(p,phone,invalidate);
-  let mesh;
+  let mesh,indices,windowBounds;
+  // Retain the shared positions and normals. Pack only the visible rectangle
+  // into one draw, reusing the range until the camera leaves its guard band.
+  function clip(geo) {
+    const {x0,x1,z0,z1}=p.box(2);
+    const l=Math.max(0,Math.floor(x0/cellX)-1),r=Math.min(cols,Math.ceil(x1/cellX)+1);
+    const t=Math.max(0,Math.floor(z0/cellZ)-1),b=Math.min(rows,Math.ceil(z1/cellZ)+1);
+    if(l>=r||t>=b){geo.setDrawRange(0,0);windowBounds=null;return;}
+    const old=windowBounds;
+    if(old&&l>=old.l&&r<=old.r&&t>=old.t&&b<=old.b&&
+      old.r-old.l<=(r-l)*2+8&&old.b-old.t<=(b-t)*2+8)return;
+    const left=Math.max(0,l-3),right=Math.min(cols,r+3);
+    const top=Math.max(0,t-3),bottom=Math.min(rows,b+3);
+    windowBounds={l:left,r:right,t:top,b:bottom};
+    let count=0;
+    for(let row=top;row<bottom;row++){
+      geo.index.array.set(indices.subarray((row*cols+left)*6,(row*cols+right)*6),count);
+      count+=(right-left)*6;
+    }
+    geo.index.clearUpdateRanges();
+    geo.index.addUpdateRange(0,count);
+    geo.index.needsUpdate=true;
+    geo.setDrawRange(0,count);
+  }
   function show(layers,season) {
     let changed=ground.consume();
     if(!mesh){
@@ -42,21 +65,20 @@ export function terrain(scene,p,renderer,phone,invalidate) {
       const material=new T.MeshLambertMaterial();
       ground.bind(material);
       mesh=new T.Mesh(surface(p),material);
+      const index=mesh.geometry.index;
+      indices=index.array.slice();
+      index.setUsage(T.DynamicDrawUsage);
       mesh.receiveShadow=true;
       scene.add(mesh);
       changed=true;
     }
-    // Render only visible rows, retaining shared border normals and
-    // a single draw call during phone pans and changes in azimuth.
-    const {z0,z1}=p.box(2);
-    const lo=Math.max(0,Math.floor(z0/cellZ)-1),hi=Math.min(rows,Math.ceil(z1/cellZ)+1);
-    mesh.geometry.setDrawRange(lo*cols*6,Math.max(0,hi-lo)*cols*6);
+    clip(mesh.geometry);
     mesh.material.color.set(season==='winter'?0xe1e7ee:season==='autumn'?0xffe6ca:0xffffff);
     return changed;
   }
   function clear(){
     if(!mesh)return;
-    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();mesh=null;
+    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();mesh=null;indices=null;windowBounds=null;
   }
   return {show,clear,ground,count:()=>mesh?1:0,loading:()=>false};
 }

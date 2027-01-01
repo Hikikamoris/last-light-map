@@ -66,7 +66,7 @@ export function landscape(p,phone,invalidate) {
     fade.set(1-clamp((p.zoom-2.28)/.24,0,1),1-clamp((p.zoom-3.5)/.42,0,1));
     box.w=strength;
     if(!strength)return;
-    const radius=UNIT*Math.hypot(p.w,p.h/p.ct)/p.scale*.7+140;
+    const radius=UNIT*Math.hypot(p.fullW,p.fullH/p.ct)/p.scale*.7+140;
     const extent=2**Math.ceil(Math.log2(Math.max(512,radius*2)));
     const hop=extent/8;
     const x=Math.round(p.x*UNIT/hop)*hop-extent*.5;

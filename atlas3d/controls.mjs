@@ -1,4 +1,4 @@
-import {clamp,HEIGHT} from './projection.mjs';
+import {clamp,HEIGHT,Projection} from './projection.mjs';
 
 export function input(map,p,api) {
   const host=map.getContainer(),editor=host.id==='emap';
@@ -12,36 +12,60 @@ export function input(map,p,api) {
     const b=host.getBoundingClientRect();
     return [(e.clientX-b.left)*host.clientWidth/b.width,(e.clientY-b.top)*host.clientHeight/b.height];
   }
+  // Solve the pinch anchor in the NEW camera basis. Reusing the previous
+  // azimuth here would make the point between the fingers orbit the centre.
+  const next=new Projection(p.ground);
   function metrics() {
     const [[ax,ay],[bx,by]=[ax,ay]]=[...pointers.values()];
-    return [(ax+bx)/2,(ay+by)/2,Math.max(1,Math.hypot(ax-bx,ay-by))];
+    return [(ax+bx)/2,(ay+by)/2,Math.max(1,Math.hypot(ax-bx,ay-by)),Math.atan2(by-ay,bx-ax)];
   }
-  function origin() {
-    const [u,v,span]=metrics();
+  function origin(orbit=false) {
+    const [u,v,span,angle]=metrics();
     const [x,z]=p.unproject(u,v);
-    drag={u,v,span,x,z,zoom:p.zoom};
+    drag={u,v,span,x,z,zoom:p.zoom,yaw:p.yaw,angle:span>10?angle:null,twist:0,orbit};
+  }
+  function capture(id) {
+    if(!host.hasPointerCapture(id)) {
+      try {host.setPointerCapture(id);} catch {/* Synthetic accessibility pointer. */}
+    }
   }
   function down(e) {
-    if(!visible()||e.target.closest(ignore)||e.button!==0||pointers.size>=2||e.shiftKey||e.ctrlKey)return;
+    const orbit=e.button===1&&e.pointerType==='mouse';
+    if(!visible()||e.target.closest(ignore)||(!orbit&&e.button!==0)||pointers.size>=2||e.shiftKey||e.ctrlKey)return;
+    if(pointers.size&&(orbit||drag.orbit||e.pointerType!=='touch'))return;
     if(!pointers.size){blockClick=false;api.cancelMotion();}
+    if(orbit){
+      e.preventDefault(); // suppress native middle-button auto-scroll
+      capture(e.pointerId);
+    }
     pointers.set(e.pointerId,point(e));
-    if(pointers.size===2)blockClick=true;
-    origin();
+    if(pointers.size===2||orbit)blockClick=true;
+    origin(orbit);
   }
   function move(e) {
     if(!drag||!pointers.has(e.pointerId))return;
     pointers.set(e.pointerId,point(e));
-    const [u,v,span]=metrics();
+    const [u,v,span,angle]=metrics();
     if(!blockClick && Math.hypot(drag.u-u,drag.v-v)<4)return;
     blockClick=true;
-    if(!host.hasPointerCapture(e.pointerId)) {
-      try {host.setPointerCapture(e.pointerId);} catch {/* Synthetic accessibility pointer. */}
-    }
+    capture(e.pointerId);
     host.classList.add('dei-drag');
+    if(drag.orbit){
+      api.set({yaw:drag.yaw+(u-drag.u)*.35});
+      return;
+    }
+    if(pointers.size===2){
+      // Accumulate the shortest arc, including crossings of +/-180 degrees.
+      // Ignore unstable angles when the two contacts almost coincide.
+      const delta=angle-drag.angle;
+      if(span>10&&drag.angle!=null)drag.twist+=Math.atan2(Math.sin(delta),Math.cos(delta));
+      drag.angle=span>10?angle:null;
+    }
+    const yaw=drag.yaw+(Math.abs(drag.twist)>.025?drag.twist*180/Math.PI:0);
     const zoom=clamp(drag.zoom+Math.log2(span/drag.span),map.getMinZoom(),map.getMaxZoom());
-    const k=2**(p.zoom-zoom);
-    const [x,z]=p.offset(drag.x,drag.z,(p.w/2-u)*k,(p.h/2-v)*k);
-    api.set({zoom,x,z});
+    const basis=next.set(drag.x,drag.z,zoom,yaw,p.tilt,p.w,p.h);
+    const [x,z]=basis.offset(drag.x,drag.z,p.w/2-u,p.h/2-v);
+    api.set({zoom,yaw,x,z});
   }
   function up(e) {
     if(!pointers.delete(e.pointerId))return;
@@ -94,6 +118,7 @@ export function input(map,p,api) {
     }
   }
   function cancel() {
+    for(const id of pointers.keys())if(host.hasPointerCapture(id))host.releasePointerCapture(id);
     drag=null;pointers.clear();keys.clear();blockClick=false;
     host.classList.remove('dei-drag');
   }
@@ -120,7 +145,10 @@ export function input(map,p,api) {
   }
   map.on('popupopen',onPopup);map.on('popupclose',detachButton);
   if(map._popup)onPopup({popup:map._popup});
-  on(host,'pointerdown',down);on(window,'pointermove',move,true);
+  on(host,'pointerdown',down,true);
+  on(host,'lostpointercapture',e=>{if(e.target===host)up(e);});
+  on(host,'auxclick',e=>{if(e.button===1&&!e.target.closest(ignore))e.preventDefault();});
+  on(window,'pointermove',move,true);
   on(window,'pointerup',up,true);on(window,'pointercancel',up,true);
   on(window,'click',click,true);on(host,'contextmenu',context,true);
   on(host,'wheel',wheel,true);on(window,'keydown',key,true);

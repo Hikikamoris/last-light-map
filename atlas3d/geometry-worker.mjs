@@ -38,6 +38,7 @@ self.onmessage=({data})=>{
     }
     const index=geo.index.array;
     transfer.push(index.buffer);
-    self.postMessage({id,level,index,attrs,spans,count:buildings.length},transfer);
+    const {center,radius}=geo.boundingSphere;
+    self.postMessage({id,level,index,attrs,spans,sphere:[...center,radius],count:buildings.length},transfer);
   }catch(error){self.postMessage({id,level,error:error.message});}
 };

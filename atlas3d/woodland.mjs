@@ -111,9 +111,27 @@ export function woodland(scene,p,phone) {
     mesh.visible=true;mesh.count=n;
     return mesh;
   }
-  const tmp=new T.Object3D();
+  const tmp=new T.Object3D(),color=new T.Color();
+  // Only visited cells own cached altitudes and species. Releasing the
+  // public block also releases its cache. A frame tag replaces two large
+  // membership sets per species on every turn.
+  const groves=new WeakMap(),sets=[[],[],[],[]];
+  let frame=0;
+  function grove(cell){
+    let entries=groves.get(cell);
+    if(!entries){
+      entries=cell.trees.map(([x,z,height])=>{
+        const variety=random(x*19037+z*81)();
+        const type=height<10?3:variety<.4?0:variety<.82?1:2;
+        return {x,z,height,type,y:p.ground.height(x/UNIT,z/UNIT)*UNIT,seen:0,used:0};
+      });
+      groves.set(cell,entries);
+    }
+    return entries;
+  }
   function clear(){
     signature='';number=0;
+    for(const entries of sets)entries.length=0;
     for(const g of groups.values()) {g.removeFromParent();g.dispose();}
     groups.clear();
   }
@@ -133,18 +151,21 @@ export function woodland(scene,p,phone) {
       material=new T.MeshLambertMaterial({map:texture,alphaTest:.49,vertexColors:true,
         side:T.DoubleSide,alphaToCoverage:true});
     }
-    const sets=[[],[],[],[]];
+    frame++;
+    for(const entries of sets)entries.length=0;
+    const cx=p.x*UNIT,cz=p.z*UNIT,cy=p.level*UNIT;
     const pr=p.scale/UNIT;
     const su=(p.s*sunVector[2]-p.c*sunVector[0])/sunVector[1];
     const sv=-(p.s*sunVector[0]+p.c*sunVector[2])*p.ct/sunVector[1];
-    for(const c of live)for(const tree of c.trees){
-      const [u,v]=p.project(tree[0]/UNIT,tree[1]/UNIT);
-      const h=tree[2]*1.18*pr,buffer=1.46*p.scale+h*.63;
-      if(u < -buffer-Math.max(0,su*h) || u>p.w+buffer-Math.min(0,su*h) ||
-        v < -buffer-Math.max(0,sv*h) || v>p.h+buffer+Math.max(p.st,-sv)*h)continue;
-      const variety=random(tree[0]*19037+tree[1]*81)();
-      const type=tree[2]<10?3:variety<.4?0:variety<.82?1:2;
-      sets[type].push(tree);
+    for(const c of live)for(const tree of grove(c)){
+      const dx=tree.x-cx,dz=tree.z-cz;
+      const u=p.w*.5+(p.c*dx-p.s*dz)*pr;
+      const h=tree.height*1.18*pr,buffer=1.46*p.scale+h*.63;
+      if(u < -buffer-Math.max(0,su*h) || u>p.w+buffer-Math.min(0,su*h))continue;
+      const v=p.h*.5+((p.s*dx+p.c*dz)*p.ct-(tree.y-cy)*p.st)*pr;
+      if(v < -buffer-Math.max(0,sv*h) || v>p.h+buffer+Math.max(p.st,-sv)*h)continue;
+      tree.seen=frame;
+      sets[tree.type].push(tree);
     }
     for(let k=0;k<4;k++){
       const entries=sets[k];
@@ -162,26 +183,27 @@ export function woodland(scene,p,phone) {
       number+=count;
       // Preserve slots of unchanged trees. A horizontal drag across two
       // adjacent cells should only stream the narrow strip that just entered.
-      const keep=new Set(entries),used=new Set();
       const recolor=mesh.userData.season!==season;
       mesh.userData.season=season;
       let modified=slots.length!==count||recolor;
       slots.length=count;
-      for(let i=0;i<count;i++)if(keep.has(slots[i]))used.add(slots[i]);
-      const fill=entries.filter(tree=>!used.has(tree));
+      for(const tree of slots)if(tree?.seen===frame)tree.used=frame;
       let low=count,high=-1,head=0;
       for(let i=0;i<count;i++) {
-        const original=slots[i],maintain=used.has(original);
-        if(maintain&&!recolor)continue;
-        if(!maintain)slots[i]=fill[head++];
-        const [x,z,height]=slots[i];
+        if(slots[i]?.seen===frame){
+          if(!recolor)continue;
+        }else{
+          while(entries[head].used===frame)head++;
+          slots[i]=entries[head++];
+        }
+        const {x,y,z,height}=slots[i];
         const rng=random(x*3729+z*263);
-        tmp.position.set(x,p.ground.height(x/UNIT,z/UNIT)*UNIT,z);
+        tmp.position.set(x,y,z);
         tmp.rotation.y=rng()*Math.PI*2;
         const width=height*(.46+rng()*.38);
         tmp.scale.set(width,height*(.68+rng()*.39),width*(.72+.43*rng()));
         tmp.updateMatrix();mesh.setMatrixAt(i,tmp.matrix);
-        const color=new T.Color().setRGB(.83+.38*rng(),.79+.31*rng(),.68+.46*rng());
+        color.setRGB(.83+.38*rng(),.79+.31*rng(),.68+.46*rng());
         if(season==='autumn'&&k!==2)color.multiply(new T.Color().setRGB(1.52,.62,.44));
         if(season==='winter')color.multiply(new T.Color().setRGB(.72,.72,1.15));
         mesh.setColorAt(i,color);
