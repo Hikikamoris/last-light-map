@@ -4,7 +4,7 @@
   if (!window.L?.Map?.addInitHook) return;
   const only=!(location.hostname==='127.0.0.1'&&window.__atlasCompare===true);
   const views=new WeakMap();
-  const moduleUrl=new URL('./view.mjs?v=join2',document.currentScript.src);
+  const moduleUrl=new URL('./view.mjs?v=cut3',document.currentScript.src);
   const icons={
     cube:'<path d="M12 2 2 7v10l10 5 10-5V7z M2 7l10 5 10-5 M12 12v10 M7 4.5l10 5"/>',
     north:'<path d="m12 2 7 19-7-5-7 5z" fill="#e2bb66" stroke="none"/><path d="M12 2v14l-7 5z" fill="#a88243" stroke="none"/>',

@@ -17,7 +17,8 @@ export function waterways(mask){
     const dock=x>=3600&&x<4348&&z>=2540&&z<=3412;
     // Remove the old dead end and pier shadows up to the natural beach.
     const cut=x>=5119&&x<5480&&Math.abs(z-3894-(x-5119)*.41)<72;
-    wet[j*w+i]=dock||cut?0:mask.data[Math.floor(z/5720*height)*width+Math.floor(x/10240*width)];
+    const rock=Math.hypot((x-10240)/420,(z-2440)/293)<1.27;
+    wet[j*w+i]=rock||dock||cut?0:mask.data[Math.floor(z/5720*height)*width+Math.floor(x/10240*width)];
   }
   for(const p of canal)for(let y=0;y<h;y++){
     const z=y*4+2,xs=[];

@@ -1,22 +1,25 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import {sectors,elevation} from './survey.mjs?v=join2';
+import {sectors,elevation} from './survey.mjs?v=cut3';
 import {woodland} from './woodland.mjs';
 import {Batch} from './batch.mjs';
 import {building} from './building.mjs';
 
 import {kit} from './finish.mjs';
-import {street} from './streets.mjs';
+import {street,prop} from './streets.mjs?v=cut3';
 
 // Cut the first cross-section on the sheet edge and miter subsequent bends.
 // Use the atlas pavement palette and UV phase even on diagonal hand-offs.
-export function approach(batch,{points,width,dirt},level){
+export function approach(batch,{points,width,dirt,bridge},level){
   const angles=points.slice(1).map(([x,z],i)=>Math.atan2(z-points[i][1],x-points[i][0]));
   let phase=0;
   for(let i=0;i<angles.length;i++){
     const [x,z]=points[i],[u,v]=points[i+1],angle=angles[i];
     const c=Math.cos(angle),s=Math.sin(angle),length=Math.hypot(u-x,v-z);
-    const start=i?Math.tan((angles[i]-angles[i-1])/2):x===0||x===10240?s/c:-c/s;
-    const end=i===angles.length-1?0:Math.tan((angles[i]-angles[i+1])/2);
+    if(i===bridge){phase+=length;continue;}
+    const cut=(a,b)=>a%1280===0&&Math.abs(c)>.25?s/c:b%1144===0&&Math.abs(s)>.25?-c/s:0;
+    const miter=delta=>Math.min(2,Math.max(-2,Math.tan(delta/2)));
+    const start=i?miter(angle-angles[i-1]):cut(x,z);
+    const end=i===angles.length-1?cut(u,v):miter(angle-angles[i+1]);
     const half=width*.51;
     if(level>0&&!dirt){
       function band(a,b,dy,id,color,scale){
@@ -45,7 +48,7 @@ export function localGround(map,base){
   ground.height=(x,z)=>{
     if(x>=0&&z>=0&&x<=1280&&z<=715)return base.height(x,z);
     const tile=live.get('r'+Math.floor(z/143)+'c'+Math.floor(x/160));
-    return tile?elevation(tile,x*8,z*8)/8:0;
+    return tile?elevation(tile,x*8,z*8)/8:base.height(x,z);
   };
   return ground;
 }
@@ -109,7 +112,7 @@ export function perimeter(map,scene,p,phone,land,city){
         }
         for(const c of t.cells)if(c.x<=bounds.x1+6&&c.z<=bounds.z1+6&&c.x+26>=bounds.x0&&c.z+24>=bounds.z0)cells.push(c);
       }
-      if(!t.buildings.length&&!t.roads.length)continue;
+      if(!t.buildings.length&&!t.roads.length&&!t.details.length)continue;
       const level=p.zoom<2.35?-1:p.zoom<3.28?0:p.zoom<4.65?1:2;
       const visible=level<0?[]:t.buildings.filter(([x,z,w,d])=>{
         const r=Math.max(w,d)/16+4;
@@ -120,9 +123,10 @@ export function perimeter(map,scene,p,phone,land,city){
       if(part.lod===lod)continue;
       part.lod=lod;changed=true;
       if(part.models){part.models.removeFromParent();part.models.geometry.dispose();part.models=null;}
-      if(visible.length||level>=0&&t.roads.length){
+      if(visible.length||level>=0&&(t.roads.length||t.details.length)){
         const batch=new Batch(p.ground);
         for(const road of t.roads)approach(batch,road,level);
+        for(const row of t.details)prop(batch,row,level);
         for(const row of visible)building(batch,row,level);
         part.models=batch.build(city.surface());
         if(part.models)scene.add(part.models);

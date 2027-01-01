@@ -112,7 +112,10 @@ export function finishSurvey(t){
   }
   t.trees=t.trees.filter(([a,b])=>mask[4*(Math.floor((b-z)/step)*w+Math.floor((a-x)/step))+3]);
   for(const [a,b,r] of t.trees)paint(a,b,r*.43,r*.43,0,173+r*3);
-  for(const [a,b,r,d] of buildings)paint(a,b,r/2,d/2,2,255);
+  for(const [a,b,r,d,,,,angle=0] of buildings)paint(a,b,r/2,d/2,2,255,angle*Math.PI/180);
+  for(const [kind,a,b,len,angle,width] of t.details||[]){
+    if(kind==='rail'||kind==='beam')paint(a,b,len/2+.5,width/2,1,kind==='beam'?255:135,angle);
+  }
   const radius=Math.round(20/step);
   for(let pass=0;pass<2;pass++)average(mask,w,h,0,radius,v=>v);
   // Drop isolated highlights before overwriting the source channels.

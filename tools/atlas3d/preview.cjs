@@ -29,7 +29,7 @@ function start(port = 0) {
     if (name === 'demo-space.js') return send(200,types['.js'],fs.readFileSync(path.join(__dirname,'space.js')));
     if (name === 'demo-fixture.js') return send(200,types['.js'],fs.readFileSync(path.join(__dirname,'fixture.js')));
     // Pure test signal, converted to a checkerboard by the isolated fixture. Never read assets/recon.
-    if (/^assets\/recon\/v14\/r-1c2(?:\.(?:small|[0-3]))?\.bin$/.test(name)) {
+    if (/^assets\/recon\/(?:v14|atlas1)\/r-1c2(?:\.(?:small|[0-3]))?\.bin$/.test(name)) {
       return send(200,'application/octet-stream','DEI-OFFLINE-SAMPLE');
     }
     const local = /^(?!(?:firebase|recon)-)[a-z0-9-]+\.(?:js|css)$/.test(name) ||

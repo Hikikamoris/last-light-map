@@ -79,12 +79,16 @@ export function connect(network,tracks,blocks,wet,add){
     for(const [i,j] of [[1,3],[line.length-2,line.length-4]]){
       const x=line[i],z=line[i+1],dx=x-line[j],dz=z-line[j+1];
       if(edge(x,z))continue;
-      const limit=foot?23:Math.min(44,w*3.5);
+      // Search across sheet seams as well as within a single surveyed run.
+      // Keep genuine service stops beside buildings, avoid parallel roads.
+      const stop=houses.some(h=>Math.hypot(h.x-x,h.z-z)<Math.max(h.w,h.d)/2+28);
+      const limit=stop?(foot?23:Math.min(44,w*3.5)):(foot?112:149);
       const near=options(x,z,line,limit).filter(t=>foot||t.e.w>=5);
       if(near.some(t=>t.d<.4))continue;
       for(const {a,b,d,e}of near){
         const forward=((a-x)*dx+(b-z)*dz)/(d*Math.hypot(dx,dz));
-        if(forward<-.16||d>8&&forward<.54)continue;
+        if(forward<-.16||d>8&&forward<.54||d>40&&forward<.74)continue;
+        if(d>35&&Math.abs((e.dx*dx+e.dz*dz)/(e.len*Math.hypot(dx,dz)))>.86&&forward<.91)continue;
         if(link(Math.min(w,e.w),x,z,a,b,line.dirt))break;
       }
     }

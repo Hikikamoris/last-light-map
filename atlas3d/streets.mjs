@@ -4,7 +4,7 @@ import {kit,random} from './finish.mjs';
 import {crossing,buffer} from './crossings.mjs';
 import {vehicle} from './vehicles.mjs';
 import {aftermath} from './aftermath.mjs';
-import {machine} from './mine.mjs';
+import {machine} from './mine.mjs?v=cut3';
 import {landmark} from './landmarks.mjs';
 import {farm} from './rural.mjs';
 import {equipment} from './transport.mjs';

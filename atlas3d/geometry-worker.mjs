@@ -2,9 +2,9 @@
 import {span} from './ranges.mjs';
 import {Batch} from './batch.mjs';
 import {swatches} from './finish.mjs';
-import {Ground} from './projection.mjs';
+import {Ground} from './projection.mjs?v=cut3';
 import {building} from './building.mjs';
-import {prop,street} from './streets.mjs';
+import {prop,street} from './streets.mjs?v=cut3';
 
 const ground=Object.create(Ground.prototype);
 self.onmessage=({data})=>{

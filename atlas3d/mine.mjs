@@ -1,4 +1,4 @@
-import {kit} from './finish.mjs';
+import {kit,random} from './finish.mjs';
 import {rad} from './projection.mjs';
 
 const yellow=0xc38c3e, steel=0x938776, rubber=0x302c28,iron=0x56493a,windowTint=0x3e4646;
@@ -49,8 +49,35 @@ function excavator(b,level) {
   b.box(59,.35,0,6.32,.82,12,steel);
   for(let z=-5;z<=5;z+=2)b.box(55,.34,z,3.4,.74,.96,iron);
 }
+// Broken rock at the bucket, fixed to the sampled bench rather than
+// the machine pivot. The large heaps survive the low-detail pass.
+function spoil(b,x,z,a,level){
+  const rand=random((x*313+z*79)|0);
+  const c=Math.cos(rad(a)),s=Math.sin(rad(a));
+  for(let i=0;i<(level?65:9);i++){
+    const u=69+rand()*22,v=(rand()-.5)*53;
+    const px=x+u*c-v*s,pz=z+u*s+v*c;
+    const r=i<9?7+rand()*8:1+rand()*4,h=r*(.45+rand()*.45);
+    const color=[0x554b41,0x483e37,0x665c50,0x3c3937,0x766858][Math.floor(rand()*5)];
+    b.place(px,pz,rand()*6.28);
+    const ring=[];
+    for(let k=0;k<6;k++){
+      const angle=Math.PI*k/3;
+      const X=Math.cos(angle)*r*(.8+rand()*.35),Z=Math.sin(angle)*r*(.8+rand()*.35);
+      ring.push([[X,-r*.42,Z],[X*.32,h*(.65+rand()*.35),Z*.32]]);
+    }
+    for(let k=0;k<6;k++){
+      const [m,n]=ring[k],[p,q]=ring[(k+1)%6];
+      b.quad(p,m,n,q,kit.coal,color,1,1,.48);
+      b.quad(q,n,[0,h,0],[0,h,0],kit.ground,color);
+    }
+  }
+}
 export function machine(b,[kind,x,z,w,d,a],level) {
   b.place(x,z,rad(a));
   if(kind==='haul')haul(b,w,d,level);
-  else excavator(b,level);
+  else {
+    excavator(b,level);
+    spoil(b,x,z,a,level);
+  }
 }

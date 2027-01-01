@@ -1,3 +1,4 @@
+import {quarry} from './benches.mjs';
 // LatLng and saved DEI positions stay in Leaflet's original Simple CRS.
 // X east, Z south, height up. Eight model units per map unit (the detail atlas).
 export const WIDTH = 1280, HEIGHT = 715, UNIT = 8;
@@ -48,14 +49,6 @@ export class Ground {
         if(distance<130)this.samples[j*stride+i]*=smooth((distance-64)/66);
       }
     }
-    // Three exposed benches visible on r2c7. The amount of relief is a
-    // visual approximation and tapers back to zero at the access boundary.
-    for(let j=60;j<78;j++)for(let i=244;i<cols;i++) {
-      const k=j*stride+i, x=i*cellX, z=j*cellZ;
-      const r=Math.hypot((x-1282)*.79,z-319);
-      const dip=(smooth((29-r)/5)+smooth((21-r)/4)+smooth((13-r)/4))*.84;
-      this.samples[k]=Math.max(0,this.samples[k]-dip*smooth((WIDTH-x)/9));
-    }
     // Enforce an invertible slope at the steepest allowed camera angle.
     for(let pass=0;pass<6;pass++) {
       for(let k=1; k<this.samples.length-1; k++){
@@ -64,10 +57,23 @@ export class Ground {
           this.samples[k-stride],this.samples[k+stride]));
       }
     }
+    for(let j=60;j<=78;j++)for(let i=244;i<=cols;i++){
+      const k=j*stride+i;
+      this.samples[k]=quarry(i*40,j*35.75,this.samples[k]*UNIT)/UNIT;
+    }
   }
   height(x,z) {
-    if (x<=0 || x>=WIDTH || z<=0 || z>=HEIGHT) return 0;
-    const u=x/cellX, v=z/cellZ, i=Math.floor(u), j=Math.floor(v), s=cols+1;
+    if (x<=0 || z<=0 || z>=HEIGHT) return 0;
+    // Continue the public lip through the same triangular grid even when
+    // the neighbouring sector is unloaded (including in the mesh worker).
+    if(x>WIDTH){
+      if(x>WIDTH+65||z<268||z>353)return 0;
+      const i=Math.floor(x/cellX),j=Math.floor(z/cellZ),a=x/cellX-i,b=z/cellZ-j;
+      const q=(u,v)=>quarry(u*40,v*35.75,0)/UNIT;
+      return a+b<=1?q(i,j)*(1-a-b)+q(i+1,j)*a+q(i,j+1)*b:
+        q(i+1,j+1)*(a+b-1)+q(i+1,j)*(1-b)+q(i,j+1)*(1-a);
+    }
+    const u=x/cellX, v=z/cellZ, i=Math.min(cols-1,Math.floor(u)), j=Math.floor(v), s=cols+1;
     const a=u-i,b=v-j,k=j*s+i, h=this.samples;
     // Exact barycentric interpolation on the same triangles as the WebGL mesh.
     return a+b<=1 ? h[k]*(1-a-b)+h[k+1]*a+h[k+s]*b :
@@ -75,7 +81,7 @@ export class Ground {
   }
   static async publicAtlas() {
     const img = new Image();
-    img.src = new URL('./cover.png',import.meta.url).href;
+    img.src = new URL('./cover.png?v=cut3',import.meta.url).href;
     try {
       await img.decode();
       const c=document.createElement('canvas');
@@ -113,7 +119,7 @@ export class Projection {
     const baseX=x+u*this.c+v*this.s,baseZ=z-u*this.s+v*this.c;
     let a=baseX, b=baseZ;
     if(!this.st)return [a,b];
-    for(let i=0;i<28;i++) {
+    for(let i=0;i<60;i++) {
       const d=(this.ground.height(a,b)-h)*this.st/this.ct;
       const nx=baseX+d*this.s,nz=baseZ+d*this.c;
       if(Math.abs(nx-a)+Math.abs(nz-b)<1e-8)break;
@@ -124,9 +130,9 @@ export class Projection {
   unproject(px,py) { return this.offset(this.x,this.z,px-this.w/2,py-this.h/2); }
   box(pad=0) {
     const corners=[[-pad,-pad],[this.w+pad,-pad],[-pad,this.h+pad],[this.w+pad,this.h+pad]];
-    // Heights vary between 0 and 4.2 units, including between the four rays.
+    // Heights vary between -4.5 and 4.2 units, including between the four rays.
     let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
-    for(const [a,b] of corners) for(const level of [0,4.2]){
+    for(const [a,b] of corners) for(const level of [-4.5,4.2]){
       const u=(a-this.w/2)/this.scale, v=((b-this.h/2)/this.scale+(level-this.level)*this.st)/this.ct;
       const x=this.x+u*this.c+v*this.s, z=this.z-u*this.s+v*this.c;
       x0=Math.min(x,x0);x1=Math.max(x,x1);z0=Math.min(z,z0);z1=Math.max(z,z1);

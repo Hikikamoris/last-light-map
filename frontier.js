@@ -258,14 +258,14 @@
         else record.abort.abort();
       }, RECON_REQUEST_TIMEOUT);
       try {
-        const response = await fetch('./assets/recon/v14/'+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
+        const response = await fetch('./assets/recon/'+(window.LLAtlas3D?.only?'atlas1/':'v14/')+id+(fine?'':'.small')+'.bin',{signal:record.abort.signal});
         if (!response.ok) throw new Error('Не удалось загрузить участок карты.');
         const cipher=await response.arrayBuffer();
         if (!current()) return;
         const bytes=await LLRecon.decrypt(id,cipher);
         if (!current()) return;
         if(window.LLAtlas3D?.only){
-          const {decode,install}=await import('./atlas3d/survey.mjs?v=join2');
+          const {decode,install}=await import('./atlas3d/survey.mjs?v=cut3');
           if(!current())return;
           const terrain=await decode(bytes,sector,fine,current);
           if(!current()||!terrain)return;
@@ -328,7 +328,7 @@
     // Start visible requests first. Keep a small, bounded margin of authorised
     // terrain mounted during reversals. These are always under the zoom tiles.
     const visible = viewport.pad(.06), nearby = view.map.getZoom() < 0 ? visible : viewport.pad(.85);
-    const fine = view.map.getZoom()>=1.5;
+    const fine = window.LLAtlas3D?.only || view.map.getZoom()>=1.5;
     const fringe = [];
     for (const sector of sectors.values()) {
       if (!view.shown || !visibleSector(view,sector.id) || !nearby.intersects(sector.bounds)) {

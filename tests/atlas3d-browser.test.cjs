@@ -36,7 +36,7 @@ async function demo(t,{phone=false,path='?plain',noGL=false}={}) {
   const clean=()=>{
     assert.deepEqual(errors,[]);
     assert(!requests.some(r=>/firebase|firestore|recon-store|recon-access|recon-bootstrap/.test(r)));
-    assert(requests.filter(r=>r.includes('/recon/')).every(r=>r.startsWith('/assets/recon/v14/r-1c2.')));
+    assert(requests.filter(r=>r.includes('/recon/')).every(r=>r=== '/assets/recon/atlas1/r-1c2.bin'||r.startsWith('/assets/recon/v14/r-1c2.')));
   };
   return {page,requests,clean};
 }
@@ -516,7 +516,7 @@ test('3D / worker failure while editing preserves the local draft and allows re-
   await page.mouse.click(...await point(page,'emap',411,393));
   const snapshot=await page.evaluate(()=>{setT('sel');return snap();});
   assert.equal(await page.evaluate(()=>mapDraftDirty),true);
-  await page.route('**/atlas3d/geometry-worker.mjs',route=>route.abort('failed'),{times:1});
+  await page.route('**/atlas3d/geometry-worker.mjs*',route=>route.abort('failed'),{times:1});
   await mode(page,'emap');
   await page.locator('#emap .dei-tip').waitFor();
   assert.match(await page.locator('#emap .dei-tip').innerText(),/Открыта исходная карта/);

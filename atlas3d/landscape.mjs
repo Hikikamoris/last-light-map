@@ -35,12 +35,12 @@ function grit() {
 export function landscape(p,phone,invalidate) {
   let alive=true,changed=false;
   const coverage={value:0};
-  const cover=new T.TextureLoader().load(new URL('./cover.png?v=join2',import.meta.url).href,()=>{
+  const cover=new T.TextureLoader().load(new URL('./cover.png?v=cut3',import.meta.url).href,()=>{
     if(!alive){cover.dispose();return;}
     coverage.value=1;changed=true;invalidate();
   });
   cover.flipY=false;cover.generateMipmaps=false;cover.minFilter=T.LinearFilter;
-  const distant=new T.TextureLoader().load(new URL('./overview.png?v=join2',import.meta.url).href,()=>{
+  const distant=new T.TextureLoader().load(new URL('./overview.png?v=cut3',import.meta.url).href,()=>{
     if(!alive){distant.dispose();return;}
     changed=true;invalidate();
   });
@@ -222,6 +222,24 @@ export function landscape(p,phone,invalidate) {
             float ripple=texture2D(landGrit,worldXZ*vec2(.029,.24)).g;
             waterTone+=vec3(.014,.019,.019)*smoothstep(.52,.78,ripple)*(.4+wear.b);
             tone=mix(tone,waterTone,wet);
+            // The haul road crosses the survey edge. Shade the cut in world
+            // space so the faces and shelves meet at every level of detail.
+            vec2 pit=(worldXZ-vec2(10240.,2480.))/vec2(392.,231.);
+            if(max(abs(pit.x),abs(pit.y))<1.23){
+              float a=abs(pit.x+.084*sin(5.*pit.y)+.05*cos(9.*pit.y+2.*pit.x));
+              float b=abs(pit.y+.1*sin(4.*pit.x)+.06*cos(8.*pit.x+3.*pit.y)-.09*pit.x);
+              float r=max(max(a,b),max(.8*a+.57*b,.48*a+.86*b));
+              r+=.034*(wear.r-.5)+.043*(clumps.b-.5)+.009*(dirt.b-.5);
+              float ledge=fract((r-.04)/.24);
+              float face=smoothstep(.32,.44,ledge)*(1.-smoothstep(.88,1.,ledge));
+              float strata=.5+.24*sin(142.*r+5.*wear.g)+.35*(dirt.b-.5)+.22*mottle;
+              vec3 rock=mix(vec3(.051,.046,.041),vec3(.132,.12,.104),strata);
+              vec3 bench=mix(vec3(.193,.157,.118),rock,face);
+              bench*=.78+.32*smoothstep(.04,.31,ledge)+.23*pit.y;
+              bench=mix(vec3(.042,.039,.037),bench,smoothstep(.13,.25,r));
+              bench*=.71+.28*wear.b+.48*clumps.r+.49*mottle+1.14*fleck;
+              tone=mix(tone,bench,1.-smoothstep(.995,1.12,r+.04*(clumps.g-.5)));
+            }
             if(fade.y>0.){
               vec3 lod=texture2D(overview,worldXZ/vec2(10240.,5720.)).rgb;
               tone=mix(tone,vec3(.033,.043,.018)*(.92+mottle),lod.r*fade.y*(1.-wet));

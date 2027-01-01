@@ -28,7 +28,10 @@ test('DEI / saved ground points and dragging are invertible, including wet cells
       const [x,z]=p.unproject(u,v);
       const screen=p.project(x,z);
       error=Math.max(error,Math.hypot(u-screen[0],v-screen[1]));
-      if(x<0||x>=WIDTH||z<0||z>=HEIGHT)assert.equal(g.height(x,z),0);
+      if(x<0||x>=WIDTH||z<0||z>=HEIGHT){
+        if(x>=WIDTH&&x<=WIDTH+65&&z>=268&&z<=353)assert(g.height(x,z)<=0&&g.height(x,z)>=-4);
+        else assert.equal(g.height(x,z),0);
+      }
       assert(x<=box.x1&&x>=box.x0&&z<=box.z1&&z>=box.z0);
       if(j%9===1) {
         const [a,b]=p.offset(x,z,p.w/2-u,p.h/2-v);
@@ -154,8 +157,24 @@ test('DEI / close-range surfaces span the road network including bridges and til
     }
   }
 });
+test('DEI / authored survey matches the pit edge, rejects a misplaced sheet and has no legacy trace',async()=>{
+  const {decode,elevation}=await import('../atlas3d/survey.mjs?v=cut3');
+  const {Ground}=await import('../atlas3d/projection.mjs');
+  const meta={x:10240,z:2288,roads:[],buildings:[],trees:[],details:[]};
+  const source=Buffer.concat([Buffer.from('DEI3'),Buffer.alloc(320*286*2),Buffer.from(JSON.stringify(meta))]);
+  const tile=await decode(source,{west:1280,top:286},false,()=>true);
+  assert(!tile.mask.some((v,i)=>i%4===3&&v));
+  const g=new Ground(()=>false);
+  assert(g.height(1280,310)<-3);
+  for(let z=2288;z<=3432;z+=.75){
+    assert(Math.abs(elevation(tile,10240,z)-8*g.height(1280,z/8))<1e-5);
+  }
+  await assert.rejects(decode(source,{west:0,top:286},true,()=>true),/outside sector/);
+  assert.equal(await decode(source,{},false,()=>false),undefined);
+});
+
 test('DEI / all 30 recon grids meet the datum and never share grants across views',async()=>{
-  const {classify,install,sectors}=await import('../atlas3d/survey.mjs?v=join2');
+  const {classify,install,sectors}=await import('../atlas3d/survey.mjs?v=cut3');
   const {localGround}=await import('../atlas3d/perimeter.mjs');
   const pixels=new Uint8Array(160*143*4).fill(90);
   const a={fire(){}},b={fire(){}},ground=localGround(a,{height:()=>0});

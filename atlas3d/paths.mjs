@@ -7,11 +7,11 @@ export function section(ground,x,z,u,v) {
   const dx=u-x,dz=v-z,stops=[0,1];
   function cross(a,b,max) {
     if(Math.abs(b-a)<1e-10)return;
-    const start=Math.max(0,Math.floor(Math.min(a,b))+1);
-    const end=Math.min(max,Math.ceil(Math.max(a,b))-1);
+    const start=Math.max(-64,Math.floor(Math.min(a,b))+1);
+    const end=Math.min(max+64,Math.ceil(Math.max(a,b))-1);
     for(let i=start;i<=end;i++){
       const t=(i-a)/(b-a),cx=x+dx*t,cz=z+dz*t;
-      if(cx>=-1e-7&&cx<=WIDTH+1e-7&&cz>=-1e-7&&cz<=HEIGHT+1e-7)stops.push(t);
+      if(cx>=-160&&cx<=WIDTH+160&&cz>=-143&&cz<=HEIGHT+143)stops.push(t);
     }
   }
   cross(x/cellX,u/cellX,cols);

@@ -1,4 +1,5 @@
-import {water,connections,finishSurvey} from './continuity.mjs';
+import {quarry} from './benches.mjs';
+import {water,connections,finishSurvey} from './continuity.mjs?v=cut3';
 // Private survey data exists only for the lifetime of an authorised record,
 // scoped to a single Leaflet view. Never serialize or send it to the public worker.
 const active=new WeakMap();
@@ -17,6 +18,21 @@ export function install(map,id,data){
   };
 }
 export async function decode(bytes,sector,fine,current){
+  if(!current())return;
+  const raw=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
+  if(raw.length>=4&&new DataView(raw.buffer,raw.byteOffset,4).getUint32(0)===0x44454933){
+    const w=320,h=286,n=w*h;
+    const t=JSON.parse(new TextDecoder().decode(raw.subarray(4+2*n)));
+    if(t.x!==sector.west*8||t.z!==sector.top*8)throw Error('Survey outside sector');
+    const mask=new Uint8Array(n*4);
+    for(let k=0;k<n;k++){
+      mask[k*4]=raw[4+n+k];
+      mask[k*4+1]=raw[4+k];
+      mask[k*4+3]=255;
+    }
+    return shape({...t,w,h,mask});
+  }
+  // The offline demo supplies a synthetic WebP fixture.
   const blob=new Blob([bytes],{type:'image/webp'});
   let source,url;
   const w=fine?640:160,h=fine?572:143;
@@ -90,8 +106,11 @@ export function classify(rgba,w,h,x,z){
     if(buildings.some(([a,b,c,d])=>Math.abs(cx-a)<c/2+5&&Math.abs(cz-b)<d/2+5))continue;
     trees.push([cx,cz,Math.round((hi-lo>30?12:6)+rand()*9)]);
   }
-  // 32 x 32 terrain cells matching the public drape grid. The outer ring and all water are at datum,
-  // so adjacent sectors loaded independently always meet.
+  return shape({x,z,w,h,mask,trees,buildings,roads,details:[]});
+}
+function shape(t){
+  const {x,z,w,h,mask}=t;
+  // Match the triangular public grid and use the same levels on the pit rim.
   const heights=new Float32Array(33*33);
   for(let j=1;j<32;j++)for(let i=1;i<32;i++){
     const u=Math.floor(i*w/32),v=Math.floor(j*h/32);
@@ -104,12 +123,18 @@ export function classify(rgba,w,h,x,z){
     heights[j*33+i]=dry*Math.min(1,i/3,(32-i)/3,j/3,(32-j)/3)*
       (3.4+1.6*Math.sin(X*.016+Z*.013)+1.4*Math.cos(Z*.023-X*.009));
   }
-  return finishSurvey({x,z,w,h,mask,trees,buildings,heights,roads});
+  if(x===10240&&(z===1144||z===2288)){
+    for(let j=0;j<=32;j++)for(let i=0;i<13;i++){
+      const k=j*33+i;
+      heights[k]=quarry(x+i*40,z+j*35.75,heights[k]);
+    }
+  }
+  return finishSurvey({...t,heights});
 }
 export function elevation(tile,x,z){
   const u=(x-tile.x)/40,v=(z-tile.z)/35.75;
-  if(u<=0||v<=0||u>=32||v>=32)return 0;
-  const i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,k=j*33+i,H=tile.heights;
+  if(u<0||v<0||u>32||v>32)return 0;
+  const i=Math.min(31,Math.floor(u)),j=Math.min(31,Math.floor(v)),a=u-i,b=v-j,k=j*33+i,H=tile.heights;
   return a+b<=1?H[k]*(1-a-b)+H[k+1]*a+H[k+33]*b:
     H[k+34]*(a+b-1)+H[k+1]*(1-b)+H[k+33]*(1-a);
 }

@@ -220,6 +220,24 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
     }
     samples[(row*143+y)*1280+col*160+x]=Math.round(255*vegetation/16);
   }
+  // Fill the sampling gutter with a separate seed. Sampling the nearest
+  // interior tree patch keeps a continuous canopy without reshuffling it.
+  function gutter(x,z){
+    const u=Math.max(4,Math.min(info.width-5,x)),v=Math.max(4,Math.min(info.height-5,z));
+    let lo=255,hi=0,s=0;
+    for(let i=-4;i<=4;i+=2)for(let j=-4;j<=4;j+=2){
+      const o=((v+j)*info.width+u+i)*3,g=data[o+1];
+      lo=Math.min(lo,g);hi=Math.max(hi,g);s+=g-data[o+2];
+    }
+    if(s<212||hi-lo<21||lo>54||blocked(x,z,obstacles,clearances))return;
+    add('trees',x+ox,z+oz,[x+ox,z+oz,9+((x*13+z*11)%13)]);
+  }
+  for(let i=6;i<1279;i+=14){
+    gutter(i,2+i%4);gutter(i,1134+i%9);
+  }
+  for(let j=7;j<1140;j+=14){
+    gutter(2+j%4,j);gutter(1270+j%9,j);
+  }
   // A sparse canopy model, not an inventory of individual trees. Use green chroma,
   // local contrast and a dark neighbour to exclude asphalt, open fields and water.
   const step = buildings.length>40?10:14;
@@ -237,6 +255,13 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
     add('trees',x+ox,z+oz,[x+ox,z+oz,h]);
   }
 }
+// The remaining three inland spurs serve logging clearings. Leave the
+// shoreline paths at their waterfront destinations.
+features([
+  ['logs',589,2141,23,11,-22],['logs',583,2123,18,8,-22],
+  ['logs',6356,749,22,10,75],['logs',6334,750,13,9,75],
+  ['logs',7585,2033,26,10,69],['logs',7609,2028,17,9,69]
+],0,0);
 const mask=await sharp(fileURLToPath(new URL('../../assets/atmosphere/shoreline.png',import.meta.url)))
   .extractChannel('alpha').raw().toBuffer({resolveWithObject:true});
 const shore=waterways(mask),wet=shore.at;
@@ -245,8 +270,54 @@ joinQuays(blocks);
 for(const block of blocks.values()){
   block.trees=block.trees.filter(([x,z])=>{
     for(const dx of [-4,0,4])for(const dz of [-4,0,4])if(wet(x+dx,z+dz))return false;
+    if([[585,2132],[6345,750],[7598,2030]].some(([u,v])=>Math.hypot(x-u,z-v)<25))return false;
+    if(Math.hypot((x-10240)/392,(z-2480)/235)<1.08)return false;
     return true;
   });
+}
+// Close the surveyed woodland tracks, island bridge approach and village
+// streets before clipping pavement, assigning crossings or serving entrances.
+for(const line of [
+  [3.5,7680,311,7718,299,7787,215,7835,194],
+  [6,5345,3640,5404,3659,5480,3671,5550,3694,5634,3761],
+  [5.7,8536,2828,8538,2869,8552,2892,8575,2893,8592,2869],
+  [4,8263,2898,8270,2938,8275,2994,8299,3054],
+  [3.5,7183,1143,7181,1074,7208,1020,7337,932],
+  [7,1354,1143,1371,1118,1420,1108,1501,1143],
+  [6,1194,3116,1215,3130,1244,3130,1268,3112],
+  [4,1996,3811,2118,3782,2281,3758],
+  [4,1682,4881,1602,4955,1477,4998,1281,5101],
+  [4,2162,4972,2155,5022],
+  [4,4502,4087,4416,4029],
+  [4,1281,4079,1364,4015,1384,3867],
+  [4,5409,4972,5370,5099],
+  [4,3498,1426,3392,1420],
+  [4,7093,427,7134,362],
+  [4,1282,1606,1213,1708],
+  [4,2061,1733,1942,1817],
+  [4,5179,3432,5199,3360],
+  [4,6297,5349,6205,5646],
+  [4,2749,828,2745,661],
+  [4,2017,1440,2191,1591],
+  [4,2560,3896,2450,3704],
+  [3.5,7603,1145,7645,1208,7656,1355,7642,1568,7583,1789,7556,1914],
+  [4,1670,1003,1693,971],
+  [6,9260,1500,9241,1487,9208,1485,9161,1505],
+  [8,1279,2075,1251,2071,1218,2061],
+  [4,5541,1974,5447,1998],
+  [5,6399,2464,6365,2452,6347,2464],
+  [4,6489,2440,6539,2401,6614,2388,6657,2405],
+  [3.5,6794,2676,6812,2706,6809,2733,6793,2756],
+  [4,1729,3122,1819,3086],
+  [3.5,8496,4063,8447,3986,8440,3908,8516,3771,8610,3700],
+  [4,8945,5179,8933,5210,8894,5230,8858,5227],
+  [3.5,9337,4688,9258,4657,9116,4670,9051,4726],
+  [4,2279,5073,2306,5096,2316,5158,2311,5240],
+  [4,1184,5463,1233,5425,1294,5287,1281,5101],
+  [4,9401,3068,9430,3136,9530,3200,9662,3224,9722,3336]
+]){
+  line.dirt=line[0]<=4?1:0;
+  network.push(line);
 }
 const crossings=connect(network,tracks,blocks,wet,add);
 // Preserve tees when rounding bends and use the exact same axes for
