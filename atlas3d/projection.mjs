@@ -87,7 +87,7 @@ export class Ground {
   }
   static async publicAtlas() {
     const img = new Image();
-    img.src = new URL('./cover.png?v=air1',import.meta.url).href;
+    img.src = new URL('./cover.png?v=flow1',import.meta.url).href;
     try {
       await img.decode();
       const c=document.createElement('canvas');

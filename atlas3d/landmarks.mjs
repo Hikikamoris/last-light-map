@@ -115,13 +115,18 @@ function switchyard(b,w,d,level) {
 function dam(b,w,d,level) {
   const edge=w*.5,deck=8.3,span=d-2;
   b.box(0,-1.7,1.3,w+5,deck+1.6,span,0x806f5d,kit.slab,kit.stone);
-  b.box(0,deck-.1,1.3,w,.27,span,0x77736a,kit.slab,kit.road,0x656362);
+  b.box(0,deck-.1,1.3,w,.27,span,0x77736a,kit.slab,kit.road,0x777574);
   for(let i=0;i<4;i++) {
     const z=-32+26.2*i;
-    b.box(edge+17,-1.2,z,38.5,10,6.6,0x978571,kit.worn,kit.slab,0xc0ad95);
+    b.box(edge+17.9,-1.2,z,36.7,10,6.6,0x978571,kit.worn,kit.slab,0xc0ad95);
     b.box(edge+17,-.65,z,41,2.4,8.7,pipe,kit.slab);
     if(i>0) {
-      b.box(edge+6,-1.3,z-13,11.38,4,21.6,0x605649,kit.siding,kit.worn);
+      // Open water extends all the way to the gate, between the concrete piers.
+      b.floor(edge+6.1,3.8,z-13.1,11.1,19.65,kit.paint,0x223739);
+      if(level)for(let k=0;k<15;k++){
+        const a=z-22+(k*7.37)%18;
+        b.floor(edge+1.6+(k*3.48)%9,3.83,a,.075,1+k%3,kit.paint,k%2?0x354849:0x2a4143);
+      }
       b.box(edge+12,0,z-13,1.2,5.7,20.9,0x624935,kit.steel);
       if(level)for(let s=0;s<4;s++)b.box(edge+12.6,.7+s*1.3,z-13,.43,.33,21.4,steel);
     }
@@ -148,18 +153,30 @@ function dam(b,w,d,level) {
     }
   }
   for(let j=0;j<9;j++)b.box(0,deck+.17,-50+j*12,.18,.04,5,ivory);
-  // Taper the approach down to the road. It reaches the original fork.
-  const exit=radialExit(b,86);
-  for(const s of [-1,1]) {
-    b.quad([s*(edge+1),-.14,57.3],[s*(edge+1),-.14,86],
-      [s*(edge+1),exit,86],[s*(edge+1),deck+.1,57.3],kit.slab,0x837467);
-    b.beam([s*edge,deck+1,57.3],[s*edge,exit+.5,86],.55,zinc);
-  }
-  b.quad([-edge,deck+.17,57.3],[edge,deck+.17,57.3],[edge,exit,86],[-edge,exit,86],kit.road,0x77736a);
+  damApproach(b,1,1966,146,10);
 }
-function radialExit(b,z) {
-  const [x,,a]=b.local(0,0,z);
-  return b.height(x,a)-b.y+.18;
+
+// Both meshes share this exact deck cross-section. The far ramp is built
+// only by the authorised sector, with its own terrain samples and road width.
+export function damApproach(b,side,x,z,width){
+  b.place(1945.6,57,-13*Math.PI/180);
+  const start=side<0?-54.7:57.3;
+  const lateral=(x-b.x)*b.cos+(z-b.z)*b.sin;
+  const end=(z-b.z)*b.cos-(x-b.x)*b.sin;
+  function pt(t,s,dy=0){
+    const u=lateral*t+s*(8.5+(width*.51-8.5)*t),v=start+(end-start)*t;
+    const [a,,c]=b.local(lateral+s*width*.51,0,end);
+    return [u,8.47*(1-t)+(b.height(a,c)-b.y+.19)*t+dy,v];
+  }
+  b.quad(pt(0,-1),pt(0,1),pt(1,1),pt(1,-1),kit.road,0x777574,2,4);
+  for(const s of [-1,1]){
+    const outer=(t,h)=>{const a=pt(t,s,h);a[0]+=s*(2.25+.5*t);return a};
+    b.quad(pt(0,s,.07),outer(0,.07),outer(1,.07),pt(1,s,.07),kit.slab,0xaba194,1,5);
+    b.quad(outer(0,.07),outer(1,.07),outer(1,-2),outer(0,-10),kit.slab,0x827463);
+    for(let i=0;i<7;i++)b.beam(outer(i/7,0),outer(i/7,1.56),.21,pipe);
+    for(const h of [.9,1.56])b.beam(outer(0,h),outer(6/7,h),.2,steel);
+  }
+  for(let t=.11;t<.9;t+=.32)b.beam(pt(t,0,.035),pt(t+.14,0,.035),.16,ivory);
 }
 
 export function landmark(b,[kind,x,z,w,d,a],level) {

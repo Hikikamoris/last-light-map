@@ -1,3 +1,4 @@
+import {damApproach} from './landmarks.mjs?v=flow1';
 import {excavate} from './openpit.mjs';
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {sectors,elevation} from './survey.mjs?v=pit4';
@@ -6,7 +7,7 @@ import {Batch} from './batch.mjs';
 import {building} from './building.mjs';
 
 import {kit} from './finish.mjs';
-import {street,prop} from './streets.mjs?v=atc1';
+import {street,prop} from './streets.mjs?v=flow1';
 
 // Cut the first cross-section on the sheet edge and miter subsequent bends.
 // Use the atlas pavement palette and UV phase even on diagonal hand-offs.
@@ -16,6 +17,10 @@ export function approach(batch,{points,width,dirt,bridge},level){
   for(let i=0;i<angles.length;i++){
     const [x,z]=points[i],[u,v]=points[i+1],angle=angles[i];
     const c=Math.cos(angle),s=Math.sin(angle),length=Math.hypot(u-x,v-z);
+    if(i===0&&x===1933&&z===0&&v<0){
+      damApproach(batch,-1,u,v,width);
+      phase+=length;continue;
+    }
     if(i===bridge){phase+=length;continue;}
     const cut=(a,b)=>a%1280===0&&Math.abs(c)>.25?s/c:b%1144===0&&Math.abs(s)>.25?-c/s:0;
     const miter=delta=>Math.min(2,Math.max(-2,Math.tan(delta/2)));

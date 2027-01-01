@@ -42,6 +42,34 @@ test('DEI / saved ground points and dragging are invertible, including wet cells
   assert(error<.00001,'screen error '+error);
 });
 
+// Reviewed setbacks from the traced roof centres. Keep exact checks on
+// every other coordinate, facade, rotation and original door count.
+const setbacks=[
+  [741,235,747,242],[1017,478,1018,482],[6664,71.5,6668,74],
+  [6808.5,246,6814,246],[6837,223.5,6840,224],[6861,208,6863,211],
+  [779.5,1444,785,1447],[715,1539.5,720,1541],[9335,1594.5,9335,1600],
+  [1468.5,1401,1463,1404],[3412,1502,3434,1508,57,15],[3222,1538.5,3219,1538],
+  [8524.5,1984,8522,1986],[9868,2202,9864,2206],[2376.5,1823,2375,1827],
+  [2457,1803,2458,1803,57,30],[3145.5,2070,3142,2074],[3023.5,2244,3025,2246],
+  [3976,2208,3976,2212],[4064,2233.5,4066,2230],[2125,2406.5,2129,2410],
+  [2563.5,2414,2559,2417],[3085.5,2726,3088,2726],[3290,2382,3292,2382],
+  [3419,2376,3418,2380],[3589.5,2762,3584,2783],[3961,2335,3959,2335],
+  [2345,3092,2344,3095],[2369,3112,2368,3114],[2880.5,3317,2882,3317,39,17],
+  [4607.5,3587,4605,3589],[5132.5,3598,5150,3626],[9270,4931.5,9272,4935],[5328.5,5226,5333,5233]
+];
+test('DEI / roads clear buildings and detached shelters',async()=>{
+  const {box,overlaps}=await import('../tools/atlas3d/lots.mjs');
+  const lanes=roads.map(([w,x,z,u,v])=>box((x+u)/2,(z+v)/2,Math.hypot(u-x,v-z),w,Math.atan2(v-z,u-x)));
+  for(const [x,z,w,d,,,,a=0] of houses){
+    const b=box(x,z,w,d,a*Math.PI/180);
+    assert(!lanes.some(l=>l.d>=1.75&&overlaps(l,b)),[x,z].join());
+  }
+  for(const [k,x,z,w,d,a=0] of details)if(['crate','tent','ward','canvas'].includes(k)){
+    const b=box(x,z,w,d,a*Math.PI/180);
+    assert(!lanes.some(l=>overlaps(l,b)),[k,x,z].join());
+  }
+});
+
 test('DEI / every file has a single public owner and matches the measured survey, including split wings',async()=>{
   const {survey}=await import('../tools/atlas3d/survey.mjs');
   assert.equal(survey.length,5*8);
@@ -67,7 +95,9 @@ test('DEI / every file has a single public owner and matches the measured survey
     const x0=Number(t.image[3])*1280,z0=Number(t.image[1])*1144;
     for(const [a,b,c,d,...spec] of t.buildings||[]) {
       const row=[(a+c)/2+Math.max(0,x0-1),(b+d)/2+Math.max(0,z0-1),c-a,d-b,...spec];
-      assert(footprints.has(surveyed(row)),t.image+' '+row);
+      const shift=setbacks.find(([x,z])=>row[0]===x&&row[1]===z);
+      if(shift)row.splice(0,shift.length-2,...shift.slice(2));
+      assert(footprints.delete(surveyed(row)),t.image+' '+row);
       count++;
     }
   }
@@ -361,7 +391,10 @@ test('DEI / every entrance keeps a stair-to-street connection in exported geomet
   const missing=[];
   for(const h of houses){
     const doors=entrances(h);
-    assert.equal(new Set(doors.map(o=>o.code)).size,entrances(h.slice(0,8)).length,'lost entrance '+h);
+    const original=h.slice(0,8);
+    const resize=setbacks.find(([, ,x,z,w])=>w&&x===h[0]&&z===h[1]);
+    if(resize)original.splice(2,2,...({3434:[62,16],2458:[68,36],2882:[51,22]})[h[0]]);
+    assert.equal(new Set(doors.map(o=>o.code)).size,entrances(original).length,'lost entrance '+h);
     for(const door of doors){
       const [x,z]=door.at(1),[a,b]=door.at(2);
       const i=roads.findIndex(t=>t[0]<=2.3&&Math.hypot(x-t[1],z-t[2])<.02&&distance(t,a,b)<.02);

@@ -314,7 +314,7 @@ function canvasHall(b,w,d,level,marked) {
   }
   b.box(0,top-.11,0,w,.19,.3,0xd1c6b5);
 }
-export function equipment(b,[kind,x,z,w,d,a],level) {
+export function equipment(b,[kind,x,z,w,d,a,apron],level) {
   b.place(x,z,kind==='runway'?0:rad(a||0));
   switch(kind) {
     case 'ward':case 'canvas':canvasHall(b,w,d,level,kind==='ward');break;
@@ -326,6 +326,7 @@ export function equipment(b,[kind,x,z,w,d,a],level) {
     case 'plane':aircraft(b,level);break;
     case 'tent':tent(b,w,d,level);break;
     case 'crate':
+      if(apron)b.drape([-5,apron],[5,apron],[5,d/2],[ -5,d/2],.1,kit.slab,0x948b7f,3,2);
       b.box(0,-.62,0,w,4.28,d,(x|0)%2?0x676851:oxide,kit.steel,kit.blister,0x978c78);
       if(level)b.wall(-w*.5,d*.51,w*.5,d*.51,0,3.44,kit.garage,0x807268);
       break;

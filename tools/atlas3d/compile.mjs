@@ -5,7 +5,7 @@ import {writeFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {waterways} from './hydrology.mjs';
 import {paving} from './paving.mjs';
-import {lots} from './lots.mjs';
+import {lots,clearRoads} from './lots.mjs';
 import {exits} from './exits.mjs';
 import {cover,overview} from './cover.mjs';
 import {connect} from './connections.mjs';
@@ -320,12 +320,14 @@ for(const line of [
   line.dirt=line[0]<=4?1:0;
   network.push(line);
 }
+clearRoads(blocks,network,wet,false);
 const crossings=connect(network,tracks,blocks,wet,add);
 // Preserve tees when rounding bends and use the exact same axes for
 // the clipped surface, street graph and overview raster.
 const joins=network.flatMap(line=>[line.slice(1,3),line.slice(-2)]);
 for(const [i,line] of network.entries())network[i]=roundWalk(line,joins);
 section(network);
+clearRoads(blocks,network,wet,true);
 lots(blocks,wet,add);
 count.trees=[...blocks.values()].reduce((s,b)=>s+b.trees.length,0);
 await cover(sharp,blocks,shore,samples,fileURLToPath(new URL('../cover.png',out)));

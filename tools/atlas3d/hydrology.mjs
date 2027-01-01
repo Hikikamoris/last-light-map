@@ -14,6 +14,9 @@ export function waterways(mask){
   const w=2560,h=1430,wet=new Uint8Array(w*h),{width,height}=mask.info;
   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
     const x=i*4+2,z=j*4+2;
+    // Clear the dry imprint of the dam and its three spillways.
+    const u=(x-1945.6)*.97437-(z-57)*.22495,v=(x-1945.6)*.22495+(z-57)*.97437;
+    if(v>-53&&v<49&&u>-25&&u<57){wet[j*w+i]=255;continue;}
     const dock=x>=3600&&x<4348&&z>=2540&&z<=3412;
     // Remove the old dead end and pier shadows up to the natural beach.
     const cut=x>=5119&&x<5480&&Math.abs(z-3894-(x-5119)*.41)<72;

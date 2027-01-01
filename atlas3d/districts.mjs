@@ -124,7 +124,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     let expired=false;
     const timeout=setTimeout(()=>{expired=true;controller.abort();},12000);
     try {
-      const result=await fetch(new URL(id+'.json?v=atc1',root),{signal:controller.signal});
+      const result=await fetch(new URL(id+'.json?v=flow1',root),{signal:controller.signal});
       if(!result.ok)throw Error('HTTP '+result.status);
       const data=await result.json();
       if(closed||controller.signal.aborted)return;
@@ -201,7 +201,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     const task=[...live.values()].find(c=>built.get(c.id)?.level!==c.level&&!errors.has(c.id));
     if(!task)return;
     if(!worker){
-      const target=new Worker(new URL('./geometry-worker.mjs?v=atc1',import.meta.url),{type:'module'});
+      const target=new Worker(new URL('./geometry-worker.mjs?v=flow1',import.meta.url),{type:'module'});
       worker=target;
       target.onmessage=e=>{
         if(target!==worker||closed)return;

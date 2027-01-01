@@ -5,9 +5,9 @@ import {crossing,buffer} from './crossings.mjs';
 import {vehicle} from './vehicles.mjs';
 import {aftermath} from './aftermath.mjs';
 import {machine} from './mine.mjs?v=air1';
-import {landmark} from './landmarks.mjs';
+import {landmark} from './landmarks.mjs?v=flow1';
 import {farm} from './rural.mjs';
-import {equipment} from './transport.mjs?v=atc1';
+import {equipment} from './transport.mjs?v=flow1';
 import {rad} from './projection.mjs';
 
 const iron=0x5b5751,concrete=0xb3ada0,wood=0x89664d;

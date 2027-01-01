@@ -1,21 +1,21 @@
 import {entrances} from '../../atlas3d/entrances.mjs';
 import {intersect} from './connections.mjs';
+export function box(x,z,w,d,a=0){
+  const c=Math.cos(a),s=Math.sin(a);
+  return {x,z,w:w*.5,d:d*.5,c,s,r:(w+d)*.5};
+}
+export function overlaps(p,q){
+  const x=p.x-q.x,z=p.z-q.z;
+  if(Math.abs(x)>p.r+q.r||Math.abs(z)>p.r+q.r)return false;
+  const c=Math.abs(p.c*q.c+p.s*q.s),s=Math.abs(p.c*q.s-p.s*q.c);
+  return Math.abs(x*p.c+z*p.s)<p.w+c*q.w+s*q.d&&Math.abs(z*p.c-x*p.s)<p.d+c*q.d+s*q.w&&
+    Math.abs(x*q.c+z*q.s)<q.w+c*p.w+s*p.d&&Math.abs(z*q.c-x*q.s)<q.d+c*p.d+s*p.w;
+}
 // Decorative frontage only. No new settlement, interactable or resource.
 // Reserve a rotated parcel with its own clear entrance on an existing lane.
 export function lots(blocks,wet,add){
   const all=[...blocks.values()],houses=all.flatMap(b=>b.buildings);
   const space=[],candidates=[],placed=[];
-  function box(x,z,w,d,a=0){
-    const c=Math.cos(a),s=Math.sin(a);
-    return {x,z,w:w*.5,d:d*.5,c,s,r:(w+d)*.5};
-  }
-  function overlaps(p,q){
-    const x=p.x-q.x,z=p.z-q.z;
-    if(Math.abs(x)>p.r+q.r||Math.abs(z)>p.r+q.r)return false;
-    const c=Math.abs(p.c*q.c+p.s*q.s),s=Math.abs(p.c*q.s-p.s*q.c);
-    return Math.abs(x*p.c+z*p.s)<p.w+c*q.w+s*q.d&&Math.abs(z*p.c-x*p.s)<p.d+c*q.d+s*q.w&&
-      Math.abs(x*q.c+z*q.s)<q.w+c*p.w+s*p.d&&Math.abs(z*q.c-x*q.s)<q.d+c*p.d+s*p.w;
-  }
   for(const [x,z,w,d,,,,a=0] of houses)space.push(box(x,z,w+7,d+7,a*Math.PI/180));
   for(const block of all){
     for(const [kind,x,z,w,d,a] of block.details){
@@ -135,4 +135,73 @@ export function lots(blocks,wet,add){
     const near=placed.filter(p=>Math.abs(p.x-i*640-320)<380&&Math.abs(p.z-j*572-286)<346);
     if(near.length)b.trees=b.trees.filter(([x,z])=>!near.some(p=>overlaps(p,box(x,z,6,6))));
   }
+}
+
+// Relocate obstructing structures before routing entrances. Smaller free-standing
+// props are checked again against the finished network, including paths.
+export function clearRoads(blocks,lines,wet,props){
+  const cells=[...blocks.values()],space=[],roads=[],targets=[];
+  for(const line of lines){
+    const w=line[0];
+    if(!props&&w<3.5)continue;
+    for(let i=1;i<line.length-2;i+=2){
+      const [x,z,u,v]=line.slice(i,i+4);
+      roads.push(box((x+u)/2,(z+v)/2,Math.hypot(u-x,v-z)+.8,w+.8,Math.atan2(v-z,u-x)));
+    }
+  }
+  for(const cell of cells){
+    for(const row of cell.buildings){
+      const [x,z,w,d,,,,a=0]=row,b=box(x,z,w,d,a*Math.PI/180);
+      space.push(b);
+      if(!props)targets.push({row,b,offset:0});
+    }
+    for(const row of cell.details){
+      const [k,x,z,w,d,a=0]=row;
+      if(['rail','pipe','wall','quay','beam','jetty','fence','levee','wire','conduit'].includes(k))
+        space.push(box(x,z,w+2,k==='rail'?9:3,d));
+      else if(['crate','tent','ward','canvas','runway','taxi','court','pool','glasshouse','switchyard','track','beds'].includes(k)){
+        const b=box(x,z,w,d,a*Math.PI/180);
+        space.push(b);
+        if(props&&['crate','tent','ward','canvas'].includes(k))targets.push({row,b,offset:1});
+      }else if(['car','bus','plane','atc'].includes(k)){
+        const r={car:9,bus:19,plane:76,atc:27}[k];space.push(box(x,z,r,r));
+      }
+    }
+  }
+  let moved=0;
+  for(const {row,b,offset} of targets){
+    if(!roads.some(e=>overlaps(b,e)))continue;
+    const near=q=>Math.hypot(q.x-b.x,q.z-b.z)<q.r+b.r+95;
+    const occupied=space.filter(q=>q!==b&&near(q)),lanes=roads.filter(near);
+    let found=false;
+    search: for(const scale of (props?[1]:[1,.92,.84,.76,.68]))for(let r=1;r<=(props?72:(b.x===5132.5?54:24));r++)for(let j=0;j<Math.ceil(r*6.3);j++){
+      const dir=j*2*Math.PI/Math.ceil(r*6.3);
+      const x=Math.round(b.x+Math.cos(dir)*r),z=Math.round(b.z+Math.sin(dir)*r);
+      const q={...b,x,z,w:b.w*scale+(props?3:1.55),d:b.d*scale+(props?3:1.55),r:b.r+6};
+      if(x<q.w||z<q.d||x+q.w>10240||z+q.d>5720||lanes.some(e=>overlaps(q,e))||occupied.some(e=>overlaps(q,e)))continue;
+      if([-1,0,1].some(i=>[-1,0,1].some(j=>wet(x+i*q.w*q.c-j*q.d*q.s,z+i*q.w*q.s+j*q.d*q.c))))continue;
+      if(scale!==1){
+        const original=entrances(row);
+        row[2]=Math.round(row[2]*scale);row[3]=Math.round(row[3]*scale);
+        b.w=row[2]/2;b.d=row[3]/2;
+        if(original.length>entrances(row).length){
+          const bays=entrances(row,true);
+          row[8]=original.map(o=>bays.filter(p=>p.side===o.side).sort((a,b)=>Math.abs(a.u-o.u*scale)-Math.abs(b.u-o.u*scale))[0].code);
+        }
+      }
+      row[offset]=b.x=x;row[offset+1]=b.z=z;
+      for(const cell of cells)cell.trees=cell.trees.filter(([a,c])=>!overlaps(q,box(a,c,5,5)));
+      moved++;found=true;break search;
+    }
+    if(!found)throw Error('No clear site for '+row);
+  }
+  for(const key of [props?'details':'buildings']){
+    const rows=cells.flatMap(c=>c[key]);
+    for(const c of cells)c[key]=[];
+    for(const row of rows){
+      const i=props?1:0;
+      blocks.get(Math.floor(row[i+1]/572)+'-'+Math.floor(row[i]/640))[key].push(row);
+    }
+  }
+  console.log({props,moved});
 }
