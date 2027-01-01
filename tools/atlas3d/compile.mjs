@@ -39,7 +39,7 @@ function features(details,ox,oz) {
       add('details',x+ox,z+oz,[kind,x+ox,z+oz,...args]);
       continue;
     }
-    const [ex,ez,width]=args,dx=ex-x,dz=ez-z;
+    const [ex,ez,width,landings]=args,dx=ex-x,dz=ez-z;
     if(kind==='rail')tracks.push([width||2.6,x+ox,z+oz,ex+ox,ez+oz]);
     const length=Math.hypot(dx,dz),n=Math.ceil(length/93);
     const match=(px,pz)=>details.some(t=>t[0]===kind&&t[5]===width&&
@@ -48,7 +48,7 @@ function features(details,ox,oz) {
     for(let i=0;i<n;i++) {
       const px=ox+x+dx*(i+.5)/n,pz=oz+z+dz*(i+.5)/n;
       const round=v=>Math.round(v*1000)/1000;
-      add('details',px,pz,[kind,round(px),round(pz),round(length/n),kind==='quay'?Math.atan2(dz,dx):round(Math.atan2(dz,dx)),width||0,...(kind==='beam'?[i===0&&!match(x,z),i===n-1&&!match(ex,ez)]:[])]);
+      add('details',px,pz,[kind,round(px),round(pz),round(length/n),kind==='quay'?Math.atan2(dz,dx):round(Math.atan2(dz,dx)),width||0,...(kind==='beam'?[i===0&&!match(x,z),i===n-1&&!match(ex,ez),...(landings?[landings]:[])]:[])]);
     }
   }
 }
@@ -240,6 +240,13 @@ const mask=await sharp(fileURLToPath(new URL('../../assets/atmosphere/shoreline.
   .extractChannel('alpha').raw().toBuffer({resolveWithObject:true});
 const shore=waterways(mask),wet=shore.at;
 joinQuays(blocks);
+// Modelled channels supersede the tree candidates from the original atlas.
+for(const block of blocks.values()){
+  block.trees=block.trees.filter(([x,z])=>{
+    for(const dx of [-4,0,4])for(const dz of [-4,0,4])if(wet(x+dx,z+dz))return false;
+    return true;
+  });
+}
 const crossings=connect(network,tracks,blocks,wet,add);
 // Preserve tees when rounding bends and use the exact same axes for
 // the clipped surface, street graph and overview raster.

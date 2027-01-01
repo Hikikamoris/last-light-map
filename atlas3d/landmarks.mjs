@@ -64,21 +64,51 @@ function antenna(b,level) {
   if(level)dish(b,-3,40,.5,2.89,-1.45,.31,level);
 }
 function switchyard(b,w,d,level) {
-  for(const s of [-1,1]){
-    b.box(0,-.68,s*d/2,w,3.1,.38,steel,kit.slab);
-    b.box(s*w/2,-.68,0,.43,3.1,d,steel,kit.slab);
-  }
-  for(let k=-1;k<=1;k++) {
-    const x=k*w*.29;
-    b.box(x,-.34,0,9,1.1,17,steel,kit.slab);
-    b.box(x,.65,0,5.31,4.31,10,0x64695e,kit.vent,kit.blister);
-    for(const s of [-1,1]){
-      b.box(x,.1,s*14,.58,11,.58,steel);
-      b.beam([x,10.5,s*14],[x,4.65,0],.14,pipe);
-      if(level)for(let j=0;j<3;j++)b.cylinder(x,5+j*.77,s*3.2,.51,.51,ivory,7);
+  // Thin level boxes vanish into sloping ground. Fit each concrete panel
+  // and its coping to the terrain at both ends, keeping a clear gate.
+  const grade=(u,v)=>{
+    const [x,,z]=b.local(u,0,v);
+    return b.height(x,z)-b.y;
+  };
+  const hw=w/2,hd=d/2;
+  b.drape([-hw,hd],[hw,hd],[hw,-hd],[-hw,-hd],.24,kit.slab,0x8e8477,w/6,d/6);
+  function run(x,z,u,v){
+    const n=Math.ceil(Math.hypot(u-x,v-z)/5);
+    let prev;
+    for(let i=0;i<=n;i++){
+      const a=x+(u-x)*i/n,c=z+(v-z)*i/n,y=grade(a,c)+2.58;
+      if(level||i===0||i===n)b.box(a,y-3,c,.51,3.18,.51,0x89857c,kit.stone);
+      if(prev){
+        const [px,py,pz]=prev;
+        b.quad([px,py-3.1,pz],[a,y-3.1,c],[a,y,c],prev,kit.worn,0x90877a,1,1,.67);
+        b.beam(prev,[a,y,c],.39,0xb3a99b,kit.slab);
+      }
+      prev=[a,y,c];
     }
   }
-  for(const s of [-1,1])b.box(0,10.91,s*14,w*.93,.6,.7,steel);
+  run(-hw,-hd,hw,-hd);
+  for(const s of [-1,1]){
+    run(s*hw,-hd,s*hw,hd);
+    run(s*hw,hd,s*3.62,hd);
+    // Safety stripes either side of the open service entrance.
+    const y=grade(s*3.62,hd);
+    if(level)for(let j=0;j<4;j++)b.box(s*3.62,y+.43+j*.48,hd,.56,.47,.56,j%2?0xd4bb64:0x393932);
+  }
+  // Separate plinths keep the equipment level while the site slopes.
+  const top=Math.max(...[-1,0,1].flatMap(k=>[-14,14].map(v=>grade(k*w*.29,v))))+11;
+  for(let k=-1;k<=1;k++){
+    const x=k*w*.29;
+    const floor=Math.max(...[-4.5,0,4.5].flatMap(u=>[-8.5,0,8.5].map(v=>grade(x+u,v))))+.71;
+    b.box(x,floor-5,0,9,5,17,steel,kit.slab);
+    b.box(x,floor,0,5.31,4.31,10,0x64695e,kit.vent,kit.blister);
+    for(const s of [-1,1]){
+      const y=grade(x,s*14);
+      b.box(x,y-.15,s*14,.58,top-y+.32,.58,steel);
+      b.beam([x,top,s*14],[x,floor+4,0],.14,pipe);
+      if(level)for(let j=0;j<3;j++)b.cylinder(x,floor+4.31+j*.51,s*3.2,.51,.51,ivory,7);
+    }
+  }
+  for(const s of [-1,1])b.box(0,top,s*14,w*.93,.6,.7,steel);
 }
 // South carriageway and the four visible concrete fins of the spillway.
 // Stop all geometry on the open side of z=0. No models for the other bank.

@@ -1,5 +1,5 @@
 import {frontage} from './neighbourhood.mjs';
-import {bridge} from './bridge.mjs';
+import {bridge,bascule} from './bridge.mjs';
 import {kit,random} from './finish.mjs';
 import {crossing,buffer} from './crossings.mjs';
 import {vehicle} from './vehicles.mjs';
@@ -203,6 +203,7 @@ function linear(b,kind,x,z,len,angle,width,level,inset=0,outset=0) {
 export function prop(b,data,level) {
   const [kind,x,z,w,d]=data;
   if(['market','garages','kiosk','play','garden','bins'].includes(kind))return frontage(b,data,level);
+  if(kind==='bascule')return bascule(b,data,level);
   if(kind==='beam')return bridge(b,data,level);
   if(kind==='paving'){
     if(!level)return;

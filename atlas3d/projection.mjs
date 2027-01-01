@@ -36,6 +36,18 @@ export class Ground {
       this.samples[k] = (land[k]?1:0)*Math.min(.48*dry[k]+3.7*banks,low+(hill-low)*city) *
         smooth(Math.min(x,z,WIDTH-x,HEIGHT-z)/38);
     }
+    // The DEM cells are wider than the canal. Level the lock approaches
+    // and quay foundations so a single dry sample cannot pierce the deck.
+    const stretches=[[3640,2918,4282,2918],[4194,2920,4194,3390],
+      [4194,3390,4234,3498],[4234,3498,4795,3753],[4795,3753,5530,4063]];
+    for(let j=77;j<118;j++)for(let i=87;i<143;i++){
+      const x=i*cellX*UNIT,z=j*cellZ*UNIT;
+      for(const [a,b,c,d] of stretches){
+        const u=c-a,v=d-b,t=clamp(((x-a)*u+(z-b)*v)/(u*u+v*v),0,1);
+        const distance=Math.hypot(x-a-u*t,z-b-v*t);
+        if(distance<130)this.samples[j*stride+i]*=smooth((distance-64)/66);
+      }
+    }
     // Three exposed benches visible on r2c7. The amount of relief is a
     // visual approximation and tapers back to zero at the access boundary.
     for(let j=60;j<78;j++)for(let i=244;i<cols;i++) {
@@ -63,7 +75,7 @@ export class Ground {
   }
   static async publicAtlas() {
     const img = new Image();
-    img.src = new URL('../assets/atmosphere/shoreline.png',import.meta.url).href;
+    img.src = new URL('./cover.png',import.meta.url).href;
     try {
       await img.decode();
       const c=document.createElement('canvas');
@@ -71,7 +83,7 @@ export class Ground {
       const ctx=c.getContext('2d',{willReadFrequently:true});
       ctx.drawImage(img,.5,.5,cols,rows);
       const pixels=ctx.getImageData(0,0,c.width,c.height).data;
-      return new Ground((x,z)=>pixels[4*(Math.round(z/cellZ)*(cols+1)+Math.round(x/cellX))+3]>70);
+      return new Ground((x,z)=>pixels[4*(Math.round(z/cellZ)*(cols+1)+Math.round(x/cellX))+1]>70);
     } catch {
       const flat=new Ground();
       flat.samples.fill(0);

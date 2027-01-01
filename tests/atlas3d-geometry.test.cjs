@@ -157,10 +157,55 @@ test('DEI / close-range surfaces span the road network including bridges and til
 test('DEI / industrial canal follows the quay on both sides of each bridge',async()=>{
   const {waterways}=await import('../tools/atlas3d/hydrology.mjs');
   const shore=waterways({info:{width:1,height:1},data:[0]});
-  for(let x=3808;x<4296;x+=2)assert(shore.at(x,2918),'canal x='+x);
+  for(let x=3636;x<4296;x+=2)assert(shore.at(x,2918),'canal x='+x);
   for(let z=2920;z<3440;z+=2)assert(shore.at(4192,z),'canal z='+z);
   for(const x of [3637,3702,3770])assert(shore.at(x,2918));
   for(const [x,z]of [[3900,2949],[4230,3125],[4160,3125],[3930,2892]])assert(!shore.at(x,z));
+});
+test('DEI / dock clearance covers the hull, excludes trees and restores the former pond to land',async()=>{
+  const {waterways}=await import('../tools/atlas3d/hydrology.mjs');
+  const shore=waterways({info:{width:1,height:1},data:[0]});
+  const old=waterways({info:{width:1,height:1},data:[255]});
+  for(let z=3005;z<=3350;z+=2)assert(!old.at(4319,z));
+  for(const block of blocks)for(const [x,z] of block.trees)assert(!shore.at(x,z),'wet tree '+[x,z]);
+  const [,,start,,width]=details.find(d=>d[0]==='barge'&&d[1]===4734);
+  const clearance=Math.ceil(width/2*Math.hypot(1,166/385));
+  for(let x=4734;x<=5560;x+=2){
+    const z=x<=5119?start+(x-4734)*166/385:3894+.41*(x-5119);
+    for(let dz=-clearance;dz<=clearance;dz+=2)assert(shore.at(x,z+dz),'shoal '+[x,z+dz]);
+    if(x>5119)assert(!roads.some(r=>distance(r,x,z)<clearance+r[0]/2),'road in channel '+x);
+  }
+  const {Batch}=await import('../atlas3d/batch.mjs');
+  const {Ground}=await import('../atlas3d/projection.mjs');
+  const {bascule}=await import('../atlas3d/bridge.mjs');
+  const bridge=details.find(d=>d[0]==='bascule'),mesh=new Batch(new Ground());
+  const [,x,z,,,degrees]=bridge,angle=degrees*Math.PI/180;
+  bascule(mesh,bridge,2);
+  assert(mesh.pos.length);
+  for(let i=0;i<mesh.pos.length;i+=3){
+    const lateral=-(mesh.pos[i]-x)*Math.sin(angle)+(mesh.pos[i+2]-z)*Math.cos(angle);
+    assert(Math.abs(lateral)>clearance,'obstruction at '+lateral);
+  }
+});
+test('DEI / side ramps meet quay paving along the whole width of each entrance',()=>{
+  const quays=details.filter(d=>d[0]==='quay');
+  let count=0;
+  for(const [kind,x,z,len,angle,,,,ramps]of details){
+    if(kind!=='beam'||!ramps)continue;
+    for(const [at,dir,reach] of ramps){
+      count++;
+      for(const delta of [-1.55,0,1.55]){
+        const u=at-len/2+delta,v=dir*reach;
+        const px=x+Math.cos(angle)*u-Math.sin(angle)*v,pz=z+Math.sin(angle)*u+Math.cos(angle)*v;
+        assert(quays.some(([,cx,cz,w,a,d])=>{
+          const dx=px-cx,dz=pz-cz;
+          return Math.abs(dx*Math.cos(a)+dz*Math.sin(a))<=w/2+.04&&
+            Math.abs(dz*Math.cos(a)-dx*Math.sin(a))<=(d||3.1)/2+.04;
+        }),'missing quay at '+[px,pz]);
+      }
+    }
+  }
+  assert.equal(count,10);
 });
 test('DEI / exported stair coordinates match the doors actually drawn by both mesh builders',async()=>{
   const {Batch}=await import('../atlas3d/batch.mjs');

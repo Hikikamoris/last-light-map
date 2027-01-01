@@ -73,7 +73,7 @@ export function atmosphere(map,source,phone) {
   let stopped=false,awake=false,timer,water,crest,cloud,wave,wetPrefix,ratio=1,sprites,signature='',wet=false;
   async function asset(name) {
     const img=new Image();
-    img.src=new URL('../assets/atmosphere/'+name,import.meta.url);
+    img.src=new URL(name==='cover.png'?'./cover.png':'../assets/atmosphere/'+name,import.meta.url);
     try{await img.decode();return img;}catch{return null;}
   }
   const screen=()=>document.hidden||!awake||stopped;
@@ -87,19 +87,22 @@ export function atmosphere(map,source,phone) {
       const sample=surface(cols);sample.height=rows;
       const g=sample.getContext('2d',{willReadFrequently:true});
       g.drawImage(water,0,0);
-      const data=g.getImageData(0,0,cols,rows).data;
+      const pixels=g.getImageData(0,0,cols,rows),data=pixels.data;
       wetPrefix=new Uint32Array(stride*(rows+1));
       for(let y=0;y<rows;y++){
         let n=0;
         for(let x=0;x<cols;x++){
-          if(data[4*(y*cols+x)+3])n++;
+          const i=4*(y*cols+x);
+          // Green is the same shoreline used for terrain, boats and vegetation.
+          data[i+3]=data[i+1];
+          if(data[i+3])n++;
           wetPrefix[(y+1)*stride+x+1]=wetPrefix[y*stride+x+1]+n;
         }
       }
       // Keep a decoded GPU source. The browser may evict the PNG decode
       // between masked draws, synchronously stalling the next flame sprite.
       const mask=surface(cols);mask.height=rows;
-      mask.getContext('2d').drawImage(sample,0,0);
+      mask.getContext('2d').putImageData(pixels,0,0);
       water=mask;sample.width=sample.height=1;
     }
     const b=p.box(2);
@@ -171,7 +174,7 @@ export function atmosphere(map,source,phone) {
     }
     stencil();render();
   }
-  Promise.all(['shoreline.png','wind-ripples.png','cloud-wisp.png'].map(asset)).then(images=>{
+  Promise.all(['cover.png','wind-ripples.png','cloud-wisp.png'].map(asset)).then(images=>{
     if(stopped)return;
     [water,wave,cloud]=images;
     if(wave){
