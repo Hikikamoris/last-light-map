@@ -186,6 +186,33 @@ test('3D / original editor, dragged point and polygon, undo, draft reload, local
   assert.equal(await page.evaluate(()=>mapDraftDirty),false);
   clean();
 });
+test('3D only / surveyed meshes replace private pictures and revoke on preview or logout',opts,async t=>{
+  const {page,clean}=await demo(t,{path:'?default'});
+  await ready(page);
+  await page.evaluate(()=>map.setView([812,400],5.1));
+  const drawn=()=>page.waitForFunction(()=>{
+    const v=LLAtlas3D.status(map);
+    return v.surveyTiles===1&&v.surveyBuildings===4&&v.surveyTrees>0;
+  });
+  const concealed=async()=>{
+    await page.waitForFunction(()=>LLAtlas3D.status(map).surveyTiles===0);
+    const v=await state(page);
+    assert.equal(v.surveyBuildings+v.surveyTrees,0);
+    assert(await page.locator('#map .recon-mist').isVisible());
+  };
+  await drawn();
+  await page.keyboard.press('e');await ready(page);
+  await drawn();
+  assert.equal(await page.locator('#map .recon-terrain,#map .map-zoom-private').count(),0);
+  await page.locator('#map-player-preview summary').click();
+  await page.waitForFunction(()=>!$('map-preview-player').disabled);
+  await page.selectOption('#map-preview-player','b');await concealed();
+  await page.locator('#map-player-preview summary').click();
+  await page.waitForFunction(()=>!$('map-preview-player').disabled);
+  await page.selectOption('#map-preview-player','a');await drawn();
+  await page.selectOption('#demo-role','guest');await concealed();
+  clean();
+});
 test('3D / live audience, preview A and B, delayed revocation and account switch',opts,async t=>{
   const {page,requests,clean}=await demo(t);
   await page.evaluate(()=>map.setView([752,400],2,{animate:false,reset:true}));
@@ -452,12 +479,12 @@ test('3D / narrow phone fits all corners, can revisit surveyed locations and cha
 test('3D / unavailable manifest, mismatched district and explicit recovery without reloading',opts,async t=>{
   const {page,clean}=await demo(t);
   let manifests=0,broken=0,allow=false;
-  await page.route('**/atlas3d/blocks/index.json',route=>{
+  await page.route('**/atlas3d/blocks/index.json*',route=>{
     manifests++;
     if(manifests===1)return route.fulfill({status:503,body:'Unavailable'});
     return route.fallback();
   });
-  await page.route('**/atlas3d/blocks/5-5.json',route=>{
+  await page.route('**/atlas3d/blocks/5-5.json*',route=>{
     if(allow)return route.fallback();
     broken++;
     return route.fulfill({json:{id:'3-4',trees:[],buildings:[],streets:[],details:[]}});

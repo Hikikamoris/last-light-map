@@ -1,5 +1,5 @@
 import {HEIGHT, clamp} from './projection.mjs';
-import {paths,nearestEdge} from './paths.mjs';
+import {paths,nearestEdge} from './paths.mjs?v=ring1';
 
 // Adapter for one Leaflet 1.9.4 instance. Its layers, groups, draft editor,
 // permissions, imagery loader and the original map CRS keep their ownership.

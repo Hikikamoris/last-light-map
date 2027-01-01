@@ -154,6 +154,30 @@ test('DEI / close-range surfaces span the road network including bridges and til
     }
   }
 });
+test('DEI / all 30 recon grids meet the datum and never share grants across views',async()=>{
+  const {classify,install,sectors}=await import('../atlas3d/survey.mjs');
+  const {localGround}=await import('../atlas3d/perimeter.mjs');
+  const pixels=new Uint8Array(160*143*4).fill(90);
+  const a={fire(){}},b={fire(){}},ground=localGround(a,{height:()=>0});
+  let count=0;
+  for(let col=-1;col<=8;col++)for(let row=-1;row<=5;row++){
+    if(col>=0&&col<8&&row>=0&&row<5)continue;
+    const x=160*col,z=143*row,id='r'+row+'c'+col;
+    const tile=classify(pixels,160,143,8*x,8*z);
+    const remove=install(a,id,tile);
+    assert(ground.height(x+80,z+70)>0);
+    assert.equal(ground.height(x,z+30),0);
+    assert.equal(ground.height(x+80,z+143),0);
+    assert.equal(sectors(b).size,0);
+    const replace=install(a,id,{...tile});
+    remove();
+    assert.equal(sectors(a).size,1);
+    replace();
+    assert.equal(ground.height(x+80,z+70),0);
+    count++;
+  }
+  assert.equal(count,30);
+});
 test('DEI / industrial canal follows the quay on both sides of each bridge',async()=>{
   const {waterways}=await import('../tools/atlas3d/hydrology.mjs');
   const shore=waterways({info:{width:1,height:1},data:[0]});

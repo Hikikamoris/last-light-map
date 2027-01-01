@@ -2,8 +2,9 @@ import * as T from '../vendor/three-0.180.0/three.module.min.js';
 import {atmosphere} from './atmosphere.mjs';
 import {sunVector} from './ranges.mjs';
 import {Projection,UNIT} from './projection.mjs';
-import {terrain} from './terrain.mjs?v=only1';
-import {districts} from './districts.mjs';
+import {terrain} from './terrain.mjs?v=ring1';
+import {districts} from './districts.mjs?v=ring1';
+import {perimeter} from './perimeter.mjs';
 
 export function makeScene(map,view,dirty,fail) {
   // Orthographic translation is independent of depth. Keep the last public
@@ -38,6 +39,13 @@ export function makeScene(map,view,dirty,fail) {
   let previous='',w,h,res,active=true;
   let tiles=terrain(scene,p,renderer,phone,invalidate,host.classList.contains("dei-only"));
   const city=districts(scene,p,invalidate,phone,tiles.ground,fail);
+  const ring=perimeter(map,scene,p,phone,tiles.ground,city);
+  function surveyChange({id,removed}){
+    // A translated framebuffer must never outlive a permission revocation.
+    if(removed)canvas.style.visibility='hidden';
+    ring.reset(id);previous='';force=true;invalidate();
+  }
+  map.on('dei:survey',surveyChange);
   function lost(e){e.preventDefault();if(active)fail(Error('WebGL context lost'));}
   canvas.addEventListener('webglcontextlost',lost);
   map.getPane('mapPane').append(canvas);
@@ -49,7 +57,7 @@ export function makeScene(map,view,dirty,fail) {
     // Stable texel placement while panning and rotating, only refresh when needed.
     const range=Math.pow(2,Math.ceil(Math.log2(Math.max(105,diagonal*.64))));
     const x=Math.round(target.x/(range*.25))*range*.25,z=Math.round(target.z/(range*.25))*range*.25;
-    const shadows=range<=(phone?1024:2048) && (city.stats().detailed||city.stats().trees>0);
+    const shadows=range<=(phone?1024:2048) && (city.stats().detailed||city.stats().trees>0||ring.stats().surveyTrees>0||ring.stats().surveyBuildings>0);
     const key=[range,x,z,season,shadows].join('/');
     if(previous===key){
       if(!changed&&!deferredShadow)return;
@@ -119,6 +127,7 @@ export function makeScene(map,view,dirty,fail) {
     camera.lookAt(target);camera.updateProjectionMatrix();
     const refreshed=tiles.show(publicFrame?layers:[],season);
     const step=city.show(time,animate,season);
+    if(ring.show(season))step.changed=true;
     // Workers and tile loads can finish many times within a frame. Avoid
     // drawing each partial district and its shadow pass before the batch
     // finishes. Still allow partial results if the connection is slow.
@@ -131,18 +140,20 @@ export function makeScene(map,view,dirty,fail) {
     shade(Math.hypot(w,h/p.ct)*UNIT/p.scale,season,step.changed||queued,scaling,time);
     queued=false;lastPaint=time;
     renderer.render(scene,camera);
+    canvas.style.visibility='';
     rendered++;
     return step.repeat;
   }
   function settle(){if(cropped||pendingScale||deferredShadow){force=true;dirty();}}
-  function sleep(){stamp='';invalid=true;air.sleep();tiles.clear();tiles.ground.reset();city.sleep();previous='';}
+  function sleep(){stamp='';invalid=true;air.sleep();ring.reset();tiles.clear();tiles.ground.reset();city.sleep();previous='';}
   function destroy(){
     active=false;
     canvas.removeEventListener('webglcontextlost',lost);
+    map.off('dei:survey',surveyChange);ring.destroy();
     air.destroy();tiles.clear();tiles.ground.dispose();city.destroy();sun.shadow.dispose();
     renderer.dispose();
     renderer.forceContextLoss();canvas.remove();
   }
-  return {draw,sleep,destroy,invalidate,settle,software,retry:city.retry,stats:()=>({...city.stats(),loading:city.stats().loading||tiles.loading(),software,rendered,reused,textures:renderer.info.memory.textures,
+  return {draw,sleep,destroy,invalidate,settle,software,retry:city.retry,stats:()=>({...city.stats(),...ring.stats(),detailed:city.stats().detailed||ring.stats().surveyTiles>0,loading:city.stats().loading||tiles.loading(),software,rendered,reused,textures:renderer.info.memory.textures,
     tiles:tiles.count(),triangles:renderer.info.render.triangles,draws:renderer.info.render.calls})};
 }

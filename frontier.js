@@ -195,6 +195,7 @@
   function disposeImage(record) {
     if (!record) return;
     record.abort.abort();
+    record.discard?.();
     if (record.overlay) {
       const image = record.overlay.getElement?.();
       record.overlay.remove();
@@ -263,6 +264,18 @@
         if (!current()) return;
         const bytes=await LLRecon.decrypt(id,cipher);
         if (!current()) return;
+        if(window.LLAtlas3D?.only){
+          const {decode,install}=await import('./atlas3d/survey.mjs');
+          if(!current())return;
+          const terrain=await decode(bytes,sector,fine,current);
+          if(!current()||!terrain)return;
+          const old=item.shown;
+          record.discard=install(view.map,id,terrain);
+          item.pending=null;
+          item.shown=record;
+          disposeImage(old);
+          return;
+        }
         record.url=URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
         const overlay=(window.LLMapDetail?.terrainOverlay || L.imageOverlay)(record.url,sector.bounds,{pane:'reconTerrain',className:'recon-terrain',interactive:false,opacity:0,alt:''});
         record.overlay=overlay;
@@ -380,7 +393,7 @@
     const pane=map.createPane('reconTerrain');pane.style.zIndex=409;pane.style.pointerEvents='none';
     const fog=map.createPane('reconFog');fog.style.zIndex=editor?444:655;fog.style.pointerEvents='none';
     const view={map,editor,images:new Map(),marks:L.layerGroup().addTo(map)};
-    view.zoomTiles = window.LLMapDetail?.attachZoom?.(map,
+    if(!window.LLAtlas3D?.only)view.zoomTiles = window.LLMapDetail?.attachZoom?.(map,
       id => !!visibleSector(view, id),
       (id, q, signal) => readZoomSector(view, id, q, signal));
     if(editor)view.sectorGrid=L.layerGroup().addTo(map);

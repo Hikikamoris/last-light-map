@@ -41,6 +41,20 @@
       ctx.fillStyle='#135653';ctx.fillRect(0,0,320,286);
       ctx.strokeStyle='#4f9e89';ctx.lineWidth=1;
       for(let x=-285;x<320;x+=24){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x+286,286);ctx.stroke();}
+      // Isolated synthetic survey for 3D access and camera checks.
+      if(window.LLAtlas3D.only){
+        canvas.width=640;canvas.height=572;
+        ctx.fillStyle='#504c32';ctx.fillRect(0,0,640,572);
+        for(let j=0;j<572;j+=3)for(let i=0;i<640;i+=3){
+          if(Math.sin(i*.07+j*.03)+Math.sin(j*.1)<.7)continue;
+          ctx.fillStyle=(i+j)%2?'#606933':'#182510';ctx.fillRect(i,j,3,3);
+        }
+        ctx.fillStyle='#161824';ctx.fillRect(0,225,640,55);
+        ctx.fillStyle='#ae9f8c';ctx.fillRect(0,192,640,6);
+        for(const x of [271,300,340,364]){
+          ctx.fillStyle='#989699';ctx.fillRect(x,152,16,10);
+        }
+      }
       const blob=await new Promise(r=>canvas.toBlob(r,'image/webp'));
       if (!canRead()) throw Error('Grant revoked');
       return blob.arrayBuffer();

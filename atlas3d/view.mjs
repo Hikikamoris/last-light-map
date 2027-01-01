@@ -1,7 +1,8 @@
 import {Ground,Projection,HEIGHT,clamp} from './projection.mjs';
-import {bindProjection} from './leaflet.mjs';
+import {bindProjection} from './leaflet.mjs?v=ring1';
 import {input} from './controls.mjs';
-import {makeScene} from './scene.mjs?v=only1';
+import {makeScene} from './scene.mjs?v=ring1';
+import {localGround} from './perimeter.mjs';
 
 const views = {
   clearing: [265.7,468.2,5.88,1,51],
@@ -24,7 +25,7 @@ const views = {
 };
 let sharedGround;
 export async function createView(map,feedback,fail) {
-  const ground=await (sharedGround??=Ground.publicAtlas());
+  const ground=localGround(map,await (sharedGround??=Ground.publicAtlas()));
   const host=map.getContainer(), c=map.getCenter();
   const p=new Projection(ground).set(c.lng,HEIGHT-c.lat,map.getZoom(),0,46,host.clientWidth,host.clientHeight);
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
@@ -33,6 +34,11 @@ export async function createView(map,feedback,fail) {
   let closed=false,adapter,stopInput,raf=0,timer=0,settler=0,change=true,last=0;
   let tween=null,observing=false,fitted=null;
   const scene=makeScene(map,p,dirty,fail);
+  function updateSurvey(){
+    ground.revision=(ground.revision||0)+1;
+    p.level=ground.height(p.x,p.z);change=true;dirty();
+  }
+  map.on('dei:survey',updateSurvey);
   const observer=new ResizeObserver(resize);
   const season=new MutationObserver(scene.invalidate);
   const visible=()=>!closed && !document.hidden && host.clientWidth && host.clientHeight;
@@ -148,6 +154,7 @@ export async function createView(map,feedback,fail) {
     stopInput?.();
     host.classList.remove('dei3d-active','dei-aim');
     focal.remove();
+    map.off('dei:survey',updateSurvey);
     scene.destroy();adapter?.destroy();
   }
   function status() {

@@ -123,7 +123,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     let expired=false;
     const timeout=setTimeout(()=>{expired=true;controller.abort();},12000);
     try {
-      const result=await fetch(new URL(id+'.json',root),{signal:controller.signal});
+      const result=await fetch(new URL(id+'.json?v=ring1',root),{signal:controller.signal});
       if(!result.ok)throw Error('HTTP '+result.status);
       const data=await result.json();
       if(closed||controller.signal.aborted)return;
@@ -163,7 +163,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
   }
   function receive({data}) {
     if(closed)return;
-    if(data.pixels){material=surfaces(data.pixels);return;}
+    if(data.pixels){material??=surfaces(data.pixels);return;}
     clearTimeout(deadline);
     busy=false;
     const {id,level,error}=data;
@@ -304,5 +304,5 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     closed=true;sleep();
     trees.destroy();material?.map.dispose();material?.dispose();
   }
-  return {show,sleep,destroy,retry,stats:()=>counters};
+  return {show,sleep,destroy,retry,surface:()=>material??=surfaces(),stats:()=>counters};
 }

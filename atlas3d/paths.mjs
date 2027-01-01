@@ -62,7 +62,7 @@ export function paths(p) {
   const saved=new Map(),cache=new WeakMap();
   function profile(points,closed) {
     const old=cache.get(points);
-    if(old&&old.source.length===points.length&&points.every((ll,i)=>
+    if(old&&old.version===p.ground.revision&&old.source.length===points.length&&points.every((ll,i)=>
       ll.lng===old.source[i][0]&&HEIGHT-ll.lat===old.source[i][1]))return old.vertices;
     const source=points.map(ll=>[ll.lng,HEIGHT-ll.lat]);
     const vertices=[],n=source.length;
@@ -72,7 +72,7 @@ export function paths(p) {
       const stops=section(p.ground,x,z,u,v);
       for(let j=0;j<stops.length-1;j++)vertices.push(stops[j]);
     }
-    cache.set(points,{source,vertices});
+    cache.set(points,{source,vertices,version:p.ground.revision});
     return vertices;
   }
   function attach(layer) {

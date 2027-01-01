@@ -35,12 +35,12 @@ function grit() {
 export function landscape(p,phone,invalidate) {
   let alive=true,changed=false;
   const coverage={value:0};
-  const cover=new T.TextureLoader().load(new URL('./cover.png',import.meta.url).href,()=>{
+  const cover=new T.TextureLoader().load(new URL('./cover.png?v=ring1',import.meta.url).href,()=>{
     if(!alive){cover.dispose();return;}
     coverage.value=1;changed=true;invalidate();
   });
   cover.flipY=false;cover.generateMipmaps=false;cover.minFilter=T.LinearFilter;
-  const distant=new T.TextureLoader().load(new URL('./overview.png',import.meta.url).href,()=>{
+  const distant=new T.TextureLoader().load(new URL('./overview.png?v=ring1',import.meta.url).href,()=>{
     if(!alive){distant.dispose();return;}
     changed=true;invalidate();
   });
@@ -168,18 +168,20 @@ export function landscape(p,phone,invalidate) {
     }
     field.needsUpdate=true;
   }
-  function bind(mat) {
+  function bind(mat,survey=null) {
+    mat.customProgramCacheKey=()=>survey?'survey':'atlas';
     mat.onBeforeCompile=shader=>{
       shader.uniforms.contactField={value:field};
       shader.uniforms.overview={value:distant};
       shader.uniforms.fade={value:fade};
       shader.uniforms.contactBox={value:box};
       shader.uniforms.landGrit={value:noise};
-      shader.uniforms.surfaceZones={value:cover};
+      shader.uniforms.surfaceZones={value:survey?.field||cover};
+      shader.uniforms.sectorOrigin={value:survey?.origin||new T.Vector2()};
       shader.uniforms.zonesReady=coverage;
       shader.vertexShader='varying vec2 worldXZ;\n'+shader.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\nworldXZ=position.xz;');
-      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit,surfaceZones;uniform float zonesReady;uniform vec4 contactBox;uniform sampler2D overview;uniform vec2 fade;\n'+shader.fragmentShader
+      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit,surfaceZones;uniform vec2 sectorOrigin;uniform float zonesReady;uniform vec4 contactBox;uniform sampler2D overview;uniform vec2 fade;\n'+shader.fragmentShader
         .replace('#include <map_fragment>',`
           {
             vec2 uv=(worldXZ-contactBox.xy)*contactBox.z;
@@ -228,6 +230,11 @@ export function landscape(p,phone,invalidate) {
             diffuseColor.rgb*=tone;
           }
         `);
+      if(survey)shader.fragmentShader=shader.fragmentShader
+        .replace('worldXZ/vec2(10240.,5720.)','(worldXZ-sectorOrigin)/vec2(1280.,1144.)')
+        .replace('zonesReady*smoothstep','smoothstep')
+        .replace('vec3 tone=earth;', 'vec3 tone=mix(earth,dust,zone.b);')
+        .replace('if(fade.y>0.)','if(false)');
     };
   }
   return {update,bind,consume(){const flag=changed;changed=false;return flag;},reset(){covered.clear();signature='';box.w=0;},dispose(){alive=false;distant.dispose();cover.dispose();noise.dispose();field.dispose();}};
