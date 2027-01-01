@@ -36,7 +36,7 @@ function facade(b,f,wallLength,angle,px,pz,isEnd,damaged) {
       const stair=(i+3)%7===0;
       const burnt=damaged && ((angle===0?i:n-1-i)>=n-3 && rng()<.8);
       const closed=isEnd && n>=3 && (i===0||i===n-1) && !industrial;
-      const door=!isEnd && j===0 && (stair||(n<4&&i===1));
+      const door=!isEnd && j===0 && (stair||(n<5&&i===1));
       const balcony=level>=2 && j>0 && !isEnd && !industrial &&
         (kind==='B'||kind==='P'||kind==='H') && (i%7===1||i%7===3||i%7===6);
       const variant=burnt?6:stair?1:choice(rng,[0,0,0,2,2,3,3,4,7,0,0,5]);

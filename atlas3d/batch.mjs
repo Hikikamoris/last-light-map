@@ -37,7 +37,10 @@ export class Batch {
   }
   drape(a,b,c,d,dy,cell,color,u=1,v=1) {
     const point=([x,z],su,sv)=>[this.x+this.cos*x-this.sin*z,this.z+this.sin*x+this.cos*z,su,sv];
-    const pieces=facets([point(a,0,0),point(b,u,0),point(c,u,v),point(d,0,v)]);
+    this.surface([point(a,0,0),point(b,u,0),point(c,u,v),point(d,0,v)],dy,cell,color);
+  }
+  surface(points,dy,cell,color) {
+    const pieces=facets(points);
     const t=tint(color);
     for(const piece of pieces) {
       const k=this.tiles.length;

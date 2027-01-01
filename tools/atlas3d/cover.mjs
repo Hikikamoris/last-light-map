@@ -20,12 +20,12 @@ export async function cover(sharp,blocks,shore,samples,path){
     for(const [k,x,z,a]of block.details)paint(x,z,['rail','quay'].includes(k)?a*.5+35:49,255);
     for(const [x,z]of block.trees)paint(x,z,24,237);
   }
-  const pixels=Buffer.alloc(w*h*3);
+  const pixels=Buffer.alloc(shore.w*shore.h*3);
   const channel=async(b,s)=>sharp(b,{raw:{width:w,height:h,channels:1}}).blur(s).greyscale().raw().toBuffer();
-  const [flora,model,water]=await Promise.all([channel(samples,2.1),channel(density,1.35),
-    sharp(shore.data,{raw:shore.info}).resize(w,h).greyscale().raw().toBuffer()]);
-  for(let i=0;i<w*h;i++){
-    pixels[3*i]=flora[i];pixels[3*i+1]=water[i];pixels[3*i+2]=model[i];
+  const [flora,model]=await Promise.all([channel(samples,2.1),channel(density,2.2)]);
+  for(let j=0;j<shore.h;j++)for(let i=0;i<shore.w;i++){
+    const k=j*shore.w+i,t=(j>>1)*w+(i>>1);
+    pixels[3*k]=flora[t];pixels[3*k+1]=shore.wet[k];pixels[3*k+2]=model[t];
   }
-  await sharp(pixels,{raw:{width:w,height:h,channels:3}}).png().toFile(path);
+  await sharp(pixels,{raw:{width:shore.w,height:shore.h,channels:3}}).png().toFile(path);
 }

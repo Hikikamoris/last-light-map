@@ -1,3 +1,5 @@
+import {frontage} from './neighbourhood.mjs';
+import {bridge} from './bridge.mjs';
 import {kit,random} from './finish.mjs';
 import {crossing,buffer} from './crossings.mjs';
 import {vehicle} from './vehicles.mjs';
@@ -71,26 +73,29 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
       }
       continue;
     }
-    strip(u,v,-half,half,.117,kit.road,0x777574,(v-u)/11);
-    if(!level)continue;
-    for(const dir of [-1,1]) for(const [a,d] of pieces){
-      const start=Math.max(a,u),end=Math.min(d,v);
-      if(end<=start)continue;
-      strip(start,end,dir*(half+.18),dir*(half+2.35),.22,kit.slab,0xaaa090,(end-start)/6.7);
-      strip(start,end,dir*(half-.13),dir*(half+.18),.34,kit.stone,0xbfb5a4,(end-start)/3);
-      strip(start,end,dir*(half-.56),dir*(half-.11),.154,kit.coal,0x666058,(end-start)/3.2);
-      if(level>1)strip(start,end,dir*(half+2.32),dir*(half+2.78),.16,kit.ground,0x776a57,(end-start)/3.7);
+    // The full-resolution surface is the union of all adjoining roads.
+    if(!level)strip(u,v,-half,half,.117,kit.road,0x777574,(v-u)/11);
+  }
+  if(width<=5&&!dirt){
+    // Round the exposed ends, including the small returns into other paths.
+    for(const [u,skew,dir] of [[0,startSkew,-1],[length,endSkew,1]]){
+      if(skew)continue;
+      for(let j=0;j<6;j++){
+        const at=i=>[u+dir*half*Math.sin(i*Math.PI/6),half*Math.cos(i*Math.PI/6)];
+        const p=at(j),q=at(j+1);
+        b.drape([u,0],p,q,[u,0],.079,kit.slab,0x9a9282);
+      }
     }
   }
   if(dirt||!level||width<8)return;
   for(const [a,d] of pieces) {
     for(let u=Math.max(-phase,Math.floor((phase+a)/10)*10-phase);u<d;u+=10) {
       const part=Math.max(u,a);
-      if(Math.min(u+4,d)-part<1.6)continue;
+      if(Math.min(u+4,d)-part<1.6||part<a+5&&a>0||part+4>d-5&&d<length)continue;
       strip(part,Math.min(u+4,d),-.105,.105,.17,kit.worn,rng()<.13?0xa9a191:0xdfd5c1,1);
     }
     if(level>1&&d-a>13){
-      for(const mid of [a+2,d-2]) {
+      for(const mid of [a+3.1,d-3.1]) {
         if(width<9||mid<4||mid>length-4||rng()<.34)continue;
         for(let l=-half+.84;l<half-.28;l+=1.02)
           strip(mid-1.6,mid+1.6,l,l+.52,.16,kit.worn,rng()<.23?0xc2b7a3:0xddd2bb,1);
@@ -102,7 +107,7 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
     }
   }
   if(level>1)for(let u=22-phase%48;u<length;u+=48) {
-    if(u<0||!pieces.some(([a,d])=>u>=a+.4&&u<=d-.4))continue;
+    if(u<0||!pieces.some(([a,d])=>u>=a+5&&u<=d-5))continue;
     const dir=(Math.round(u+phase)%3)?1:-1;
     const dz=dir*(half+.89);
     b.place(x+c*u-s*dz,z+s*u+c*dz,theta);
@@ -152,24 +157,7 @@ function linear(b,kind,x,z,len,angle,width,level) {
     const slab=(left,right,h,tex,col,rep=3)=>{
       b.drape([a,right],[d,right],[d,left],[a,left],h,tex,col,rep,1);
     };
-    if(kind==='beam'){
-      // Elevated span. The open space below the deck is visible at oblique angles.
-      const k=width/2;
-      for(const dir of [-1,1]) {
-        const q=k*dir;
-        b.quad([a,u+1,q],[d,v+1,q],[d,v+2.35,q],[a,u+2.35,q],kit.worn,0x776b5a,3,1,.6);
-        if(level){
-          b.box(a,u+2.4,q,.22,1.58,.22,iron);
-          b.beam([a,u+3.99,q],[d,v+3.99,q],.15,iron);
-          b.beam([a,u+2.72,q],[d,v+2.72,q],.12,iron);
-        }
-      }
-      b.quad([a,u+2.35,k],[d,v+2.35,k],[d,v+2.35,-k],[a,u+2.35,-k],kit.slab,0xaca396,2,1);
-      if(!j){
-        b.box(a,u-1,0,2.1,2.45,width+.4,0x756d62,kit.stone);
-        b.box(a,u+1.25,0,2.75,.65,width+.93,concrete,kit.slab);
-      }
-    }else if(kind==='quay'||kind==='jetty'||kind==='wall'||kind==='levee') {
+    if(kind==='quay'||kind==='jetty'||kind==='wall'||kind==='levee') {
       const h=kind==='wall'?(width||2.45):kind==='jetty'?2.8:kind==='levee'?4:1.04;
       const k=kind==='wall'?.31:(width||3.1)/2;
       for(const dir of [-1,1]) {
@@ -181,7 +169,10 @@ function linear(b,kind,x,z,len,angle,width,level) {
           b.beam([a,u+h+1.52,q],[d,v+h+1.52,q],.13,iron);
         }
       }
-      slab(-k,k,h,kit.slab,concrete,2);
+      // Match the coping to the surface and close both exposed ends.
+      b.quad([a,u+h,k],[d,v+h,k],[d,v+h,-k],[a,u+h,-k],kit.slab,concrete,2,1);
+      if(!j)b.wall(a,-k,a,k,u-1.6,h+1.6,kit.worn,0x897d6c);
+      if(j===n-1)b.wall(d,k,d,-k,v-1.6,h+1.6,kit.worn,0x897d6c);
     }else if(kind==='conduit'||kind==='pipe'){
       const h=width||2.55;
       const support=height(a+.44);
@@ -214,6 +205,18 @@ function linear(b,kind,x,z,len,angle,width,level) {
 }
 export function prop(b,data,level) {
   const [kind,x,z,w,d]=data;
+  if(['market','garages','kiosk','play','garden','bins'].includes(kind))return frontage(b,data,level);
+  if(kind==='beam')return bridge(b,data,level);
+  if(kind==='paving'){
+    if(!level)return;
+    const finishes=[[.15,kit.slab,0xaaa090,4.7],[.19,kit.stone,0xbfb5a4,3.8],[.13,kit.road,0x777574,9]];
+    for(const [i,[v,f]]of w.entries()){
+      const [dy,id,color,scale]=finishes[i];
+      const p=k=>[v[k*2],v[k*2+1],v[k*2]/scale,v[k*2+1]/scale];
+      for(let j=0;j<f.length;j+=3)b.surface([p(f[j]),p(f[j+1]),p(f[j+2])],dy,id,color);
+    }
+    return;
+  }
   if(kind==='crossing')return crossing(b,data,level);
   if(kind==='buffer')return buffer(b,data,level);
   b.place(x,z);
@@ -224,10 +227,10 @@ export function prop(b,data,level) {
   if(kind==='shell'||kind==='car'||kind==='bus')return vehicle(b,data,level);
   if(kind==='rubble')return aftermath(b,data,level);
   if(kind==='tank')return reservoir(b,w,d,level);
-  if(['wall','quay','jetty','pipe','conduit','levee','fence','rail','beam'].includes(kind))
+  if(['wall','quay','jetty','pipe','conduit','levee','fence','rail'].includes(kind))
     return linear(b,kind,x,z,w,d,data[5],level);
   if(kind==='court'){
-    b.floor(0,.36,0,w,d,kit.court,0x9c988b);
+    b.drape([-w/2,d/2],[w/2,d/2],[w/2,-d/2],[-w/2,-d/2],.36,kit.court,0x9c988b);
     for(const dir of [-1,1]){
       b.box(dir*(w*.44),.3,0,.32,5.4,.32,iron);
       b.box(dir*(w*.44),4.97,0,.19,2.6,4.3,concrete);
@@ -239,10 +242,15 @@ export function prop(b,data,level) {
       b.box(0,4,dir*d/2,w,.08,.11,iron);
     }
   } else if (kind==='pool') {
-    b.box(0,-.3,0,w,.83,d,0xc7c0ad,kit.stone,kit.slab,0x799191);
+    // A pool must be level and clear the highest terrain vertex under its rim.
+    let top=b.y;
+    for(let i=-w/2;i<w/2+3;i+=3)for(let j=-d/2;j<d/2+3;j+=3)
+      top=Math.max(top,b.height(x+i,z+j));
+    b.place(x,z,0,top);
+    b.box(0,-3,0,w,3.53,d,0xc7c0ad,kit.stone,kit.slab,0x709195);
     for(const dir of [-1,1]) {
-      b.box(0,.1,dir*d/2,w+2,1.1,1.1,concrete);
-      b.box(dir*w/2,.1,0,1.1,1.1,d,concrete);
+      b.box(0,-3,dir*d/2,w+1.1,4.2,1.1,concrete);
+      b.box(dir*w/2,-3,0,1.1,4.2,d-1.1,concrete);
     }
   } else if (kind==='fountain'){
     b.cylinder(0,-.47,0,w,1.11,concrete,32,w,kit.stone,0xbab2a7);

@@ -34,7 +34,9 @@ function partition(block) {
       include(x,z,w+2,w+2,11);include(a,b,w+2,w+2,11);
     }
     for(const [kind,x,z,len,angle] of cell.details) {
-      if(kind==='crossing')include(x,z,36,36,11);
+      if(['market','garages','kiosk','garden','bins','play'].includes(kind))include(x,z,30,30,13);
+      else if(kind==='paving')include(x,z,81,73,1);
+      else if(kind==='crossing')include(x,z,36,36,11);
       else if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
         include(x,z,Math.abs(Math.cos(angle))*len*.5+7,Math.abs(Math.sin(angle))*len*.5+7,11);
       }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','logs','switchyard','rubble','shell'].includes(kind)){
@@ -96,6 +98,9 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     clearTimeout(errors.get(id));errors.delete(id);retried.delete(id);
   }
   function retry() {
+    // Publish the queued retry before the next animation frame. A stale
+    // idle snapshot must not report the failed block as already reloaded.
+    if(errors.size)counters={...counters,loading:true};
     for(const id of errors.keys())clearError(id);
     dirty();
   }

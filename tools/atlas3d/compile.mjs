@@ -1,8 +1,11 @@
 // Optional authoring tool. Runtime needs no Node, package manager or native dependencies.
-// node tools/atlas3d/compile.mjs (sharp is used to read the public v14 detail samples only).
+// node tools/atlas3d/compile.mjs (authoring dependencies: sharp and clipper-lib).
 import {createRequire} from 'node:module';
 import {writeFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {waterways} from './hydrology.mjs';
+import {paving} from './paving.mjs';
+import {lots} from './lots.mjs';
 import {cover} from './cover.mjs';
 import {connect} from './connections.mjs';
 import {survey} from './survey.mjs';
@@ -20,6 +23,7 @@ function add(type,x,z,value) {
 }
 // Long physical structures are segmented before partitioning. The cell of
 // the midpoint owns each segment, avoiding double objects at streaming seams.
+const spans=[];
 const lines=new Set(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee']);
 function features(details,ox,oz) {
   for(const [kind,x,z,...args] of details) {
@@ -38,10 +42,13 @@ function features(details,ox,oz) {
     const [ex,ez,width]=args,dx=ex-x,dz=ez-z;
     if(kind==='rail')tracks.push([width||2.6,x+ox,z+oz,ex+ox,ez+oz]);
     const length=Math.hypot(dx,dz),n=Math.ceil(length/93);
+    const match=(px,pz)=>details.some(t=>t[0]===kind&&t[5]===width&&
+      (t[1]===px&&t[2]===pz&&px===ex&&pz===ez||t[3]===px&&t[4]===pz&&px===x&&pz===z));
+    if(kind==='beam')spans.push({x:x+ox,z:z+oz,dx,dz,length,width});
     for(let i=0;i<n;i++) {
       const px=ox+x+dx*(i+.5)/n,pz=oz+z+dz*(i+.5)/n;
       const round=v=>Math.round(v*1000)/1000;
-      add('details',px,pz,[kind,round(px),round(pz),round(length/n),round(Math.atan2(dz,dx)),width||0]);
+      add('details',px,pz,[kind,round(px),round(pz),round(length/n),round(Math.atan2(dz,dx)),width||0,...(kind==='beam'?[i===0&&!match(x,z),i===n-1&&!match(ex,ez)]:[])]);
     }
   }
 }
@@ -74,9 +81,27 @@ function blocked(x,z,list,roads) {
 }
 // Miter each bend and trim pavements at actual intersections. A long street
 // can be streamed in pieces without resetting its lane markings in every piece.
+// Preserve street axes. Only trim the tips of walking-path bends, never
+// displace the first or last point (front door or street connection).
+function roundWalk(line){
+  if(line[0]>5||line.length<7)return line;
+  const path=line.slice(0,3);
+  for(let i=3;i<line.length-2;i+=2){
+    const x=line[i],z=line[i+1],u=line[i-2]-x,v=line[i-1]-z,a=line[i+2]-x,b=line[i+3]-z;
+    const l=Math.hypot(u,v),r=Math.hypot(a,b),cos=(u*a+v*b)/(l*r);
+    const radius=Math.min(.29*l,.29*r,line[0]*.85);
+    if(cos<-.93||cos>.14||radius<line[0]*.55){path.push(x,z);continue;}
+    for(const t of [0,.5,1]){
+      const f=radius*(1-t)**2/l,g=radius*t*t/r;
+      path.push(x+f*u+g*a,z+f*v+g*b);
+    }
+  }
+  path.push(...line.slice(-2));path.dirt=line.dirt;
+  return path;
+}
 function section(lines) {
   const edges=[];
-  for(const line of lines) {
+  for(const line of lines.map(roundWalk)) {
     const [w,...points]=line;
     let path=0;
     for(let i=2;i<points.length;i+=2) {
@@ -112,6 +137,14 @@ function section(lines) {
       const side=Math.abs((c.x-x)*dz-(c.z-z)*dx)/len;
       const half=(4+Math.abs(Math.cos(c.rail-c.angle))*(w*.5+2.6))/Math.abs(Math.sin(c.rail-c.angle))+2;
       if(side<3&&u>=-half&&u<=len+half)gaps.push([u-half,u+half]);
+    }
+    // Keep poles and zebras off the structure and its ramp transitions.
+    for(const t of spans){
+      const offset=((t.x-x)*dx+(t.z-z)*dz)/len;
+      const side=Math.abs((t.x-x)*dz-(t.z-z)*dx)/len;
+      const cos=(t.dx*dx+t.dz*dz)/(len*t.length);
+      if(side<t.width/2+3&&Math.abs(cos)>.95)
+        gaps.push([Math.min(offset,offset+cos*t.length)-6,Math.max(offset,offset+cos*t.length)+6]);
     }
     // A sliver of kerb between two junctions is not a pedestrian island.
     gaps.sort((a,b)=>a[0]-b[0]);
@@ -180,11 +213,13 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
 }
 const mask=await sharp(fileURLToPath(new URL('../../assets/atmosphere/shoreline.png',import.meta.url)))
   .extractChannel('alpha').raw().toBuffer({resolveWithObject:true});
-const wet=(x,z)=>mask.data[Math.floor(z/5720*mask.info.height)*mask.info.width+Math.floor(x/10240*mask.info.width)]>72;
+const shore=waterways(mask),wet=shore.at;
 const crossings=connect(network,tracks,blocks,wet,add);
-count.trees=[...blocks.values()].reduce((s,b)=>s+b.trees.length,0);
 section(network);
-await cover(sharp,blocks,mask,samples,fileURLToPath(new URL('../cover.png',out)));
+lots(blocks,wet,add);
+count.trees=[...blocks.values()].reduce((s,b)=>s+b.trees.length,0);
+await cover(sharp,blocks,shore,samples,fileURLToPath(new URL('../cover.png',out)));
+paving(network,tracks,spans,add);
 const index=[];
 for(const [id,block] of [...blocks].sort(([a],[b])=>a.localeCompare(b))) {
   index.push([id,block.buildings.length+block.streets.length+block.details.length,block.trees.length]);

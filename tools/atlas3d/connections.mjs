@@ -25,8 +25,8 @@ export function intersect(r,t){
 }
 export function connect(network,tracks,blocks,wet,add){
   const rails=segments(tracks),edges=segments(network);
-  const houses=[...blocks.values()].flatMap(b=>b.buildings).map(([x,z,w,d,,kind,,a=0])=>
-    ({x,z,w,d,kind,c:Math.cos(a*Math.PI/180),s:Math.sin(a*Math.PI/180)}));
+  const houses=[...blocks.values()].flatMap(b=>b.buildings).map(([x,z,w,d,,kind,cut=0,a=0])=>
+    ({x,z,w,d,kind,cut,c:Math.cos(a*Math.PI/180),s:Math.sin(a*Math.PI/180)}));
   const edge=(x,z)=>Math.min(x,z,10240-x,5720-z)<2;
   const links=[];
   function link(w,x,z,a,b,dirt=0){
@@ -87,23 +87,84 @@ export function connect(network,tracks,blocks,wet,add){
       }
     }
   }
-  // Short walks from the accessible frontage to the nearest street.
-  // Never send a pedestrian connector over water, through a house or over rail.
+  // Match the door bays used by building.mjs and rural.mjs. A connector
+  // goes directly to a walk, or around a corner if the road is behind us.
+  const unserved=[];
   for(const h of houses){
-    if(!['P','B','H','A','L'].includes(h.kind))continue;
-    const radius=34+Math.hypot(h.w,h.d)/2;
-    const near=options(h.x,h.z,null,radius).filter(t=>t.e.w>=5&&!t.e.line.dirt);
-    for(const {a,b}of near){
-      const x=a-h.x,z=b-h.z,u=x*h.c+z*h.s,v=-x*h.s+z*h.c;
-      const clamp=(n,m)=>Math.max(-m,Math.min(m,n));
-      const i=clamp(u,h.w/2+1),j=clamp(v,h.d/2+1);
-      const sx=h.x+i*h.c-j*h.s,sz=h.z+i*h.s+j*h.c;
-      const length=Math.hypot(a-sx,b-sz);
-      if(length<4)break;
-      if(length>34||options(sx,sz,null,4).some(t=>t.e.w<5))continue;
-      if(link(2.1,sx,sz,a,b))break;
+    if(!['P','B','H','A','V','L'].includes(h.kind))continue;
+    const rural=['L','V'].includes(h.kind),w=Math.max(h.w,h.d),d=Math.min(h.w,h.d);
+    const turn=(h.d>h.w?Math.PI/2:0)+(h.cut<0?Math.PI:0);
+    const rot=Math.atan2(h.s,h.c)+turn,c=Math.cos(rot),s=Math.sin(rot);
+    const point=(u,v)=>[h.x+c*u-s*v,h.z+s*u+c*v];
+    const span=w*(1-Math.abs(h.cut));
+    if(span<3)continue;
+    const cols=Math.max(rural?1:2,Math.round(span/(rural?h.kind==='V'?6.55:8.2:5.25)));
+    const candidates=[],starts=[],width=rural?1.82:2.27;
+    for(const dir of rural?[1]:[-1,1])for(let i=0;i<cols;i++){
+      if(rural?i!==Math.floor(cols/2):(i+3)%7!==0&&!(cols<5&&i===1))continue;
+      const u=(span-w)/2+dir*span*((i+.5)/cols-.5),v=dir*(d/2+1);
+      const start=point(u,v);starts.push(start);
+      for(const mid of [start,point(-w/2-3,dir*(d/2+4)),point(w/2+3,dir*(d/2+4))]){
+        const bend=mid===start?0:Math.hypot(start[0]-mid[0],start[1]-mid[1]);
+        const limit=h.kind==='L'?36:rural?110:88;
+        if(bend>=limit)continue;
+        for(const goal of options(...mid,null,limit-bend).slice(0,8)){
+          const {a,b,e}=goal;
+          candidates.push({start,mid,end:[a,b],bend,score:bend+goal.d+(bend?7:0),close:goal.d<e.w/2+.24});
+        }
+      }
     }
+    const served=candidates.sort((a,b)=>a.score-b.score).some(({start,mid,end,bend,close})=>{
+      const n=links.length,m=edges.length;
+      if(bend&&!link(width,...start,...mid))return false;
+      if(close||link(width,...mid,...end))return true;
+      links.length=n;edges.length=m;return false;
+    });
+    if(!served&&h.kind!=='L')unserved.push({h,starts});
   }
+  // A second pass can join a neighbouring path that was missing when a
+  // house was visited. Route around wings with a local visibility graph.
+  function detour(h,starts){
+    const corners=houses.filter(q=>Math.hypot(h.x-q.x,h.z-q.z)<95).flatMap(q=>
+      [-1,1].flatMap(dir=>[[q.x+dir*(q.w/2+4),q.z],[q.x,q.z+dir*(q.d/2+4)]]));
+    for(const o of houses){
+      if(Math.hypot(h.x-o.x,h.z-o.z)>154)continue;
+      for(const i of [-1,1])for(const j of [-1,1]){
+        const u=(o.w/2+3)*i,v=(o.d/2+3)*j;
+        corners.push([o.x+o.c*u-o.s*v,o.z+o.s*u+o.c*v]);
+      }
+    }
+    const queue=starts.map(p=>({p,cost:0,path:[p]})),seen=new Set();
+    function can(p,q){
+      if(!link(1.7,...p,...q))return false;
+      links.pop();edges.pop();return true;
+    }
+    let best=h.kind==='V'?245:168,route;
+    while(queue.length){
+      queue.sort((a,b)=>b.cost-a.cost);
+      const {p,cost,path}=queue.pop();
+      if(seen.has(p)||cost>=best)continue;
+      seen.add(p);
+      for(const t of options(...p,null,best-cost)){
+        for(const q of [[t.a,t.b],[t.e.x,t.e.z],[t.e.x+t.e.dx,t.e.z+t.e.dz]]){
+          const score=cost+Math.hypot(p[0]-q[0],p[1]-q[1]);
+          if(score<best&&can(p,q)){
+            best=score;route=[...path,q];
+          }
+        }
+      }
+      for(const q of corners){
+        if(seen.has(q))continue;
+        const next=cost+3+Math.hypot(q[0]-p[0],q[1]-p[1]);
+        if(next<best&&can(p,q))queue.push({p:q,cost:next,path:[...path,q]});
+      }
+    }
+    if(!route)return false;
+    for(let i=1;i<route.length;i++)link(1.7,...route[i-1],...route[i]);
+    return true;
+  }
+  const missing=unserved.filter(({h,starts})=>!detour(h,starts));
+  console.log('Residential entrances without an approach',missing.map(({h})=>[h.kind,h.x,h.z]));
   network.push(...links);
   // Remove only modelled vegetation in the newly surveyed rights of way.
   for(const block of blocks.values()){

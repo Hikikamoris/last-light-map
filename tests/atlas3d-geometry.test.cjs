@@ -123,6 +123,57 @@ test('DEI / every road and foot crossing has a fitted deck and no phantom decks'
   assert.equal(used.size,decks.length);
 });
 
+test('DEI / close-range surfaces span the road network including bridges and tile boundaries',()=>{
+  const surfaces=new Map(),bridges=[];
+  for(const [kind,x,z,len,angle,width]of details){
+    if(kind==='paving')surfaces.set(Math.floor(x/160)+64*Math.floor(z/143),len[2]);
+    if(kind==='beam'){
+      const u=Math.cos(angle)*len/2,v=Math.sin(angle)*len/2;
+      bridges.push([width,x-u,z-v,x+u,z+v]);
+    }
+  }
+  function contains(x,z){
+    const patch=surfaces.get(Math.floor(x/160)+64*Math.floor(z/143));
+    if(!patch)return false;
+    const [v,f]=patch;
+    function area(i,j){return (v[i*2]-x)*(v[j*2+1]-z)-(v[j*2]-x)*(v[i*2+1]-z);}
+    for(let i=0;i<f.length;i+=3){
+      const a=area(f[i],f[i+1]),b=area(f[i+1],f[i+2]),c=area(f[i+2],f[i]);
+      if(Math.max(a,b,c)<=.001||Math.min(a,b,c)>=-.001)return true;
+    }
+    return false;
+  }
+  for(const [w,x,z,a,b,,,,,dirt]of roads){
+    if(w<=5||dirt)continue;
+    const n=Math.ceil(Math.hypot(x-a,z-b)/3);
+    for(let i=0;i<n;i++){
+      const u=x+(a-x)*(i+.5)/n,v=z+(b-z)*(i+.5)/n;
+      if(u<0||u>=10240||v<0||v>=5720)continue;
+      assert(contains(u,v)||bridges.some(t=>distance(t,u,v)<t[0]/2+2.6),'no surface at '+[u,v]);
+    }
+  }
+});
+test('DEI / industrial canal follows the quay on both sides of each bridge',async()=>{
+  const {waterways}=await import('../tools/atlas3d/hydrology.mjs');
+  const shore=waterways({info:{width:1,height:1},data:[0]});
+  for(let x=3808;x<4296;x+=2)assert(shore.at(x,2918),'canal x='+x);
+  for(let z=2920;z<3440;z+=2)assert(shore.at(4192,z),'canal z='+z);
+  for(const x of [3637,3702,3770])assert(shore.at(x,2918));
+  for(const [x,z]of [[3900,2949],[4230,3125],[4160,3125],[3930,2892]])assert(!shore.at(x,z));
+});
+test('DEI / decorative parcels have a facing road and no centreline through the lot',()=>{
+  const kinds=new Set(['market','kiosk','garages','play','bins','garden']);
+  const stock=new Set();
+  for(const [kind,x,z,w,d,a,i]of details){
+    if(!kinds.has(kind))continue;
+    stock.add(kind+i);
+    const u=x-Math.sin(a)*d/2,v=z+Math.cos(a)*d/2;
+    assert(roads.some(t=>distance(t,u,v)<t[0]*.51+3.3),kind+' approach '+[x,z]);
+    assert(!roads.some(t=>distance(t,x,z)<Math.min(w,d)*.49),kind+' across street '+[x,z]);
+  }
+  for(const kind of kinds)for(const i of [0,1])assert(stock.has(kind+i));
+});
+
 function inside(h,x,z) {
   const [a,b,w,d,,,,rotation]=h,r=(rotation||0)*Math.PI/180,u=x-a,v=z-b;
   return Math.min(w/2-Math.abs(u*Math.cos(r)+v*Math.sin(r)),d/2-Math.abs(-u*Math.sin(r)+v*Math.cos(r)));
@@ -207,7 +258,7 @@ test('DEI / generate all three levels of each structure without non-finite verti
         for(const row of items.slice(i,i+18)){
           const before=b.pos.length;
           generate(b,row,level);
-          if(level===2&&row[0]!=='yard'&&b.pos.length===before)assert.fail('no geometry '+row);
+          if(level===2&&items!==roads&&row[0]!=='yard'&&b.pos.length===before)assert.fail('no geometry '+row);
         }
         if(!b.pos.length)continue;
         const mesh=b.build();

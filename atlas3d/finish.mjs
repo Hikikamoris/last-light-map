@@ -8,7 +8,7 @@ export function random(seed) {
 }
 export const kit={stone:0,brick:1,plaster:2,steel:3,felt:4,road:5,slab:6,paint:7,
   door:32,metalDoor:33,garage:34,siding:35,glass:36,vent:37,tiles:38,worn:39,
-  court:40,clear:41,blister:42,stairs:43,crack:44,ground:45,coal:46,glasshouse:47};
+  court:40,clear:41,blister:42,signs:43,crack:44,ground:45,coal:46,glasshouse:47};
 
 // Deterministic diffuse swatches. Holes, projections and silhouettes are meshes.
 export function swatches() {
@@ -197,7 +197,24 @@ export function swatches() {
     }
     else if(id===41)rect(0,0,256,256,'#fff');
     else if(id===42){base(3);rust();rust();rust();weather(55);}
-    else if(id===43){base(0);for(let i=0;i<256;i+=40)seam(0,i,256,7);}
+    else if(id===43){
+      // Four letterboards share one unused cell. Painted locally, no fonts or logos fetched.
+      for(const [i,title] of ['Пятёрочка','МАГНИТ','ГАЗЕТЫ','ТАБАК'].entries()){
+        const y=4+62*i,bg=['#266040','#ad302a','#294b62','#6d3023'][i];
+        rect(0,y-4,256,69,bg);
+        g.fillStyle='#fff2d5';g.textAlign='center';g.textBaseline='middle';
+        if(i<2){
+          g.beginPath();
+          if(!i)g.arc(33,y+31,23,0,Math.PI*2);else g.roundRect(11,y+9,44,44,9);
+          g.fill();g.fillStyle='#b43124';g.font='900 38px Arial';
+          g.fillText(i?'М':'5',33,y+33,38);
+          if(!i){g.fillStyle='#8cba52';g.beginPath();g.ellipse(47,y+12,11,5,-.5,0,Math.PI*2);g.fill();}
+        }
+        g.fillStyle='#fff4d9';g.font=i<2?'bold 38px Arial':'bold 44px Arial';
+        g.fillText(title,i<2?154:128,y+34,i<2?184:218);
+      }
+      weather(9);
+    }
     else if(id===44||id===46){base(5);rust();spots(360,12,12,'#1b140c55');}
     else if(id===45){base(5);spots(550,4,12,'#b3a77466');}
     else {base(3);for(let x=0;x<256;x+=32)for(let y=0;y<256;y+=42)rect(x+1,y+2,29,39,'#222c2cca');}

@@ -56,7 +56,7 @@ export function landscape(p,phone,invalidate) {
   let signature='';
   const covered=new Map();
   function update(cells) {
-    const strength=clamp((p.zoom-3.52)/.67,0,1);
+    const strength=clamp((p.zoom-3.16)/.89,0,1);
     box.w=strength;
     if(!strength)return;
     const radius=UNIT*Math.hypot(p.w,p.h/p.ct)/p.scale*.7+140;
@@ -230,12 +230,13 @@ export function landscape(p,phone,invalidate) {
             // Replace old aerial roofs, roads, fallen branches and shadows
             // under the 3D survey. Macro colour is shared across the atlas.
             vec3 zone=texture2D(surfaceZones,worldXZ/vec2(10240.,5720.)).rgb;
-            float coverage=zonesReady*smoothstep(.02,.62,zone.b);
-            float wet=zonesReady*smoothstep(.16,.36,zone.g);
+            float coverage=zonesReady;
+            float wet=zonesReady*smoothstep(.35,.63,zone.g);
             vec3 clumps=texture2D(landGrit,worldXZ*.0054+vec2(.17,.61)).rgb;
             float meadow=smoothstep(.035,.65,zone.r+.85*(clumps.r-.5)+.52*mottle+.12);
             vec3 earth=mix(vec3(.113,.094,.069),vec3(.062,.068,.035),meadow);
             float grassBlade=smoothstep(.52,.92,dirt.b+.25*(tufts.b-.5));
+            earth*=mix(.85,1.05,zone.b);
             earth*=clamp(.97+.71*mottle+.74*fleck+.44*(clumps.b-.5),.44,1.56);
             earth+=vec3(.047,.051,.023)*grassBlade*meadow;
             earth+=vec3(.042,.036,.027)*dirt.a;
@@ -262,6 +263,8 @@ export function landscape(p,phone,invalidate) {
             // The shoreline includes the narrow industrial canal. Distrust
             // isolated bright marks, retaining dark water and animated ripples.
             vec3 waterTone=vec3(.010,.016,.018)*(.84+.21*wear.b+.36*fleck);
+            float ripple=texture2D(landGrit,worldXZ*vec2(.029,.24)).g;
+            waterTone+=vec3(.014,.019,.019)*smoothstep(.52,.78,ripple)*(.4+wear.b);
             tone=mix(tone,waterTone,wet);
             diffuseColor.rgb=mix(diffuseColor.rgb,tone,contactBox.w);
           }
