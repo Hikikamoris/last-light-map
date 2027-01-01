@@ -35,10 +35,12 @@ from('vendor/leaflet-1.9.4',/^(leaflet\.js|LICENSE)$/);
 from('vendor/three-0.180.0',/^(three\.(module|core)\.min\.js|LICENSE)$/);
 from('tools/atlas3d',/^(preview\.cjs|space\.js|fixture\.js|DEI-3D\.cmd)$/);
 fs.writeFileSync(path.join(out,'DEI-3D.cmd'),'@echo off\r\nsetlocal\r\ncd /d "%~dp0tools\\atlas3d"\r\ncall DEI-3D.cmd\r\n');
+fs.writeFileSync(path.join(out,'DEI-3D-Chrome.cmd'),'@echo off\r\nsetlocal\r\ncd /d "%~dp0tools\\atlas3d"\r\ncall DEI-3D.cmd --chrome\r\n');
 fs.writeFileSync(path.join(out,'START.txt'),'\ufeff'+[
   'Divide et Impera · Последний рассвет', '',
   'Распакуйте архив целиком. В Windows запустите DEI-3D.cmd. Нужны Node.js и браузер с WebGL 2.',
-  'Сервер доступен только на этом компьютере по адресу http://127.0.0.1:48637/#map',
+  'Для Google Chrome используйте DEI-3D-Chrome.cmd вместо обычного запуска. Если Chrome не найден, откроется основной браузер.',
+  'Сервер работает только на этом компьютере. Если порт 48637 занят, новый адрес появится в окне запуска.',
   'Чтобы завершить демонстрацию, закройте окно запуска. Открывать app.html как файл не нужно.', '',
   'Колесо или щипок меняют масштаб. Клик по земле задаёт центр. Q и E поворачивают камеру.',
   'Кнопка «i» открывает ракурсы и наклон. В редакторе перемещайте центр правой кнопкой мыши.',

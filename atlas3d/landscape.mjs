@@ -47,6 +47,7 @@ export function landscape(p,phone) {
   gradient.addColorStop(.72,'#3a005a71');gradient.addColorStop(1,'#21003500');
   ctx.fillStyle=gradient;ctx.fillRect(0,0,48,48);
   let signature='';
+  const covered=new Map();
   function update(cells) {
     const strength=clamp((p.zoom-3.52)/.67,0,1);
     box.w=strength;
@@ -56,9 +57,13 @@ export function landscape(p,phone) {
     const hop=extent/8;
     const x=Math.round(p.x*UNIT/hop)*hop-extent*.5;
     const z=Math.round(p.z*UNIT/hop)*hop-extent*.5;
-    const next=[x,z,extent,...cells.map(c=>c.id).sort()].join('/');
-    if(signature===next)return;
-    signature=next;
+    // Turning in place only changes which cells are visible. Reuse
+    // contacts for the same snapped square until new objects enter it.
+    const next=[x,z,extent].join('/');
+    if(signature!==next){covered.clear();signature=next;}
+    else if(cells.every(c=>covered.has(c.id)))return;
+    for(const c of cells)covered.set(c.id,c);
+    cells=[...covered.values()];
     box.set(x,z,1/extent,strength);
     g.setTransform(1,0,0,1,0,0);
     g.fillStyle='black';g.fillRect(0,0,size,size);
@@ -236,5 +241,5 @@ export function landscape(p,phone) {
         `);
     };
   }
-  return {update,bind,reset(){signature='';box.w=0;},dispose(){noise.dispose();field.dispose();}};
+  return {update,bind,reset(){covered.clear();signature='';box.w=0;},dispose(){noise.dispose();field.dispose();}};
 }

@@ -34,7 +34,7 @@ export async function createView(map,feedback,fail) {
   let tween=null,observing=false,fitted=null;
   const scene=makeScene(map,p,dirty,fail);
   const observer=new ResizeObserver(resize);
-  const season=new MutationObserver(dirty);
+  const season=new MutationObserver(scene.invalidate);
   const visible=()=>!closed && !document.hidden && host.clientWidth && host.clientHeight;
   const pose=()=>({x:p.x,z:p.z,zoom:p.zoom,yaw:p.yaw,tilt:p.tilt});
   function limited(q) {
@@ -80,10 +80,10 @@ export async function createView(map,feedback,fail) {
       if(change) {
         adapter.paint(); change=false;
         clearTimeout(settler);
-        settler=setTimeout(()=>{if(!closed) {adapter.settle();host.classList.remove('dei-aim');}},110);
+        settler=setTimeout(()=>{if(!closed) {adapter.settle();scene.settle();host.classList.remove('dei-aim');}},110);
       }
       adapter.syncTiles();
-      const repeat=scene.draw(adapter.rasters,now/1000,!reduce.matches);
+      const repeat=scene.draw(adapter.rasters,now/1000,!reduce.matches,!!tween||host.classList.contains("dei-drag"));
       feedback(status());
       if(tween)dirty();
       else if(repeat)timer=setTimeout(dirty,repeat);
@@ -99,7 +99,7 @@ export async function createView(map,feedback,fail) {
   function animate(next) {
     fitted=null;
     const target=limited({...goal(),...next});
-    if(reduce.matches) {set(target);return;}
+    if(reduce.matches||scene.software) {set(target);return;}
     host.classList.add('dei-aim');
     tween={from:pose(),to:target,begin:performance.now(),duration:next.tilt==null?220:350};
     dirty();
@@ -130,7 +130,7 @@ export async function createView(map,feedback,fail) {
   function start(openDemo) {
     host.classList.add('dei3d-active');
     host.append(focal);
-    adapter=bindProjection(map,p,{set,scale,fit,resize,dirty});
+    adapter=bindProjection(map,p,{set,scale,fit,resize,dirty:scene.invalidate});
     stopInput=input(map,p,{set,animate,turn,scale,goal,cancelMotion(){tween=null;}});
     observer.observe(host);
     season.observe(host,{attributes:true,attributeFilter:['data-season']});

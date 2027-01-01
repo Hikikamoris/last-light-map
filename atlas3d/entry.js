@@ -70,7 +70,8 @@
       }
       retry.hidden=!s.missing;label.hidden=!!s.missing;
       const text=s.loading?'Загружаем участок…':s.detailed?'DEI · условные модели':'Рельеф · условная высота';
-      if (text!==label.textContent) label.textContent=text;
+      const message=s.software&&!s.loading?'Без ускорения GPU · см. ⓘ':text;
+      if (message!==label.textContent) label.textContent=message;
     }
     function stop(error) {
       cancelled=true;
@@ -115,6 +116,11 @@
         '<p>Перетаскивайте карту пальцем или мышью. Щипок и колесо меняют масштаб. Q и E поворачивают карту вокруг центра.</p>'+
         '<p>Клик по земле выбирает центр. В карточке метки нажмите «В центр обзора». В редакторе используйте правую кнопку или Shift и клик. Ластик находится на панели инструментов.</p>'+
         '<p>Контуры восстановлены по видимым крышам. Высоты, фасады, растительность и детали дворов условны. Вне реконструкции видна исходная карта.</p>';
+      if(view.status().software) {
+        const warning=document.createElement('p');
+        warning.textContent='Браузер рисует 3D на процессоре. Для плавной работы включите аппаратное ускорение в настройках браузера и перезапустите его. На Windows можно открыть демо через DEI-3D-Chrome.cmd.';
+        tip.prepend(warning);
+      }
       const list=tip.querySelector('.dei-places');
       for(const [id,title] of places){
         const b=document.createElement('button');

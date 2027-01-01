@@ -57,6 +57,30 @@ async function point(page,id,x,z) {
 async function drag(page,a,b){
   await page.mouse.move(...a); await page.mouse.down();await page.mouse.move(...b,{steps:8});await page.mouse.up();
 }
+test('3D / mobile city pan reuses the public buffer without drifting or exposing edges',opts,async t=>{
+  const {page,clean}=await demo(t,{phone:true,path:''});
+  await ready(page,'map',true);
+  await page.waitForTimeout(500);
+  const check=await page.evaluate(async()=>{
+    const v=LLAtlas3D.status(map), ll=[715-v.z,v.x];
+    let drift=0,gap=0;
+    for(let i=0;i<25;i++){
+      const dx=78*Math.sin(i*Math.PI/12);
+      map.setView([715-v.z,v.x+dx/2**v.zoom],v.zoom);
+      await new Promise(requestAnimationFrame);
+      const r=$('map').getBoundingClientRect(), c=document.querySelector('#map canvas.dei-gl').getBoundingClientRect();
+      const m=map.latLngToContainerPoint(ll);
+      drift=Math.max(drift,Math.abs(c.x+c.width/2-r.x-m.x),Math.abs(c.y+c.height/2-r.y-m.y));
+      gap=Math.max(gap,c.left-r.left,c.top-r.top,r.right-c.right,r.bottom-c.bottom);
+    }
+    const a=LLAtlas3D.status(map);
+    return {drift,gap,reused:a.reused-v.reused,paint:a.rendered-v.rendered};
+  });
+  assert(check.drift<.15&&check.gap<.15&&check.reused>=18&&check.paint<=6,JSON.stringify(check));
+  await mode(page,'map');
+  assert.equal(await page.locator('#map .dei-public-source,#map .dei-gl').count(),0);
+  clean();
+});
 test('3D / tilted view holds the selected ground point through Q/E, zoom, reset and fallback',opts,async t=>{
   const {page,requests,clean}=await demo(t);
   assert(!requests.some(r=>r.includes('/three-')||r.includes('/blocks/')));
@@ -497,8 +521,10 @@ test('3D / initial mobile pan cannot outlive the camera, marker focus holds on o
       const pos=map.latLngToContainerPoint([715-view.z,view.x]);
       const role=$('demo-role').getBoundingClientRect(),bell=$('bell').getBoundingClientRect();
       return {delta:Math.max(Math.abs(c.lng-view.x),Math.abs(c.lat+view.z-715),
-        Math.abs(pane.x-canvas.x),Math.abs(pane.y-canvas.y),
-        Math.abs(pane.width-canvas.width),Math.abs(pane.height-canvas.height),
+        // The WebGL surface extends beyond the viewport by a symmetric guard band.
+        Math.abs(pane.x+pane.width/2-canvas.x-canvas.width/2),
+        Math.abs(pane.y+pane.height/2-canvas.y-canvas.height/2),
+        pane.width-canvas.width,pane.height-canvas.height,
         Math.abs(pos.x-pane.width/2),Math.abs(pos.y-pane.height/2)),
         covered:bell.right>role.left&&role.right>bell.left&&role.bottom>bell.top&&bell.bottom>role.top,
         roleWidth:role.width,offset:map._getMapPanePos()};
@@ -516,7 +542,8 @@ test('3D / initial mobile pan cannot outlive the camera, marker focus holds on o
   assert.deepEqual([marker.x,marker.z,marker.yaw],[468,332,-4]);
   for(const [width,height] of [[320,681],[844,391],[390,844]]){
     await page.setViewportSize({width,height});
-    await page.waitForFunction(w=>$('map').clientWidth===w&&document.querySelector('#map canvas.dei-gl').clientWidth===w,width);
+    await page.waitForFunction(w=>$('map').clientWidth===w&&document.querySelector('#map canvas.dei-gl').clientWidth>=w&&
+      document.querySelector('#map canvas.dei-weather').clientWidth===w,width);
     await ready(page);await check();
   }
   await mode(page,'map');

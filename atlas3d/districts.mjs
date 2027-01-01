@@ -184,7 +184,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     run();
     // Coalesce multiple worker replies before uploading the next batch
     // and refreshing the shadow map. Always paint the last reply.
-    if(!busy || batch>=6 || performance.now()-lastPaint>80)dirty();
+    if(!busy || batch>=12 || performance.now()-lastPaint>95)dirty();
   }
   function run() {
     if(closed||busy)return;
@@ -214,7 +214,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     const pending=[],needed=new Set(),cells=[];
     let missing=false;
     const visible=p.box();
-    if(p.zoom>=2.35 && visible.x0<1280 && visible.z0<715 && visible.x1>0 && visible.z1>0) {
+    if(p.publicFrame && p.zoom>=2.35 && visible.x0<1280 && visible.z0<715 && visible.x1>0 && visible.z1>0) {
       if(!index){
         needed.add('index');
         if(!requests.has('index')&&!errors.has('index'))load('index');

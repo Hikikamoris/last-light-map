@@ -34,19 +34,28 @@ export function bindProjection(map, p, hooks) {
   const mask=host.querySelector('mask[id^="recon-mask-"]');
   const alpha=mask?.querySelector('image');
   const shape=host.querySelector('.recon-mist');
+  const webglTiles=new Set();
   function attach(layer) {
     vectors.attach(layer);
     if(!(layer instanceof L.ImageOverlay))return;
     const image=layer.getElement();
     if (!image) return;
     rasters.add(layer);
-    image.classList.add('dei-raster');
+    // The WebGL surface is already showing the public atlas. Do not have
+    // Leaflet relayout the same large images underneath it on every move.
+    // Keep private overlays completely separate and live in the DOM.
+    if(image.matches('.map-base-overview,.map-base-full,.map-detail-tile,.map-zoom-public')){
+      webglTiles.add(layer);
+      image.classList.add('dei-public-source');
+      layer.off('zoom viewreset',layer._reset,layer);
+    }else image.classList.add('dei-raster');
     // Natural dimensions keep WebGL mip levels independent of Leaflet CSS zoom.
     position(layer);
     image.addEventListener('load',hooks.dirty);
     hooks.dirty();
   }
   function position(layer) {
+    if(webglTiles.has(layer))return;
     const image=layer.getElement();
     if(!image)return;
     const b=layer.getBounds(),m=p.matrix(b.getWest(),HEIGHT-b.getNorth());
@@ -61,9 +70,10 @@ export function bindProjection(map, p, hooks) {
     vectors.detach(layer);
     if (!rasters.delete(layer))return;
     const img=layer.getElement();
+    if(webglTiles.delete(layer)&&map.hasLayer(layer))layer.on('zoom viewreset',layer._reset,layer);
     if (img) {
       img.removeEventListener('load',hooks.dirty);
-      img.classList.remove('dei-raster');
+      img.classList.remove('dei-raster','dei-public-source');
       for(const key of ['--dei-w','--dei-h','--dei-t'])img.style.removeProperty(key);
     }
     hooks.dirty();

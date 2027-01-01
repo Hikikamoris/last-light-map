@@ -35,6 +35,7 @@ function start(port = 0) {
     const local = /^(?!(?:firebase|recon)-)[a-z0-9-]+\.(?:js|css)$/.test(name) ||
       /^(?:assets\/(?:maps\/(?:(?:zoom|detail)\/)?|atmosphere\/)|atlas3d\/(?:blocks\/)?|vendor\/(?:three-0\.180\.0|leaflet-1\.9\.4)\/)[a-zA-Z0-9_.-]+\.(?:js|mjs|css|json|png|webp)$/.test(name);
     if (!local) return reject();
+    if(name.startsWith('assets/maps/')&&name.endsWith('.webp'))res.setHeader('Cache-Control','private, max-age=3600');
     const file = path.join(root,name);
     fs.stat(file,(err,stat)=>{
       if(err || !stat.isFile()) return reject();
@@ -49,10 +50,17 @@ function start(port = 0) {
   });
 }
 module.exports = {start,page};
-if (require.main === module) start(Number(process.argv[2] || 48637)).then(server=>{
+if (require.main === module) start(Number(process.argv[2] || 48637)).catch(error=>{
+  // A previous preview may still be open. Never redirect to that older build.
+  if(error.code==='EADDRINUSE'&&process.argv.includes('--open'))return start(0);
+  throw error;
+}).then(server=>{
   const url = 'http://127.0.0.1:'+server.address().port+'/#map';
   console.log('DEI • Локальная 3D-демонстрация. Откройте '+url+'   Ctrl+C — остановить');
   if (process.argv.includes('--open') && process.platform === 'win32') {
-    require('node:child_process').spawn('explorer.exe',[url],{windowsHide:true,stdio:'ignore'}).unref();
+    const browser=process.argv.includes('--chrome') && [process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)'],process.env.LOCALAPPDATA]
+      .filter(Boolean).map(dir=>path.join(dir,'Google/Chrome/Application/chrome.exe')).find(f=>fs.existsSync(f));
+    require('node:child_process').spawn(browser||'explorer.exe',browser?['--app='+url]:[url],
+      {windowsHide:!browser,stdio:'ignore'}).unref();
   }
 }).catch(e=>{ console.error(e.message); process.exitCode = 1; });

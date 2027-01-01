@@ -32,6 +32,9 @@
 .dei3d-active .dei-focus-point:hover,.dei3d-active .dei-focus-point:focus-visible {border-color:#e8c069}
 .dei3d-active {touch-action:none!important;cursor:grab}
 .dei3d-active.dei-drag {cursor:grabbing!important}
+.dei3d-active .dei-public-source {
+  visibility:hidden!important;width:auto!important;height:auto!important;transform:none!important
+}
 .dei3d-active .dei-raster {
   width:var(--dei-w)!important;height:var(--dei-h)!important;transform:var(--dei-t)!important;transform-origin:0 0!important
 }

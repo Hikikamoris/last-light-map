@@ -70,7 +70,7 @@ export function atmosphere(map,source,phone) {
   canvas.className='dei-weather';canvas.setAttribute('aria-hidden','true');
   map.getPane('mapPane').append(canvas);
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
-  let stopped=false,awake=false,timer,water,crest,cloud,wave,tint,ratio=1,sprites,signature='',wet=false;
+  let stopped=false,awake=false,timer,water,crest,cloud,wave,wetPrefix,ratio=1,sprites,signature='',wet=false;
   async function asset(name) {
     const img=new Image();
     img.src=new URL('../assets/atmosphere/'+name,import.meta.url);
@@ -80,15 +80,32 @@ export function atmosphere(map,source,phone) {
   const plane=()=>ctx.setTransform(...p.matrix(0,0).map(x=>x*ratio));
   function stencil() {
     if(!water||!crest||motion.matches)return;
-    const side=64;
-    tint??=surface(side);
-    const g=tint.getContext('2d',{willReadFrequently:true});
-    g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,side,side);
-    const m=p.matrix(0,0).map((v,i)=>v*side/(i%2?p.h:p.w));
-    g.setTransform(...m);g.drawImage(water,0,0,WIDTH,HEIGHT);
-    const mask=g.getImageData(0,0,side,side).data;
-    wet=false;
-    for(let i=3;i<mask.length;i+=4) if(mask[i]>15){wet=true;break;}
+    // Build an integral image once. Never read a canvas back while dragging.
+    // False positives at the corners are fine: waves still use the exact mask.
+    const cols=water.width,rows=water.height,stride=cols+1;
+    if(!wetPrefix) {
+      const sample=surface(cols);sample.height=rows;
+      const g=sample.getContext('2d',{willReadFrequently:true});
+      g.drawImage(water,0,0);
+      const data=g.getImageData(0,0,cols,rows).data;
+      wetPrefix=new Uint32Array(stride*(rows+1));
+      for(let y=0;y<rows;y++){
+        let n=0;
+        for(let x=0;x<cols;x++){
+          if(data[4*(y*cols+x)+3])n++;
+          wetPrefix[(y+1)*stride+x+1]=wetPrefix[y*stride+x+1]+n;
+        }
+      }
+      // Keep a decoded GPU source. The browser may evict the PNG decode
+      // between masked draws, synchronously stalling the next flame sprite.
+      const mask=surface(cols);mask.height=rows;
+      mask.getContext('2d').drawImage(sample,0,0);
+      water=mask;sample.width=sample.height=1;
+    }
+    const b=p.box(2);
+    const l=clamp(Math.floor(b.x0*cols/WIDTH)-1,0,cols),r=clamp(Math.ceil(b.x1*cols/WIDTH)+1,0,cols);
+    const t=clamp(Math.floor(b.z0*rows/HEIGHT)-1,0,rows)*stride,bottom=clamp(Math.ceil(b.z1*rows/HEIGHT)+1,0,rows)*stride;
+    wet=wetPrefix[bottom+r]-wetPrefix[bottom+l]>wetPrefix[t+r]-wetPrefix[t+l];
   }
   function waves(t) {
     if(!wet)return;
@@ -104,6 +121,7 @@ export function atmosphere(map,source,phone) {
     ctx.drawImage(water,0,0,WIDTH,HEIGHT);
     ctx.globalCompositeOperation='source-over';
   }
+  let painted=false;
   function clouds(t){
     if(!cloud)return;
     const cycle=Math.floor((t+42)/138),age=(t+42)%138;
@@ -115,7 +133,7 @@ export function atmosphere(map,source,phone) {
       const h=w*cloud.height/cloud.width;
       const [u,v]=p.project(x+dx,z+dz,0);
       if(u<-w*p.scale||u>p.w+w*p.scale||v<-w*p.scale||v>p.h+w*p.scale)continue;
-      ctx.globalAlpha=a*opacity;ctx.drawImage(cloud,x+dx-w/2,z+dz-h/2,w,h);
+      painted=true;ctx.globalAlpha=a*opacity;ctx.drawImage(cloud,x+dx-w/2,z+dz-h/2,w,h);
     }
     ctx.restore();
   }
@@ -123,7 +141,8 @@ export function atmosphere(map,source,phone) {
     clearTimeout(timer);
     if(screen())return;
     const still=motion.matches,t=still?2.36:performance.now()/1000;
-    ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(painted){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);}
+    painted=!still&&wet;
     if(!still) {plane();waves(t);clouds(t);}
     let active=false;
     if(p.zoom>=1.15) {
@@ -131,6 +150,7 @@ export function atmosphere(map,source,phone) {
       for(const e of emitters) {
         const [u,v]=p.project(e.x,e.z),m=p.scale*36;
         if(u < -m||u>p.w+m||v < -m||v>p.h+m)continue;
+        painted=true;
         sprites??=[puff(2,'#262522'),puff(3,'#45403a'),puff(8,'#615a53'),flames()];
         active=smoke(ctx,p,e,t,sprites)||active;
       }
@@ -154,7 +174,11 @@ export function atmosphere(map,source,phone) {
   Promise.all(['shoreline.png','wind-ripples.png','cloud-wisp.png'].map(asset)).then(images=>{
     if(stopped)return;
     [water,wave,cloud]=images;
-    if(wave)crest=ctx.createPattern(wave,'repeat');
+    if(wave){
+      const texture=surface(wave.width);texture.height=wave.height;
+      texture.getContext('2d').drawImage(wave,0,0);
+      crest=ctx.createPattern(texture,'repeat');
+    }
     if(awake){stencil();render();}
   });
   const reset=()=>{if(awake){stencil();render();}};
