@@ -60,67 +60,130 @@ function crane(b,width,span,level) {
 // identity, faction, model name or operational state is attached to it.
 // The dark airframe, bent rotors and debris are visible on the r3c1 clearing.
 // Cross-sections follow their footprint. This is not a claim about aircraft type.
-function wreck(b,level) {
-  const patina=0x756e5e,rust=0x5b4538;
-  const shape=[[-41,2.1,1.3,1.7],[-37,4.6,4.1,4.9],[-30,6.2,6,6.6],[-24,6.7,6.8,7.6],
-    [-13,6.5,6.3,7.9],[1,6.6,6.7,8.1],[12,7,5.6,6.2],[17,7.5,4.1,4.4],[36,9.3,1.9,2.2],[71,10,1,1.31]];
-  const n=level>0?16:8;
-  for(let i=1;i<shape.length;i++) {
-    function ring(index,j) {
-      const [x,y,h,r]=shape[index],a=2*Math.PI*j/n-.34;
-      return [x,y+h*Math.sin(a),r*Math.cos(a)];
+function controlTower(b,level){
+  const ivory=0xd3c7ac,red=0xa34332,frame=0x454947;
+  b.box(0,-1,0,18,2,18,0x948b7c,kit.slab);
+  b.box(0,1,0,14,9,14,ivory,kit.plaster,kit.felt);
+  b.box(0,10,0,11,30,11,ivory,kit.plaster);
+  for(const s of [-1,1]){
+    b.box(s*5.45,10,0,.4,29,3.8,frame,kit.steel);
+    b.box(0,10,s*5.45,3.8,29,.4,frame,kit.steel);
+    for(let i=0;i<5;i++){
+      b.box(s*5.66,12+i*5.4,0,.16,2.7,3,0x486470,kit.paint);
+      b.box(0,12+i*5.4,s*5.66,3,2.7,.16,0x486470,kit.paint);
     }
+    b.box(0,1,s*7.04,3.2,5,.18,0x514b44,kit.metalDoor);
+    b.box(0,6,s*8,5,.35,2.5,iron);
+    for(let i=0;i<4;i++)b.box(0,.15+i*.21,s*(10-i*.65),4.8,.22,.85,0xb7ad9c,kit.slab);
+  }
+  b.cylinder(0,37,0,7.6,4,ivory,8,12,kit.plaster);
+  b.cylinder(0,41,0,13,.85,frame,8,13,kit.steel,steel);
+  b.cylinder(0,41.85,0,8.6,2.1,red,8,8.6,kit.worn);
+  const point=(i,r,h)=>[Math.cos(i*Math.PI/4)*r,h,Math.sin(i*Math.PI/4)*r];
+  for(let i=0;i<8;i++){
+    const a=point(i,8.6,43.95),c=point(i,10.3,50);
+    b.quad(point(i+1,8.6,43.95),a,c,point(i+1,10.3,50),kit.paint,[0x557886,0x3c5962,0x668086][i%3],1,1,.43);
+    b.beam(a,c,.4,frame);
+    if(level){
+      const mid=(r,h)=>point(i+.5,r*Math.cos(Math.PI/8),h);
+      b.beam(mid(8.6,43.95),mid(10.3,50),.2,frame);
+      for(const h of [42.7,43.65])b.beam(point(i,12.7,h),point(i+1,12.7,h),.14,iron);
+      b.beam(point(i,12.7,41.8),point(i,12.7,43.65),.18,iron);
+    }
+  }
+  b.cylinder(0,50,0,11.6,1.3,ivory,8,11.6,kit.steel,0x5e5950);
+  b.cylinder(0,51.3,0,3.2,1.7,steel,8);
+  b.cylinder(0,53,0,.56,4,iron,8);
+  b.box(0,57,0,12,1.7,1.3,red,kit.vent);
+  for(const s of [-1,1]){
+    b.box(s*4.8,57,0,2,1.71,1.36,ivory);
+    b.cylinder(s*6,51,2,.17,7+s*2,frame,6);
+    b.cylinder(s*6,58+s*2,2,.36,.67,0xd6442d,6);
+  }
+}
+
+function wreck(b,level) {
+  const patina=0x696f48,rust=0x60533e,glass=0x324952;
+  const shape=[[-39,6.9,.35,.55],[-38,6.9,3.8,4.1],[-35,7.4,6.1,6.6],[-30,7.7,7.2,7.8],
+    [-24,7.8,7.5,8.1],[-15,7.8,7.5,8.1],[-6,7.8,7.5,8.1],[4,7.8,7.5,8.1],
+    [11,8,6.8,7.7],[17,9,4.7,5.6],[23,10,2.6,2.9],[36,11,2,2.2],[48,12,1.65,1.8],[63,13,1.3,1.45]];
+  const n=level?20:12;
+  for(let i=1;i<shape.length;i++){
+    const ring=(index,j)=>{
+      const [x,y,h,r]=shape[index],a=2*Math.PI*j/n;
+      return [x,y+h*Math.sin(a),r*Math.cos(a)];
+    };
     for(let j=0;j<n;j++){
-      const window=i<4&&(j/n<.41&&j/n>.03);
-      const burnt=(i>=4&&i<=6&&j/n<.46&&j/n>.14);
-      const paint=window?0x353c3e:burnt?0x38322f:i>7?rust:patina;
-      b.quad(ring(i-1,j),ring(i,j),ring(i,j+1),ring(i-1,j+1),window?kit.paint:kit.worn,paint,1,1,.76);
-      if(level&&i<7&&j/n<=.46) {
-        b.beam(ring(i,j),ring(i,j+1),.29,i<=3?steel:iron);
-        if(window||burnt)b.beam(ring(i-1,j),ring(i,j),.22,steel);
+      const a=2*Math.PI*(j+.5)/n;
+      const window=i<=4&&Math.sin(a)>-.27&&Math.sin(a)<.89;
+      const camouflage=Math.sin(i*1.82+Math.cos(a)*2)+.76*Math.sin(i*.65+a*3);
+      const paint=window?glass:Math.sin(a)<-.58?0x8c9790:camouflage>.62?0x484f35:camouflage<-.74?0x92805c:patina;
+      b.quad(ring(i-1,j),ring(i,j),ring(i,j+1),ring(i-1,j+1),window?kit.paint:kit.worn,paint,1,1,.86);
+      if(window&&level){
+        b.beam(ring(i,j),ring(i,j+1),.23,patina);
+        if(j%2===0||j===n-1)b.beam(ring(i-1,j),ring(i,j),.22,steel);
       }
     }
   }
-  b.box(-41,1,0,.4,2.5,3.54,iron,kit.worn);
-  b.box(-5,12,0,18,3.45,7.32,0x494442,kit.vent,kit.coal);
-  b.cylinder(0,14.4,0,.94,2.52,iron,10);
-  b.cylinder(0,16.9,0,2.36,.98,0xafa393,9,1.89,kit.worn);
-  for(const s of [-1,1]) {
-    b.beam([55,9.9,0],[56,10,s*10],1.28,patina,kit.steel);
-    b.box(-7,1.1,s*6.8,15,4,3.5,0x6a6456,kit.worn,kit.worn);
-    b.beam([60,13,s*.74],[68,20,s*.23],1.5,iron);
-    b.quad([58,10,s],[71,10,s],[70,20,s*.41],[67,20,s*.41],kit.worn,patina);
-    if(!level)continue;
-    b.box(65,13.2,s*1.07,5,.9,.07,0x926048);
-    for(let j=0;j<5;j++)b.box(-25.5+j*5.55,7.3,s*7.65,3.4,2.37,.35,0x302f2b,kit.paint);
-    b.beam([68,17,0],[68,16,3.75],.65,steel);
-    b.beam([68,16,3.75],[68+5*s,16+6*s,3.75],.83,0x99937e,kit.worn);
-  }
-  if(level) {
-    for(const k of [-1,1]) {
-      b.beam([-13,4,k*6.9],[-18,.73,k*8],.88,iron);
-      b.box(-18,.12,k*8.6,3.3,2.4,1.72,coal);
-      b.box(-18,.76,k*9.52,1.18,1.18,.24,iron);
-      b.box(-10,6.3,k*8.05,5,4.1,.3,rust,kit.vent);
-      b.box(-12,11.06,k*5.2,12,2.63,2.22,0x44413c,kit.worn,kit.vent);
-      b.beam([-24,7.2,k*7.9],[-12.5,7.4,k*8.1],.21,steel);
+  // Axial engine pods and the circular cabin windows.
+  function tube(c,axis,r,length,color,m=14){
+    const pt=(i,d)=>{const a=i*2*Math.PI/m,u=r*Math.cos(a),v=r*Math.sin(a);
+      return axis?[c[0]+u,c[1]+v,c[2]+d]:[c[0]+d,c[1]+v,c[2]+u]};
+    for(let i=0;i<m;i++){
+      b.quad(pt(i,0),pt(i,length),pt(i+1,length),pt(i+1,0),kit.paint,color);
+      const cap=c.slice();cap[axis?2:0]+=length;
+      b.quad(pt(i,length),pt(i+1,length),cap,cap,kit.paint,color);
     }
-    b.box(-5,15.48,0,9,.21,4.5,iron,kit.vent);
-    b.box(-.5,16.3,0,3.45,.42,3.45,0x8c7c6c,kit.worn);
+  }
+  b.cylinder(-6,14,0,3.1,3.6,iron,12);
+  b.cylinder(-6,17.6,0,.9,2,steel,10);
+  b.cylinder(-6,19.5,0,2.4,.95,steel,10);
+  for(const s of [-1,1]){
+    tube([-3,15,s*2.9],0,2.64,-18,patina);
+    tube([-21,15,s*2.9],0,2.24,-.3,iron);
+    tube([-21.3,15,s*2.9],0,1.89,-.14,coal);
+    tube([-4,15,s*2.9],0,1.86,5,iron);
+    tube([1,15,s*2.9],0,1.46,.22,coal);
+    tube([6,4.6,s*7.42],0,1.6,-27,patina);
+    b.box(-20,5.8,s*8.01,5.65,6.1,.22,rust,kit.steel);
+    for(let j=0;j<5;j++){
+      const x=-20+j*6.05;
+      tube([x,8.9,s*7.75],1,1.43,s*.52,iron);
+      tube([x,8.9,s*8.27],1,1.19,s*.1,0x21353a);
+    }
+    b.beam([48,12,0],[50,12,s*9],1.28,patina);
+    b.quad([55,13,s],[64,12,s],[69,25,s*.55],[65,25,s*.55],kit.worn,patina);
+    b.beam([64,12,s],[69,25,s*.55],.65,iron);
+    if(level){
+      for(const [x,h,r,z] of [[63,18,3.4,1.19],[27,10.5,2.12,2.96]]){
+        for(const [scale,color] of [[1,0xe0d5b5],[.82,0xb33126]]){
+          const pt=i=>[x+Math.sin(i*Math.PI/5)*r*scale*(i%2?.43:1),h+Math.cos(i*Math.PI/5)*r*scale*(i%2?.43:1),s*(z+.1*(1-scale))];
+          for(let i=0;i<10;i++)b.quad(pt(i),pt(i+1),[x,h,pt(i)[2]],[x,h,pt(i)[2]],kit.paint,color);
+        }
+      }
+      b.beam([-8,4.7,s*7],[-2,1.68,s*10],.5,iron);
+      b.beam([-29,3.8,s*1.6],[-30,1.14,s*.74],.54,steel);
+      tube([-30,1.14,s*.29],1,1.18,s*.85,coal);
+      tube([-30,1.14,s*1.14],1,.5,s*.14,steel);
+      b.beam([0,5,s*6],[-2,1.68,s*10],.64,steel);
+      tube([-2,1.68,s*9.5],1,1.8,s*1.6,coal);
+      tube([-2,1.68,s*11.1],1,.85,s*.15,patina);
+    }
+  }
+  b.beam([66,23,0],[66,23,2.4],.9,steel);
+  for(let i=0;i<3;i++){
+    const a=i*2*Math.PI/3+.26;
+    b.beam([66,23,2.4],[66+6.6*Math.cos(a),23+6.6*Math.sin(a),2.4],.82,iron);
   }
   const rng=random(273);
-  for(let j=0;j<6;j++){
-    const a=rad([8,80,138,209,268,332][j]);
-    const endpoint=(v,h,shift=0)=>[v*Math.cos(a)-shift*Math.sin(a),h,v*Math.sin(a)+shift*Math.cos(a)];
-    const m=24+rng()*8,end=j%2?40:48;
-    const A=endpoint(1,17.4),B=endpoint(m,11+rng()*3),C=endpoint(end,1.35+rng()*6,j*1.3-3);
-    const [ex,,ez]=b.local(...C);
-    C[1]=Math.max(1.29,b.height(ex,ez)-b.y+C[1]);
-    b.beam(A,B,1.34,iron,kit.steel);b.beam(B,C,1.25,j%2?steel:patina,kit.worn);
-    if(level){
-      b.beam(C,endpoint(end+2.55,C[1]-1,j*2.19-3),1.1,0xbfab80,kit.worn);
-      b.beam(A,endpoint(5,17.4),1.82,steel);
-    }
+  for(let j=0;j<5;j++){
+    const a=rad([12,84,156,228,300][j]);
+    const endpoint=(v,h,shift=0)=>[-6+v*Math.cos(a)-shift*Math.sin(a),h,v*Math.sin(a)+shift*Math.cos(a)];
+    const m=24+rng()*8,end=j===1?38:49;
+    const A=endpoint(1,20),B=endpoint(m,18-rng()*3),C=endpoint(end,j===1?2:11+rng()*5,j-2);
+    b.beam(A,B,1.62,iron,kit.steel);b.beam(B,C,1.52,0x46453e,kit.worn);
+    b.beam(C,endpoint(end+2.55,C[1]-.65,j-2),1.52,ochre,kit.worn);
+    b.beam(A,endpoint(5,20),2,steel);
   }
   if(level>0)for(let j=0;j<(level===2?65:19);j++) {
     const a=rng()*Math.PI*2,r=23+rng()*44,x=Math.sin(a)*r,z=Math.cos(a)*r*.85;
@@ -258,6 +321,7 @@ export function equipment(b,[kind,x,z,w,d,a],level) {
     case 'barge':barge(b,w,d,level);break;
     case 'wagon':case 'engine':wagon(b,kind==='engine',w,d,level);break;
     case 'crane':crane(b,w,d,level);break;
+    case 'atc':controlTower(b,level);break;
     case 'wreck':wreck(b,level);break;
     case 'plane':aircraft(b,level);break;
     case 'tent':tent(b,w,d,level);break;

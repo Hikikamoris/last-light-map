@@ -6,7 +6,7 @@ import {Batch} from './batch.mjs';
 import {building} from './building.mjs';
 
 import {kit} from './finish.mjs';
-import {street,prop} from './streets.mjs?v=air1';
+import {street,prop} from './streets.mjs?v=atc1';
 
 // Cut the first cross-section on the sheet edge and miter subsequent bends.
 // Use the atlas pavement palette and UV phase even on diagonal hand-offs.

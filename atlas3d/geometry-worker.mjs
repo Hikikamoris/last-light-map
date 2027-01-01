@@ -4,7 +4,7 @@ import {Batch} from './batch.mjs';
 import {swatches} from './finish.mjs';
 import {Ground} from './projection.mjs?v=air1';
 import {building} from './building.mjs';
-import {prop,street} from './streets.mjs?v=air1';
+import {prop,street} from './streets.mjs?v=atc1';
 
 const ground=Object.create(Ground.prototype);
 self.onmessage=({data})=>{
