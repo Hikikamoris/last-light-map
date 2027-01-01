@@ -57,6 +57,15 @@ async function point(page,id,x,z) {
 async function drag(page,a,b){
   await page.mouse.move(...a); await page.mouse.down();await page.mouse.move(...b,{steps:8});await page.mouse.up();
 }
+test('3D / production start opens the atlas at the real overview and restores 2D on demand',opts,async t=>{
+  const {page,clean}=await demo(t,{path:'?default'});
+  await ready(page);
+  await page.waitForFunction(()=>LLAtlas3D.status(map).tiles>0);
+  assert((await state(page)).zoom<2);
+  await mode(page,'map');
+  assert(await page.evaluate(()=>!LLAtlas3D.status(map).active&&map.dragging.enabled()));
+  clean();
+});
 test('3D / mobile city pan reuses the public buffer without drifting or exposing edges',opts,async t=>{
   const {page,clean}=await demo(t,{phone:true,path:''});
   await ready(page,'map',true);

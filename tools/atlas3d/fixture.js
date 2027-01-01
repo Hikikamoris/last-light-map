@@ -89,7 +89,7 @@
     const stored=JSON.parse(localStorage.getItem('lastlight'));
     window.dispatchEvent(new CustomEvent('ll:world-data',{detail:{map:copyMapState(stored),squads:stored.squads}}));
     // The local example opens in the surveyed neighbourhood, with the real app and camera.
-    if (!params.has('plain')) {
+    if (!params.has('plain') && !params.has('default')) {
       const open = () => {
         if (!window.mapViewInitialized || !window.LLAtlas3D) return setTimeout(open,60);
         if (getComputedStyle(document.getElementById('leg')).display!=='none') document.getElementById('b-leg').click();

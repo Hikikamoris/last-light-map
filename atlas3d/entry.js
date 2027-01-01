@@ -48,7 +48,7 @@
     retry.textContent='Участок не загрузился · Повторить';
     retry.onclick=()=>view?.retry();
     bar.prepend(retry);
-    let view=null,pending=false,cancelled=false;
+    let view=null,pending=false,cancelled=false,showDemo=false;
     const toggle=enabled=>{
       for (const b of row.children) if (b!==mode)b.hidden=!enabled;
       mode.lastChild.textContent=enabled?'2D':'3D';
@@ -86,16 +86,16 @@
       }
     }
     async function open(demo=false) {
-      if (pending) return;
+      if (pending) {if(demo)showDemo=true;return;}
       if (view) { if (demo)view.demo();return; }
-      cancelled=false;pending=true;mode.disabled=true;mode.lastChild.textContent='…';
+      showDemo=demo;cancelled=false;pending=true;mode.disabled=true;mode.lastChild.textContent='…';
       try {
         const {createView}=await import(moduleUrl);
         const created=await createView(map,feedback,stop);
         if (cancelled) {created.destroy();return;}
         view=created;
         toggle(true);
-        view.start(demo);
+        view.start(showDemo);
       } catch(error) {stop(error);} finally {pending=false;mode.disabled=false;}
     }
     mode.onclick=()=>view?stop():open();
@@ -174,6 +174,7 @@
     map.once('unload',()=>{stop();observer.disconnect();views.delete(map);bar.remove();});
   }
   window.LLAtlas3D={
+    open:map=>views.get(map)?.open(),
     demo:map=>views.get(map)?.open(true),
     status:map=>views.get(map)?.status()
   };
