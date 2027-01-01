@@ -1,5 +1,5 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import {landscape} from './landscape.mjs?v=ring1';
+import {landscape} from './landscape.mjs?v=join2';
 import {cellX,cellZ,cols,rows,HEIGHT,WIDTH,UNIT} from './projection.mjs';
 
 const levels=new Map([['map-base-overview',0],['map-base-full',1],['map-detail-tile',2],['map-zoom-public',3]]);

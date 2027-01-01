@@ -155,7 +155,7 @@ test('DEI / close-range surfaces span the road network including bridges and til
   }
 });
 test('DEI / all 30 recon grids meet the datum and never share grants across views',async()=>{
-  const {classify,install,sectors}=await import('../atlas3d/survey.mjs');
+  const {classify,install,sectors}=await import('../atlas3d/survey.mjs?v=join2');
   const {localGround}=await import('../atlas3d/perimeter.mjs');
   const pixels=new Uint8Array(160*143*4).fill(90);
   const a={fire(){}},b={fire(){}},ground=localGround(a,{height:()=>0});
@@ -177,6 +177,43 @@ test('DEI / all 30 recon grids meet the datum and never share grants across view
     count++;
   }
   assert.equal(count,30);
+});
+test('DEI / all public exits feed the authorised approach with matching width and bearing',async()=>{
+  const {exits}=await import('../atlas3d/exits.mjs');
+  const compiler=await import('../tools/atlas3d/exits.mjs');
+  assert.equal(compiler.exits(blocks),fs.readFileSync(path.join(root,'exits.mjs'),'utf8').replaceAll('\r',''));
+  const {connections}=await import('../atlas3d/continuity.mjs');
+  const {approach}=await import('../atlas3d/perimeter.mjs');
+  const {Batch}=await import('../atlas3d/batch.mjs');
+  for(const w of [160,640]){
+    const h=w*143/160,mask=new Uint8Array(w*h*4);
+    const all=[];
+    for(let i=-1;i<=8;i++)for(let j=-1;j<=5;j++){
+      if(i>=0&&i<8&&j>=0&&j<5)continue;
+      all.push(...connections({x:i*1280,z:j*1144,w,h,mask,buildings:[]}));
+    }
+    assert.equal(all.length,exits.length);
+    for(const [x,z,u,v,width,dirt] of exits){
+      const road=all.find(({points:[[a,b]]})=>x===a&&z===b);
+      assert(road&&road.width===width&&road.dirt===dirt);
+      const [a,b]=road.points[1];
+      assert(Math.abs((a-x)*v-(b-z)*u)<1e-6);
+      const batch=new Batch({height:()=>0});approach(batch,road,2);
+      assert(batch.pos.length&&batch.pos.every(Number.isFinite));
+    }
+  }
+});
+test('DEI / shade fragments are dry and contiguous water survives both survey levels',async()=>{
+  const {water}=await import('../atlas3d/continuity.mjs');
+  for(const w of [160,640]){
+    const h=w*143/160,mask=new Uint8Array(w*h*4);
+    for(let i=0;i<w*h;i++)if(i%w<w/5||i%3===0)mask[i*4+1]=255;
+    water(mask,w,h);
+    for(let i=0;i<w*h;i++){
+      if(i%w<w/6)assert.equal(mask[i*4+1],255);
+      if(i%w>w/3)assert.equal(mask[i*4+1],0);
+    }
+  }
 });
 test('DEI / industrial canal follows the quay on both sides of each bridge',async()=>{
   const {waterways}=await import('../tools/atlas3d/hydrology.mjs');

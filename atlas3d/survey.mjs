@@ -1,3 +1,4 @@
+import {water,connections,finishSurvey} from './continuity.mjs';
 // Private survey data exists only for the lifetime of an authorised record,
 // scoped to a single Leaflet view. Never serialize or send it to the public worker.
 const active=new WeakMap();
@@ -51,6 +52,7 @@ export function classify(rgba,w,h,x,z){
     mask[k+3]=255;
     if(step===2&&!wet&&((g>99&&Math.abs(g-r)<16&&Math.abs(g-b)<19)||(r>105&&r-g>26&&g-b>5)))roof[i]=1;
   }
+  water(mask,w,h);
   if(step===2){
     // Flood-fill bounded, rectangular roof surfaces. Reject strips, road
     // junctions, fields, tiny bright dots and objects cut by the boundary.
@@ -71,41 +73,43 @@ export function classify(rgba,w,h,x,z){
       for(let j=0;j<m;j++)mask[queue[j]*4+2]=0;
     }
   }
+  const roads=connections({x,z,w,h,mask,buildings});
   let seed=(x*5741+z*7177+173)|0;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  for(let j=4;j<h-9;j+=7)for(let i=4;i<w-9;i+=7){
-    const u=i+Math.floor(rand()*6),v=j+Math.floor(rand()*6);
+  const hop=14/step;
+  for(let j=2;j<h-hop-2;j+=hop)for(let i=2;i<w-hop-2;i+=hop){
+    const u=Math.floor(i+rand()*hop),v=Math.floor(j+rand()*hop);
     let lo=255,hi=0,green=0,wet=0,paved=0;
     for(let a=-2;a<=2;a++)for(let d=-2;d<=2;d++){
       const k=((v+a)*w+u+d)*4;
       green+=mask[k];wet+=mask[k+1];paved+=mask[k+2];
       lo=Math.min(lo,rgba[k+1]);hi=Math.max(hi,rgba[k+1]);
     }
-    if(wet||paved>480||green<2300||lo>55||hi-lo<17)continue;
+    if(wet||paved>480||green<2150||lo>(step===2?55:76)||hi-lo<(step===2?17:8))continue;
     const cx=x+u*step,cz=z+v*step;
     if(buildings.some(([a,b,c,d])=>Math.abs(cx-a)<c/2+5&&Math.abs(cz-b)<d/2+5))continue;
     trees.push([cx,cz,Math.round((hi-lo>30?12:6)+rand()*9)]);
   }
-  // 40 x 32 terrain cells. The outer ring and all water are at datum,
+  // 32 x 32 terrain cells matching the public drape grid. The outer ring and all water are at datum,
   // so adjacent sectors loaded independently always meet.
-  const heights=new Float32Array(41*33);
-  for(let j=1;j<32;j++)for(let i=1;i<40;i++){
-    const u=Math.floor(i*w/40),v=Math.floor(j*h/32);
+  const heights=new Float32Array(33*33);
+  for(let j=1;j<32;j++)for(let i=1;i<32;i++){
+    const u=Math.floor(i*w/32),v=Math.floor(j*h/32);
     let dry=1;
     const r=Math.ceil(w/40);
     for(let a=-r;a<=r&&dry;a+=2)for(let b=-r;b<=r;b+=2){
       if(mask[4*((v+a)*w+u+b)+1]){dry=0;break;}
     }
-    const X=x+i*32,Z=z+j*35.75;
-    heights[j*41+i]=dry*Math.min(1,i/3,(40-i)/3,j/3,(32-j)/3)*
+    const X=x+i*40,Z=z+j*35.75;
+    heights[j*33+i]=dry*Math.min(1,i/3,(32-i)/3,j/3,(32-j)/3)*
       (3.4+1.6*Math.sin(X*.016+Z*.013)+1.4*Math.cos(Z*.023-X*.009));
   }
-  return {x,z,w,h,mask,trees,buildings,heights};
+  return finishSurvey({x,z,w,h,mask,trees,buildings,heights,roads});
 }
 export function elevation(tile,x,z){
-  const u=(x-tile.x)/32,v=(z-tile.z)/35.75;
-  if(u<=0||v<=0||u>=40||v>=32)return 0;
-  const i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,k=j*41+i,H=tile.heights;
-  return a+b<=1?H[k]*(1-a-b)+H[k+1]*a+H[k+41]*b:
-    H[k+42]*(a+b-1)+H[k+1]*(1-b)+H[k+41]*(1-a);
+  const u=(x-tile.x)/40,v=(z-tile.z)/35.75;
+  if(u<=0||v<=0||u>=32||v>=32)return 0;
+  const i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,k=j*33+i,H=tile.heights;
+  return a+b<=1?H[k]*(1-a-b)+H[k+1]*a+H[k+33]*b:
+    H[k+34]*(a+b-1)+H[k+1]*(1-b)+H[k+33]*(1-a);
 }

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {waterways} from './hydrology.mjs';
 import {paving} from './paving.mjs';
 import {lots} from './lots.mjs';
+import {exits} from './exits.mjs';
 import {cover,overview} from './cover.mjs';
 import {connect} from './connections.mjs';
 import {survey} from './survey.mjs';
@@ -258,6 +259,7 @@ count.trees=[...blocks.values()].reduce((s,b)=>s+b.trees.length,0);
 await cover(sharp,blocks,shore,samples,fileURLToPath(new URL('../cover.png',out)));
 await overview(sharp,blocks,fileURLToPath(new URL('../overview.png',out)));
 paving(network,tracks,spans,add);
+await writeFile(new URL('../exits.mjs',out),exits(blocks.values()));
 const index=[];
 for(const [id,block] of [...blocks].sort(([a],[b])=>a.localeCompare(b))) {
   index.push([id,block.buildings.length+block.streets.length+block.details.length,block.trees.length]);

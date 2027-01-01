@@ -1,8 +1,8 @@
 import {Ground,Projection,HEIGHT,clamp} from './projection.mjs';
-import {bindProjection} from './leaflet.mjs?v=ring1';
+import {bindProjection} from './leaflet.mjs?v=join2';
 import {input} from './controls.mjs';
-import {makeScene} from './scene.mjs?v=ring1';
-import {localGround} from './perimeter.mjs';
+import {makeScene} from './scene.mjs?v=join2';
+import {localGround} from './perimeter.mjs?v=join2';
 
 const views = {
   clearing: [265.7,468.2,5.88,1,51],

@@ -265,7 +265,7 @@
         const bytes=await LLRecon.decrypt(id,cipher);
         if (!current()) return;
         if(window.LLAtlas3D?.only){
-          const {decode,install}=await import('./atlas3d/survey.mjs');
+          const {decode,install}=await import('./atlas3d/survey.mjs?v=join2');
           if(!current())return;
           const terrain=await decode(bytes,sector,fine,current);
           if(!current()||!terrain)return;

@@ -123,7 +123,7 @@ export function districts(scene,p,dirty,phone,ground,fail) {
     let expired=false;
     const timeout=setTimeout(()=>{expired=true;controller.abort();},12000);
     try {
-      const result=await fetch(new URL(id+'.json?v=ring1',root),{signal:controller.signal});
+      const result=await fetch(new URL(id+'.json?v=join2',root),{signal:controller.signal});
       if(!result.ok)throw Error('HTTP '+result.status);
       const data=await result.json();
       if(closed||controller.signal.aborted)return;

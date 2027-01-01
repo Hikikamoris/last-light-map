@@ -1,8 +1,44 @@
 import * as T from '../vendor/three-0.180.0/three.module.min.js';
-import {sectors,elevation} from './survey.mjs';
+import {sectors,elevation} from './survey.mjs?v=join2';
 import {woodland} from './woodland.mjs';
 import {Batch} from './batch.mjs';
 import {building} from './building.mjs';
+
+import {kit} from './finish.mjs';
+import {street} from './streets.mjs';
+
+// Cut the first cross-section on the sheet edge and miter subsequent bends.
+// Use the atlas pavement palette and UV phase even on diagonal hand-offs.
+export function approach(batch,{points,width,dirt},level){
+  const angles=points.slice(1).map(([x,z],i)=>Math.atan2(z-points[i][1],x-points[i][0]));
+  let phase=0;
+  for(let i=0;i<angles.length;i++){
+    const [x,z]=points[i],[u,v]=points[i+1],angle=angles[i];
+    const c=Math.cos(angle),s=Math.sin(angle),length=Math.hypot(u-x,v-z);
+    const start=i?Math.tan((angles[i]-angles[i-1])/2):x===0||x===10240?s/c:-c/s;
+    const end=i===angles.length-1?0:Math.tan((angles[i]-angles[i+1])/2);
+    const half=width*.51;
+    if(level>0&&!dirt){
+      function band(a,b,dy,id,color,scale){
+        const p=(X,Z,k,r)=>{
+          const A=X+r*(k*c-s),B=Z+r*(k*s+c);
+          return [A,B,A/scale,B/scale];
+        };
+        batch.surface([p(x,z,start,b),p(u,v,end,b),p(u,v,end,a),p(x,z,start,a)],dy,id,color);
+      }
+      if(width>5){
+        band(-half,half,.13,kit.road,0x777574,9);
+        for(const sign of [-1,1]){
+          const pair=(a,b)=>sign<0?[-b,-a]:[a,b];
+          band(...pair(half,half+.29),.19,kit.stone,0xbfb5a4,3.8);
+          band(...pair(half+.29,half+2.52),.15,kit.slab,0xaaa090,4.7);
+        }
+      }else band(-half,half,.103,kit.slab,0xa19887,3.45);
+    }
+    street(batch,[width,x,z,u,v,start,end,[],phase,dirt],Math.min(level,1));
+    phase+=length;
+  }
+}
 
 export function localGround(map,base){
   const ground=Object.create(base),live=sectors(map);
@@ -14,7 +50,7 @@ export function localGround(map,base){
   return ground;
 }
 function relief(t,land){
-  const geo=new T.PlaneGeometry(1280,1144,40,32);
+  const geo=new T.PlaneGeometry(1280,1144,32,32);
   geo.rotateX(-Math.PI/2);
   geo.translate(t.x+640,0,t.z+572);
   const pos=geo.attributes.position;
@@ -24,10 +60,13 @@ function relief(t,land){
   field.magFilter=field.minFilter=T.LinearFilter;
   field.needsUpdate=true;
   const mat=new T.MeshLambertMaterial();
-  land.bind(mat,{field,origin:new T.Vector2(t.x,t.z)});
+  const overview=new T.DataTexture(t.overview,320,286);
+  overview.generateMipmaps=true;overview.minFilter=T.LinearMipmapLinearFilter;overview.magFilter=T.LinearFilter;
+  overview.needsUpdate=true;
+  land.bind(mat,{field,overview,origin:new T.Vector2(t.x,t.z)});
   const mesh=new T.Mesh(geo,mat);
   mesh.receiveShadow=true;
-  return {mesh,field,models:null,lod:''};
+  return {mesh,field,overview,models:null,lod:''};
 }
 export function perimeter(map,scene,p,phone,land,city){
   const live=sectors(map),drawn=new Map(),woods=woodland(scene,p,phone);
@@ -36,7 +75,7 @@ export function perimeter(map,scene,p,phone,land,city){
     const piece=drawn.get(id);
     if(!piece)return;
     const {mesh,field,models}=piece;
-    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();field.dispose();
+    mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();field.dispose();piece.overview.dispose();
     if(models){models.removeFromParent();models.geometry.dispose();}
     drawn.delete(id);
   }
@@ -70,7 +109,7 @@ export function perimeter(map,scene,p,phone,land,city){
         }
         for(const c of t.cells)if(c.x<=bounds.x1+6&&c.z<=bounds.z1+6&&c.x+26>=bounds.x0&&c.z+24>=bounds.z0)cells.push(c);
       }
-      if(!t.buildings.length)continue;
+      if(!t.buildings.length&&!t.roads.length)continue;
       const level=p.zoom<2.35?-1:p.zoom<3.28?0:p.zoom<4.65?1:2;
       const visible=level<0?[]:t.buildings.filter(([x,z,w,d])=>{
         const r=Math.max(w,d)/16+4;
@@ -81,8 +120,9 @@ export function perimeter(map,scene,p,phone,land,city){
       if(part.lod===lod)continue;
       part.lod=lod;changed=true;
       if(part.models){part.models.removeFromParent();part.models.geometry.dispose();part.models=null;}
-      if(visible.length){
+      if(visible.length||level>=0&&t.roads.length){
         const batch=new Batch(p.ground);
+        for(const road of t.roads)approach(batch,road,level);
         for(const row of visible)building(batch,row,level);
         part.models=batch.build(city.surface());
         if(part.models)scene.add(part.models);
