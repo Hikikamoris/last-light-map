@@ -1,3 +1,4 @@
+import {entrances} from '../../atlas3d/entrances.mjs';
 // Public model coordinates only. Compile across sheet boundaries before
 // streaming, so a neighbour arriving later cannot change a junction.
 function segments(lines) {
@@ -25,8 +26,9 @@ export function intersect(r,t){
 }
 export function connect(network,tracks,blocks,wet,add){
   const rails=segments(tracks),edges=segments(network);
-  const houses=[...blocks.values()].flatMap(b=>b.buildings).map(([x,z,w,d,,kind,cut=0,a=0])=>
-    ({x,z,w,d,kind,cut,c:Math.cos(a*Math.PI/180),s:Math.sin(a*Math.PI/180)}));
+  const rows=[...blocks.values()].flatMap(b=>b.buildings);
+  const houses=rows.map(([x,z,w,d,,kind,cut=0,a=0],i)=>
+    ({row:rows[i],x,z,w,d,kind,cut,c:Math.cos(a*Math.PI/180),s:Math.sin(a*Math.PI/180)}));
   const edge=(x,z)=>Math.min(x,z,10240-x,5720-z)<2;
   const links=[];
   function link(w,x,z,a,b,dirt=0){
@@ -36,7 +38,7 @@ export function connect(network,tracks,blocks,wet,add){
     for(const t of rails)if(intersect(r,t))return false;
     // Clip against expanded oriented footprints, even oblique narrow wings.
     for(const h of houses){
-      if(Math.hypot(x-h.x,z-h.z)>len+h.w+h.d+w)continue;
+      if(Math.abs(x-h.x)>len+h.w+h.d+w||Math.abs(z-h.z)>len+h.w+h.d+w)continue;
       let lo=0,hi=1;
       for(const [c,s,size] of [[h.c,h.s,h.w],[-h.s,h.c,h.d]]){
         const p=(x-h.x)*c+(z-h.z)*s,q=r.dx*c+r.dz*s,k=size*.5+w*.35;
@@ -87,40 +89,63 @@ export function connect(network,tracks,blocks,wet,add){
       }
     }
   }
-  // Match the door bays used by building.mjs and rural.mjs. A connector
-  // goes directly to a walk, or around a corner if the road is behind us.
-  const unserved=[];
-  for(const h of houses){
-    if(!['P','B','H','A','V','L'].includes(h.kind))continue;
-    const rural=['L','V'].includes(h.kind),w=Math.max(h.w,h.d),d=Math.min(h.w,h.d);
-    const turn=(h.d>h.w?Math.PI/2:0)+(h.cut<0?Math.PI:0);
-    const rot=Math.atan2(h.s,h.c)+turn,c=Math.cos(rot),s=Math.sin(rot);
-    const point=(u,v)=>[h.x+c*u-s*v,h.z+s*u+c*v];
-    const span=w*(1-Math.abs(h.cut));
-    if(span<3)continue;
-    const cols=Math.max(rural?1:2,Math.round(span/(rural?h.kind==='V'?6.55:8.2:5.25)));
-    const candidates=[],starts=[],width=rural?1.82:2.27;
-    for(const dir of rural?[1]:[-1,1])for(let i=0;i<cols;i++){
-      if(rural?i!==Math.floor(cols/2):(i+3)%7!==0&&!(cols<5&&i===1))continue;
-      const u=(span-w)/2+dir*span*((i+.5)/cols-.5),v=dir*(d/2+1);
-      const start=point(u,v);starts.push(start);
-      for(const mid of [start,point(-w/2-3,dir*(d/2+4)),point(w/2+3,dir*(d/2+4))]){
-        const bend=mid===start?0:Math.hypot(start[0]-mid[0],start[1]-mid[1]);
-        const limit=h.kind==='L'?36:rural?110:88;
-        if(bend>=limit)continue;
-        for(const goal of options(...mid,null,limit-bend).slice(0,8)){
-          const {a,b,e}=goal;
-          candidates.push({start,mid,end:[a,b],bend,score:bend+goal.d+(bend?7:0),close:goal.d<e.w/2+.24});
-        }
+  // Build outwards from actual stair landings. An entire front walk is
+  // committed only after one exit to the existing network has succeeded.
+  const unserved=[],width=2.16;
+  function clear(p,q,w=width){
+    if(!link(w,...p,...q))return false;
+    links.pop();edges.pop();return true;
+  }
+  function exit(p,h){
+    const limit=h.kind==='V'?140:105;
+    for(const {a,b,d} of options(...p,null,limit)){
+      if(d<.2||link(width,...p,a,b))return true;
+    }
+    return false;
+  }
+  function serve(h,group){
+    const points=group.map(t=>t.at(t.reach));
+    const ends=points.length>1?[points[0],points.at(-1)]:points;
+    const sorted=ends.map(p=>[p,options(...p,null,125)[0]?.d??999]).sort((a,b)=>a[1]-b[1]);
+    let ok=sorted.some(([p])=>exit(p,h));
+    // Give long blocks a second outlet instead of a long dead end.
+    if(ok&&points.length>1&&Math.abs(group[0].u-group.at(-1).u)>49){
+      const p=sorted[1][0];
+      for(const {a,b,d} of options(...p,null,49)){
+        if(d<.2)break;
+        const t=group[0],along=Math.abs((a-p[0])*Math.cos(t.rot)+(b-p[1])*Math.sin(t.rot));
+        if(along>d*.66)continue;
+        if(link(width,...p,a,b))break;
       }
     }
-    const served=candidates.sort((a,b)=>a.score-b.score).some(({start,mid,end,bend,close})=>{
-      const n=links.length,m=edges.length;
-      if(bend&&!link(width,...start,...mid))return false;
-      if(close||link(width,...mid,...end))return true;
-      links.length=n;edges.length=m;return false;
-    });
-    if(!served&&h.kind!=='L')unserved.push({h,starts});
+    if(!ok)ok=detour(h,ends);
+    if(!ok)return false;
+    for(let i=1;i<points.length;i++)link(width,...points[i-1],...points[i]);
+    for(const t of group)link(width,...t.at(1),...t.at(t.reach));
+    return true;
+  }
+  let served=0;
+  for(const h of houses){
+    const doors=entrances(h.row);
+    for(const side of [1,-1]){
+      let group=[];
+      function flush(){
+        if(!group.length)return;
+        if(serve(h,group))served+=group.length;
+        else for(const t of group)unserved.push({h,t});
+        group=[];
+      }
+      for(const t of doors.filter(t=>t.side===side)){
+        const dist=options(...t.at(1),null,10).find(o=>o.e.w>4);
+        const max=dist?Math.max(3,dist.d-dist.e.w*.5):8.3;
+        const reach=[8.3,5,3.3,2].find(r=>r<=max&&clear(t.at(1),t.at(r)));
+        if(!reach){flush();unserved.push({h,t});continue;}
+        t.reach=reach;
+        if(group.length&&(group.at(-1).reach!==reach||!clear(group.at(-1).at(reach),t.at(reach))))flush();
+        group.push(t);
+      }
+      flush();
+    }
   }
   // A second pass can join a neighbouring path that was missing when a
   // house was visited. Route around wings with a local visibility graph.
@@ -139,7 +164,7 @@ export function connect(network,tracks,blocks,wet,add){
       if(!link(1.7,...p,...q))return false;
       links.pop();edges.pop();return true;
     }
-    let best=h.kind==='V'?245:168,route;
+    let best=h.kind==='V'?245:h.kind==='L'||h.kind==='S'?425:168,route;
     while(queue.length){
       queue.sort((a,b)=>b.cost-a.cost);
       const {p,cost,path}=queue.pop();
@@ -163,8 +188,33 @@ export function connect(network,tracks,blocks,wet,add){
     for(let i=1;i<route.length;i++)link(1.7,...route[i-1],...route[i]);
     return true;
   }
-  const missing=unserved.filter(({h,starts})=>!detour(h,starts));
-  console.log('Residential entrances without an approach',missing.map(({h})=>[h.kind,h.x,h.z]));
+  // Re-site a nominal landing if another wing covers it. Never reduce
+  // the entrance count or edit the surveyed footprint to make a path fit.
+  let moved=0;
+  const missing=[];
+  for(const {h,t} of unserved){
+    const row=h.row,bays=entrances(row).map(o=>o.code);
+    const choices=entrances(row,true).filter(o=>!bays.includes(o.code)&&
+      !bays.some(k=>k*o.code>0&&Math.abs(k-o.code)<(h.kind==='S'?1:2)));
+    const score=o=>Math.abs(t.u-o.u)+(t.side!==o.side?1000:0);
+    choices.sort((a,b)=>score(a)-score(b));
+    let found=false;
+    for(const o of [t,...choices]){
+      const reach=[8.3,5,3.3,2].find(r=>clear(o.at(1),o.at(r)));
+      if(!reach)continue;
+      o.reach=reach;
+      if(!serve(h,[o]))continue;
+      if(o!==t){
+        row[6]??=0;row[7]??=0;
+        row[8]=bays.map(v=>v===t.code?o.code:v);
+        moved++;
+      }
+      served++;found=true;break;
+    }
+    if(!found)missing.push([h.kind,h.x,h.z,t.code]);
+  }
+  if(missing.length)throw Error('Disconnected doors '+JSON.stringify(missing));
+  console.log({served,moved});
   network.push(...links);
   // Remove only modelled vegetation in the newly surveyed rights of way.
   for(const block of blocks.values()){

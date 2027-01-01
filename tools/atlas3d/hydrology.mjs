@@ -1,6 +1,10 @@
 // Coordinates follow the inner faces of the public v14 quay walls. Keep
 // water continuous even where the aerial photograph shows a bridge deck.
 export const canal=[
+  // The breakwater stands in open water. The shoreline alpha contains
+  // scattered beige islands representing its former overhead outline.
+  [4254,2353,4280,2347,4424,2368,4541,2428,4567,2469,4549,2476,4499,2444,
+   4430,2447,4391,2457,4350,2460,4331,2471,4262,2440,4254,2414],
   [3632,2901,3775,2901,3788,2908,3788,2929,3777,2936,3633,2936,3626,2929,3626,2907],
   [3804,2901,4229,2900,4254,2888,4263,2870,4263,2547,4301,2547,4301,2936,3804,2936,3798,2930,3798,2908],
   [4301,3004,4337,3004,4337,3353,4301,3353],

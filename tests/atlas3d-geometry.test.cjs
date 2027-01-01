@@ -55,7 +55,8 @@ test('DEI / every file has a single public owner and matches the measured survey
       if(!(x>=0&&x<10240&&z>=0&&z<5720)||Math.floor(z/572)+'-'+Math.floor(x/640)!==id)assert.fail(id+' '+o);
     }
   }
-  const footprints=new Set(houses.map(o=>JSON.stringify(o)));
+  const surveyed=o=>JSON.stringify([...o.slice(0,6),o[6]||0,o[7]||0]);
+  const footprints=new Set(houses.map(surveyed));
   assert.equal(footprints.size,houses.length);
   let count=0;
   for(const t of survey) {
@@ -63,7 +64,7 @@ test('DEI / every file has a single public owner and matches the measured survey
     const x0=Number(t.image[3])*1280,z0=Number(t.image[1])*1144;
     for(const [a,b,c,d,...spec] of t.buildings||[]) {
       const row=[(a+c)/2+Math.max(0,x0-1),(b+d)/2+Math.max(0,z0-1),c-a,d-b,...spec];
-      assert(footprints.has(JSON.stringify(row)),t.image+' '+row);
+      assert(footprints.has(surveyed(row)),t.image+' '+row);
       count++;
     }
   }
@@ -161,14 +162,93 @@ test('DEI / industrial canal follows the quay on both sides of each bridge',asyn
   for(const x of [3637,3702,3770])assert(shore.at(x,2918));
   for(const [x,z]of [[3900,2949],[4230,3125],[4160,3125],[3930,2892]])assert(!shore.at(x,z));
 });
-test('DEI / decorative parcels have a facing road and no centreline through the lot',()=>{
+test('DEI / exported stair coordinates match the doors actually drawn by both mesh builders',async()=>{
+  const {Batch}=await import('../atlas3d/batch.mjs');
+  const {building}=await import('../atlas3d/building.mjs');
+  const {entrances}=await import('../atlas3d/entrances.mjs');
+  const {kit}=await import('../atlas3d/finish.mjs');
+  class Probe extends Batch {
+    wall(x,z,u,v,y,h,cell){
+      if(cell===kit.door||cell===kit.garage){
+        const [a,,b]=this.local((x+u)/2,0,1);
+        this.drawn.push([a,b]);
+      }
+    }
+  }
+  for(const h of houses){
+    if(['M','F'].includes(h[5]))continue;
+    const mesh=new Probe({height:()=>0});
+    mesh.drawn=[];
+    building(mesh,h,2);
+    const expected=entrances(h);
+    assert.equal(mesh.drawn.length,expected.length,h.join());
+    for(const [x,z] of mesh.drawn){
+      assert(expected.some(o=>{
+        const [a,b]=o.at(1);
+        return Math.hypot(x-a,z-b)<.001;
+      }),'incorrect landing at '+[x,z]);
+    }
+  }
+});
+
+test('DEI / every entrance keeps a stair-to-street connection in exported geometry',async()=>{
+  const {entrances}=await import('../atlas3d/entrances.mjs');
+  // Independent of construction order. Join endpoints and tees in the
+  // rounded data, including at a bend shortened by the curve fitter.
+  const groups=roads.map((_,i)=>i);
+  const root=i=>groups[i]===i?i:(groups[i]=root(groups[i]));
+  for(let i=0;i<roads.length;i++){
+    const a=roads[i];
+    for(let j=0;j<i;j++){
+      const b=roads[j];
+      if(Math.abs(a[1]-b[1])>250||Math.abs(a[2]-b[2])>250)continue;
+      if(meet(a,b)||distance(a,b[1],b[2])<.24||distance(a,b[3],b[4])<.24||
+        distance(b,a[1],a[2])<.24||distance(b,a[3],a[4])<.24)groups[root(i)]=root(j);
+    }
+  }
+  const access=new Set(roads.map((a,i)=>a[0]>=3.5?root(i):-1));
+  let n=0;
+  const missing=[];
+  for(const h of houses){
+    const doors=entrances(h);
+    assert.equal(new Set(doors.map(o=>o.code)).size,entrances(h.slice(0,8)).length,'lost entrance '+h);
+    for(const door of doors){
+      const [x,z]=door.at(1),[a,b]=door.at(2);
+      const i=roads.findIndex(t=>t[0]<=2.3&&Math.hypot(x-t[1],z-t[2])<.02&&distance(t,a,b)<.02);
+      if(i<0||!access.has(root(i)))missing.push([h[0],h[1],door.code]);
+      n++;
+    }
+  }
+  assert.deepEqual(missing,[]);
+  assert(n>=1321);
+});
+
+test('DEI / flower beds flank steps and play spaces are inside residential yards',async()=>{
+  const {entrances}=await import('../atlas3d/entrances.mjs');
+  const homes=houses.filter(h=>['B','P','A','V','H'].includes(h[5]));
+  const steps=homes.flatMap(h=>entrances(h).map(o=>o.at(1)));
+  const traffic=roads.filter(t=>t[0]>=3.5||t[9]);
+  for(const [kind,x,z,w,d,a] of details){
+    if(kind==='garden'){
+      assert(steps.some(([u,v])=>Math.hypot(x-u,z-v)<9.2),'distant garden '+[x,z]);
+      assert(homes.some(h=>Math.abs(inside(h,x,z)+3.55)<.03),'garden away from wall '+[x,z]);
+    }
+    if(kind!=='play')continue;
+    const near=homes.filter(([u,v])=>Math.hypot(u-x,v-z)<112&&!traffic.some(t=>meet(t,[0,x,z,u,v])));
+    assert(near.some(([u,v])=>near.some(([i,j])=>(u-x)*(i-x)+(v-z)*(j-z)<0)),'open fringe '+[x,z]);
+    assert(!traffic.some(t=>distance(t,x,z)<t[0]*.5+26.9),'roadside play '+[x,z]);
+    assert(roads.some(t=>t[0]<=2.3&&distance(t,x-13*Math.sin(a),z+13*Math.cos(a))<.02));
+  }
+});
+
+test('DEI / decorative parcels have appropriate access and no centreline through the lot',()=>{
   const kinds=new Set(['market','kiosk','garages','play','bins','garden']);
   const stock=new Set();
   for(const [kind,x,z,w,d,a,i]of details){
     if(!kinds.has(kind))continue;
     stock.add(kind+i);
     const u=x-Math.sin(a)*d/2,v=z+Math.cos(a)*d/2;
-    assert(roads.some(t=>distance(t,u,v)<t[0]*.51+3.3),kind+' approach '+[x,z]);
+    if(kind!=='garden')assert(roads.some(t=>distance(t,u,v)<t[0]*.51+3.3),kind+' approach '+[x,z]);
     assert(!roads.some(t=>distance(t,x,z)<Math.min(w,d)*.49),kind+' across street '+[x,z]);
   }
   for(const kind of kinds)for(const i of [0,1])assert(stock.has(kind+i));

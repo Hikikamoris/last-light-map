@@ -121,22 +121,24 @@ function bins(b,i,level){
   }
 }
 function garden(b,rng,level){
-  b.box(0,-.55,0,12.41,.94,5.2,0x574639,kit.stone,kit.ground,0x5d4939);
+  b.box(0,-.46,0,8.85,.85,3.48,0x574639,kit.stone,kit.ground,0x5d4939);
   for(const dir of [-1,1]){
-    b.box(0,.1,dir*2.62,12.62,.45,.28,cream,kit.worn);
-    b.box(dir*6.16,.11,0,.33,.45,5.21,cream,kit.worn);
-    b.box(0,.94,dir*2.62,12.62,.096,.11,iron);
-    b.box(dir*6.16,.94,0,.11,.096,5.22,iron);
-    for(let k=-2;k<=2;k++)b.box(k*3.08,.54,dir*2.62,.12,.65,.12,iron);
+    b.box(0,.1,dir*1.6,9,.42,.26,cream,kit.worn);
+    b.box(dir*4.36,.1,0,.28,.42,3.1,cream,kit.worn);
+    if(level<2)continue;
+    b.box(0,.89,dir*1.6,8.8,.096,.11,iron);
+    b.box(dir*4.36,.89,0,.11,.096,3.2,iron);
+    for(let k=-1;k<=1;k++)b.box(k*4.36,.51,dir*1.6,.12,.53,.12,iron);
   }
-  for(let j=0;j<12;j++){
-    const x=(j%6)*1.81-4.58,z=(j<6?-1:1)+rng()*.52;
+  for(let j=0;j<8;j++){
+    const x=(j%4)*2.02-3.04,z=(j<4?-.81:.54)+rng()*.23;
     const h=.55+.79*rng();
-    b.cylinder(x,.37,z,1.02,h,0x545e37,6,.55,kit.ground,0x697446);
+    b.cylinder(x,.37,z,.79,h,0x545e37,6,.55,kit.ground,0x697446);
     if(level>1)for(let k=0;k<3;k++)b.box(x+rng()-.5,.37+h,z+rng()-.5,.29,.26,.28,[red,ochre,0xc2b0a7][j%3]);
   }
 }
 export function frontage(b,[type,x,z,w,d,a,i,rural],level){
+  if(!level&&type==='garden')return;
   const rng=random(Math.round(x*867+z));
   b.place(x,z,a);
   const c=Math.cos(a),s=Math.sin(a);
@@ -146,7 +148,8 @@ export function frontage(b,[type,x,z,w,d,a,i,rural],level){
   b.place(x,z,a,top);
   const dirt=rural||type==='play',rim=type==='garden'?0:1;
   b.box(0,-3,0,w,3.12,d,0x766e5c,kit.worn,dirt?kit.ground:kit.slab,dirt?0xb7a47f:0x938977);
-  if(rim)b.drape([-w/2,d/2+4],[w/2,d/2+4],[w/2,d/2-2],[-w/2,d/2-2],.085,dirt?kit.ground:kit.slab,dirt?0xa38f71:0x938977,w/5);
+  if(type==='play')b.drape([0,13.4],[2.5,13.4],[2.5,10.4],[0,10.4],.09,kit.slab,0xa19887);
+  else if(rim)b.drape([-w/2,d/2+4],[w/2,d/2+4],[w/2,d/2-2],[-w/2,d/2-2],.085,dirt?kit.ground:kit.slab,dirt?0xa38f71:0x938977,w/5);
   if(type==='market')market(b,i,level);
   if(type==='garages')garages(b,i,level,rng);
   if(!level)return;

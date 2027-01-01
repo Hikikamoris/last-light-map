@@ -40,6 +40,12 @@ export function landscape(p,phone,invalidate) {
     coverage.value=1;changed=true;invalidate();
   });
   cover.flipY=false;cover.generateMipmaps=false;cover.minFilter=T.LinearFilter;
+  const distant=new T.TextureLoader().load(new URL('./overview.png',import.meta.url).href,()=>{
+    if(!alive){distant.dispose();return;}
+    changed=true;invalidate();
+  });
+  distant.flipY=false;
+  const fade=new T.Vector2();
   const image=document.createElement('canvas'),size=phone?768:1024;
   image.width=image.height=size;
   const g=image.getContext('2d',{alpha:false});
@@ -57,6 +63,7 @@ export function landscape(p,phone,invalidate) {
   const covered=new Map();
   function update(cells) {
     const strength=clamp((p.zoom-3.16)/.89,0,1);
+    fade.set(1-clamp((p.zoom-2.28)/.24,0,1),1-clamp((p.zoom-3.5)/.42,0,1));
     box.w=strength;
     if(!strength)return;
     const radius=UNIT*Math.hypot(p.w,p.h/p.ct)/p.scale*.7+140;
@@ -145,18 +152,6 @@ export function landscape(p,phone,invalidate) {
           wash(0,0,66);wash(43,2,38);wash(62,2,22);
           g.restore();continue;
         }
-        if(kind==='mast') {
-          // Remove the leaning silhouette baked into the old public island photograph.
-          // Blue values over .55 mark a displacement inside this same public tile.
-          g.save();g.translate(a,b);g.globalCompositeOperation='lighten';
-          g.strokeStyle='#0000ff';g.lineCap='round';
-          for(const [x,z,u,v,width] of [[-.7,-140,-.7,-88,14],[1,-87,1,-6,27],
-              [-5,-81,-46,-7,7],[4,-81,46,-11,7],[-1,-37,-43,-7,4],
-              [-71,-120,-70,-66,6],[-46,-9,-46,-7,16]]) {
-            g.beginPath();g.moveTo(x,z);g.lineTo(u,v);g.lineWidth=width;g.stroke();
-          }
-          g.restore();continue;
-        }
         if(kind==='dish'||kind==='tank') {
           g.save();g.fillStyle='#267620';g.beginPath();g.arc(a,b,angle+1.4,0,2*Math.PI);g.fill();
           g.restore();continue;
@@ -173,64 +168,35 @@ export function landscape(p,phone,invalidate) {
     }
     field.needsUpdate=true;
   }
-  function bind(mat,tile) {
+  function bind(mat) {
     mat.onBeforeCompile=shader=>{
       shader.uniforms.contactField={value:field};
-      shader.uniforms.atlasStep={value:new T.Vector2(1/(tile.width*UNIT),-1/(tile.depth*UNIT))};
+      shader.uniforms.overview={value:distant};
+      shader.uniforms.fade={value:fade};
       shader.uniforms.contactBox={value:box};
       shader.uniforms.landGrit={value:noise};
       shader.uniforms.surfaceZones={value:cover};
       shader.uniforms.zonesReady=coverage;
       shader.vertexShader='varying vec2 worldXZ;\n'+shader.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\nworldXZ=position.xz;');
-      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit,surfaceZones;uniform float zonesReady;uniform vec4 contactBox;uniform vec2 atlasStep;\n'+shader.fragmentShader
+      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit,surfaceZones;uniform float zonesReady;uniform vec4 contactBox;uniform sampler2D overview;uniform vec2 fade;\n'+shader.fragmentShader
         .replace('#include <map_fragment>',`
-          #include <map_fragment>
-          if (contactBox.w > .001) {
+          {
             vec2 uv=(worldXZ-contactBox.xy)*contactBox.z;
             vec3 f=texture2D(contactField,uv).rgb;
             float margin=min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
-            f*=smoothstep(0.,.04,margin);
+            f*=smoothstep(0.,.04,margin)*contactBox.w;
             vec4 dirt=texture2D(landGrit,worldXZ*.052);
             vec4 wear=texture2D(landGrit,worldXZ.yx*.013);
             float fleck=(dirt.g-.5)*.51+(dirt.b-.5)*.42+(dirt.r-.5)*.38;
-            vec3 tone=diffuseColor.rgb;
-            if(f.b>.01 && f.g>.012 && distance(worldXZ,vec2(2115.,3751.))<94.){
-              float soot=1.-smoothstep(8.,49.,distance(worldXZ,vec2(2115.,3751.))+wear.b*13.);
-              vec3 churn=mix(vec3(.093,.083,.061),vec3(.022,.019,.016),soot)*(.63+.62*wear.r+fleck);
-              tone=mix(tone,churn,smoothstep(.03,.72,f.b));
-              f=vec3(.14*soot,.0,.02);
-            } else if(f.b>.40) {
-              float shore=worldXZ.y-4935.-.33*(worldXZ.x-6697.)+8.*(dirt.r-.5);
-              float water=1.-smoothstep(-2.,1.,shore);
-              vec3 dry=texture2D(map,clamp(vMapUv-atlasStep*vec2(127.,127.),.002,.998)).rgb;
-              vec3 wet=texture2D(map,clamp(vMapUv+atlasStep*vec2(64.,-36.),.002,.998)).rgb;
-              dry=min(dry,vec3(.113,.122,.069))*(.9+.14*dirt.g);
-              vec3 repaired=mix(dry,wet,water);
-              tone=mix(tone,repaired,smoothstep(.40,.85,f.b));
-              f.b=.09*(1.-water);
-            }
-            // Tree bases already have real shadows. Lift the deepest old
-            // photographic silhouettes only next to measured vegetation.
-            float grove=smoothstep(.014,.131,f.b)*(1.-smoothstep(.19,.42,f.b));
-            float green=smoothstep(.001,.036,tone.g-tone.b);
-            f.b*=smoothstep(.016,.043,max(tone.r,tone.g));
-            vec3 soil=mix(vec3(.051,.052,.035),vec3(.155,.121,.078),wear.r)
-              +vec3(.023,.037,.015)*(wear.b-.5);
-            // Fine, world-locked dry blades and loose ballast break the
-            // low-frequency photographic shadows without changing coastlines.
-            float turf=smoothstep(.011,.044,tone.g-tone.b)*smoothstep(.013,.035,tone.g);
             vec3 tufts=texture2D(landGrit,worldXZ*.034+vec2(.44,.67)).rgb;
             float mottle=(tufts.b-.5)*.51 + (wear.r-.5)*.41;
-            tone=mix(tone,vec3(.084,.083,.045)*(.91+mottle+fleck),turf*.31);
-            tone+=turf*max(0.,tufts.g-.62)*vec3(.094,.088,.054);
             vec2 pavement=abs(fract(worldXZ*vec2(.172,.214))-.5);
             float joint=smoothstep(.454,.493,max(pavement.x,pavement.y))*smoothstep(.26,.65,wear.r);
             vec3 dust=vec3(.161,.143,.120)*(.73+wear.g*.54-joint*.23);
             // Replace old aerial roofs, roads, fallen branches and shadows
             // under the 3D survey. Macro colour is shared across the atlas.
             vec3 zone=texture2D(surfaceZones,worldXZ/vec2(10240.,5720.)).rgb;
-            float coverage=zonesReady;
             float wet=zonesReady*smoothstep(.35,.63,zone.g);
             vec3 clumps=texture2D(landGrit,worldXZ*.0054+vec2(.17,.61)).rgb;
             float meadow=smoothstep(.035,.65,zone.r+.85*(clumps.r-.5)+.52*mottle+.12);
@@ -240,22 +206,9 @@ export function landscape(p,phone,invalidate) {
             earth*=clamp(.97+.71*mottle+.74*fleck+.44*(clumps.b-.5),.44,1.56);
             earth+=vec3(.047,.051,.023)*grassBlade*meadow;
             earth+=vec3(.042,.036,.027)*dirt.a;
-            tone=mix(tone,earth,coverage);
-            green=mix(green,meadow,coverage);
-            float nearBuilt=smoothstep(.017,.13,f.g)+smoothstep(.013,.18,f.b);
-            float contact=clamp(nearBuilt,0.,1.);
-            // Recover the ground beneath the old overhead shadows. Mask tiny
-            // bright car roofs only next to surveyed surfaces, leaving other
-            // ground features legible (and open water unchanged).
-            float luminance=dot(tone,vec3(.27,.58,.15));
-            float highlight=smoothstep(.19,.51,luminance)*contact;
-            vec3 gravel=mix(soil,dust,clamp(.24+f.g+wear.b*.25,.0,1.));
-            tone=mix(tone,gravel,highlight);
-            float shelter=contact*(1.-smoothstep(.012,.065,luminance));
-            tone=mix(tone,soil,clamp(green*.27+f.b+shelter*.38,0.,.74));
-            vec3 moss=mix(vec3(.045,.054,.023),vec3(.103,.087,.049),wear.b);
-            moss*=.85+mottle*.5+fleck*.78;
-            tone=mix(tone,moss,grove*.88*(1.-smoothstep(.024,.084,luminance)));
+            vec3 tone=earth;
+            float green=meadow;
+            float contact=clamp(smoothstep(.017,.13,f.g)+smoothstep(.013,.18,f.b),0.,1.);
             tone=mix(tone,dust,min(1.,f.g*1.128));
             tone+=vec3(.052,.042,.032)*dirt.a*max(f.g,green);
             tone+=mottle*vec3(.038,.037,.032)*max(f.g,contact*.4);
@@ -266,10 +219,16 @@ export function landscape(p,phone,invalidate) {
             float ripple=texture2D(landGrit,worldXZ*vec2(.029,.24)).g;
             waterTone+=vec3(.014,.019,.019)*smoothstep(.52,.78,ripple)*(.4+wear.b);
             tone=mix(tone,waterTone,wet);
-            diffuseColor.rgb=mix(diffuseColor.rgb,tone,contactBox.w);
+            if(fade.y>0.){
+              vec3 lod=texture2D(overview,worldXZ/vec2(10240.,5720.)).rgb;
+              tone=mix(tone,vec3(.033,.043,.018)*(.92+mottle),lod.r*fade.y*(1.-wet));
+              tone=mix(tone,vec3(.162,.143,.126),lod.g*fade.x);
+              tone=mix(tone,vec3(.209,.181,.151),lod.b*fade.x);
+            }
+            diffuseColor.rgb*=tone;
           }
         `);
     };
   }
-  return {update,bind,consume(){const flag=changed;changed=false;return flag;},reset(){covered.clear();signature='';box.w=0;},dispose(){alive=false;cover.dispose();noise.dispose();field.dispose();}};
+  return {update,bind,consume(){const flag=changed;changed=false;return flag;},reset(){covered.clear();signature='';box.w=0;},dispose(){alive=false;distant.dispose();cover.dispose();noise.dispose();field.dispose();}};
 }

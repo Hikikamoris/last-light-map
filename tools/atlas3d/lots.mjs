@@ -1,3 +1,5 @@
+import {entrances} from '../../atlas3d/entrances.mjs';
+import {intersect} from './connections.mjs';
 // Decorative frontage only. No new settlement, interactable or resource.
 // Reserve a rotated parcel with its own clear entrance on an existing lane.
 export function lots(blocks,wet,add){
@@ -37,8 +39,8 @@ export function lots(blocks,wet,add){
   }
   const specs=[
     // type, frontage, depth including apron, spacing, maximum count
-    ['market',39,29,610,8],['garages',43,25,389,13],['play',28,22,295,25],
-    ['kiosk',9,8,232,26],['bins',11,7,154,53],['garden',13,6,118,69]
+    ['market',39,29,610,8],['garages',43,25,389,13],
+    ['kiosk',9,8,232,26],['bins',11,7,154,53]
   ];
   for(const [type,w,d,gap,max]of specs){
     let n=0;
@@ -69,6 +71,65 @@ export function lots(blocks,wet,add){
     }
     console.log(type,n);
   }
+  // A playground faces a footpath, inside the angle between inhabited
+  // facades. Discard sites separated from those homes by another street.
+  const streets=all.flatMap(b=>b.streets);
+  const traffic=streets.filter(t=>t[0]>=3.5||t[9]);
+  const homes=houses.filter(h=>['B','P','A','V','H'].includes(h[5]));
+  const yards=[];
+  for(const [w,u,v,p,q] of streets){
+    const len=Math.hypot(p-u,q-v);
+    if(w>2.3||len<9)continue;
+    for(const dir of [1,-1])for(let t=4;t<len-3;t+=8){
+      const theta=Math.atan2(q-v,p-u)+(dir<0?Math.PI:0);
+      const x=u+(p-u)*t/len+Math.sin(theta)*13,z=v+(q-v)*t/len-Math.cos(theta)*13;
+      const lot=box(x,z,28,22,theta);
+      const nearby=homes.filter(h=>Math.hypot(h[0]-x,h[1]-z)<112);
+      if(nearby.length<2||wet(x,z))continue;
+      const local=traffic.filter(([,a,b])=>Math.abs(a-x)<238&&Math.abs(b-z)<238);
+      const shield=box(x,z,60,54,theta);
+      if(local.some(([r,a,b,c,d])=>overlaps(shield,box((a+c)/2,(b+d)/2,Math.hypot(c-a,d-b)+r,r,Math.atan2(d-b,c-a)))))continue;
+      if(space.some(q=>overlaps(lot,q)))continue;
+      const sheltered=nearby.filter(([a,b])=>!local.some(([,i,j,k,l])=>
+        intersect({x,z,dx:a-x,dz:b-z},{x:i,z:j,dx:k-i,dz:l-j})));
+      let quality=0;
+      for(const [a,b] of sheltered)for(const [c,d] of sheltered){
+        const m=Math.hypot(a-x,b-z),n=Math.hypot(c-x,d-z);
+        const facing=-((a-x)*(c-x)+(b-z)*(d-z))/(m*n);
+        if(facing>.25)quality=Math.max(quality,2*facing+Math.min(5,sheltered.length)*.6-(m+n)/150+1);
+      }
+      if(quality>0)yards.push({...lot,theta,quality});
+    }
+  }
+  let play=0;
+  for(const lot of yards.sort((a,b)=>b.quality-a.quality)){
+    const {x,z,theta}=lot;
+    if(placed.some(p=>overlaps(p,lot)||p.type==='play'&&Math.hypot(p.x-x,p.z-z)<144))continue;
+    if([-14,0,14].some(u=>[-11,0,11].some(v=>wet(x+u*lot.c-v*lot.s,z+u*lot.s+v*lot.c))))continue;
+    placed.push({...lot,type:'play'});space.push(lot);
+    add('details',x,z,['play',x,z,28,22,theta,play++%2,0]);
+  }
+  // Flower boxes sit between the stair flight and the next window, not
+  // against the distant street. Ignore only the host building's padding.
+  let gardens=0;
+  for(const h of homes){
+    const host=space[houses.indexOf(h)];
+    for(const door of entrances(h)){
+      const {u,span,w,rot,at}=door;
+      for(const sign of [1,-1]){
+        if(u+sign*8.6<-w/2+5||u+sign*8.6>span-w/2-5)continue;
+        const [x,z]=at(3.55,sign*8.6);
+        const lot=box(x,z,9,3.55,rot);
+        if(wet(x,z)||space.some(q=>q!==host&&overlaps(lot,q)))continue;
+        if(placed.some(p=>p.type==='garden'&&Math.hypot(p.x-x,p.z-z)<32))continue;
+        if(Math.sin(x*.31+z*.26)<-.55)continue;
+        placed.push({...lot,type:'garden'});space.push(lot);
+        add('details',x,z,['garden',x,z,9,3.55,rot,gardens++%2,0]);
+        break;
+      }
+    }
+  }
+  console.log({play,gardens});
   for(const b of all){
     const [j,i]=b.id.split('-').map(Number);
     const near=placed.filter(p=>Math.abs(p.x-i*640-320)<380&&Math.abs(p.z-j*572-286)<346);

@@ -3,6 +3,8 @@ import {cottage} from './rural.mjs';
 import {tint} from './batch.mjs';
 import {rad} from './projection.mjs';
 
+import {isEntry} from './entrances.mjs';
+
 const palettes={
   P:[0xeee8da,0xe5d5ba,0xd3c5b7,0xbec5ba,0xe3ded3,0xd4c0ac],
   B:[0xbe7957,0xd08b67,0xd3a47f,0xc88464,0xd8b18f],
@@ -36,7 +38,7 @@ function facade(b,f,wallLength,angle,px,pz,isEnd,damaged) {
       const stair=(i+3)%7===0;
       const burnt=damaged && ((angle===0?i:n-1-i)>=n-3 && rng()<.8);
       const closed=isEnd && n>=3 && (i===0||i===n-1) && !industrial;
-      const door=!isEnd && j===0 && (stair||(n<5&&i===1));
+      const door=!isEnd && j===0 && isEntry(i,n,angle===0?1:-1,f.bays);
       const balcony=level>=2 && j>0 && !isEnd && !industrial &&
         (kind==='B'||kind==='P'||kind==='H') && (i%7===1||i%7===3||i%7===6);
       const variant=burnt?6:stair?1:choice(rng,[0,0,0,2,2,3,3,4,7,0,0,5]);
@@ -278,7 +280,7 @@ export function building(b,data,level) {
   const y=b.height(x,z);
   const wall=choice(random(seed),palettes[kind]);
   const height=levels*step+1.3;
-  const f={x,z,rot,y,kind,levels,step,height,wall,level,seed,industrial,l,r,w,d,total,cut};
+  const f={x,z,rot,y,kind,levels,step,height,wall,level,seed,industrial,l,r,w,d,total,cut,bays:data[8]};
   if(w>2.5) {
     facade(b,f,w,0,(l+r)/2,d/2,false,!!cut);
     facade(b,f,w,Math.PI,(l+r)/2,-d/2,false,!!cut);

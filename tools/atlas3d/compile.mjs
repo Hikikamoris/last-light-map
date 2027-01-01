@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {waterways} from './hydrology.mjs';
 import {paving} from './paving.mjs';
 import {lots} from './lots.mjs';
-import {cover} from './cover.mjs';
+import {cover,overview} from './cover.mjs';
 import {connect} from './connections.mjs';
 import {survey} from './survey.mjs';
 const sharp=createRequire(import.meta.url)('sharp');
@@ -48,7 +48,32 @@ function features(details,ox,oz) {
     for(let i=0;i<n;i++) {
       const px=ox+x+dx*(i+.5)/n,pz=oz+z+dz*(i+.5)/n;
       const round=v=>Math.round(v*1000)/1000;
-      add('details',px,pz,[kind,round(px),round(pz),round(length/n),round(Math.atan2(dz,dx)),width||0,...(kind==='beam'?[i===0&&!match(x,z),i===n-1&&!match(ex,ez)]:[])]);
+      add('details',px,pz,[kind,round(px),round(pz),round(length/n),kind==='quay'?Math.atan2(dz,dx):round(Math.atan2(dz,dx)),width||0,...(kind==='beam'?[i===0&&!match(x,z),i===n-1&&!match(ex,ez)]:[])]);
+    }
+  }
+}
+// Both pieces of a coping meet on a shared angle bisector, even across
+// source sheets. Positive offsets extend the local +Z edge along +X.
+function joinQuays(blocks){
+  const ends=new Map();
+  for(const block of blocks.values())for(const row of block.details){
+    if(row[0]!=='quay')continue;
+    const [,x,z,len,a,w]=row;
+    for(const dir of [-1,1]){
+      const key=[Math.round((x+dir*Math.cos(a)*len/2)*10),Math.round((z+dir*Math.sin(a)*len/2)*10)].join();
+      if(!ends.has(key))ends.set(key,[]);
+      ends.get(key).push({row,a,dir,w:w||3.1});
+    }
+    row.push(0,0);
+  }
+  for(const pair of ends.values()){
+    if(pair.length!==2)continue;
+    for(const p of pair){
+      const other=pair.find(o=>o!==p);
+      if(other.w!==p.w)continue;
+      const turn=other.a-p.a+(other.dir===p.dir?Math.PI:0);
+      const shift=-Math.tan(turn/2)*p.w/2;
+      if(Math.abs(shift)<Math.min(p.row[3],other.row[3])*.48)p.row[p.dir===1?7:6]=shift;
     }
   }
 }
@@ -83,14 +108,14 @@ function blocked(x,z,list,roads) {
 // can be streamed in pieces without resetting its lane markings in every piece.
 // Preserve street axes. Only trim the tips of walking-path bends, never
 // displace the first or last point (front door or street connection).
-function roundWalk(line){
+function roundWalk(line,joins){
   if(line[0]>5||line.length<7)return line;
   const path=line.slice(0,3);
   for(let i=3;i<line.length-2;i+=2){
     const x=line[i],z=line[i+1],u=line[i-2]-x,v=line[i-1]-z,a=line[i+2]-x,b=line[i+3]-z;
     const l=Math.hypot(u,v),r=Math.hypot(a,b),cos=(u*a+v*b)/(l*r);
     const radius=Math.min(.29*l,.29*r,line[0]*.85);
-    if(cos<-.93||cos>.14||radius<line[0]*.55){path.push(x,z);continue;}
+    if(joins.some(([i,j])=>Math.abs(i-x)<=radius+.25&&Math.abs(j-z)<=radius+.25)||cos<-.93||cos>.14||radius<line[0]*.55){path.push(x,z);continue;}
     for(const t of [0,.5,1]){
       const f=radius*(1-t)**2/l,g=radius*t*t/r;
       path.push(x+f*u+g*a,z+f*v+g*b);
@@ -101,7 +126,7 @@ function roundWalk(line){
 }
 function section(lines) {
   const edges=[];
-  for(const line of lines.map(roundWalk)) {
+  for(const line of lines) {
     const [w,...points]=line;
     let path=0;
     for(let i=2;i<points.length;i+=2) {
@@ -214,11 +239,17 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
 const mask=await sharp(fileURLToPath(new URL('../../assets/atmosphere/shoreline.png',import.meta.url)))
   .extractChannel('alpha').raw().toBuffer({resolveWithObject:true});
 const shore=waterways(mask),wet=shore.at;
+joinQuays(blocks);
 const crossings=connect(network,tracks,blocks,wet,add);
+// Preserve tees when rounding bends and use the exact same axes for
+// the clipped surface, street graph and overview raster.
+const joins=network.flatMap(line=>[line.slice(1,3),line.slice(-2)]);
+for(const [i,line] of network.entries())network[i]=roundWalk(line,joins);
 section(network);
 lots(blocks,wet,add);
 count.trees=[...blocks.values()].reduce((s,b)=>s+b.trees.length,0);
 await cover(sharp,blocks,shore,samples,fileURLToPath(new URL('../cover.png',out)));
+await overview(sharp,blocks,fileURLToPath(new URL('../overview.png',out)));
 paving(network,tracks,spans,add);
 const index=[];
 for(const [id,block] of [...blocks].sort(([a],[b])=>a.localeCompare(b))) {

@@ -64,28 +64,11 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
       continue;
     }
     if(width<=5){
-      // Low edging and staggered concrete slabs meet the higher kerb.
-      // Keep every layer below asphalt where a walk ends on a road axis.
-      strip(u,v,-half,half,.081,kit.slab,0x9a9282,(v-u)/3.45);
-      if(level>0)for(const dir of [-1,1]){
-        strip(u,v,dir*(half-.13),dir*half,.104,kit.stone,0xb4a995,(v-u)/3);
-        if(level>1)strip(u,v,dir*half,dir*(half+.36),.065,kit.ground,0x726856,(v-u)/3);
-      }
+      if(!level)strip(u,v,-half,half,.081,kit.slab,0x9a9282,(v-u)/3.45);
       continue;
     }
     // The full-resolution surface is the union of all adjoining roads.
     if(!level)strip(u,v,-half,half,.117,kit.road,0x777574,(v-u)/11);
-  }
-  if(width<=5&&!dirt){
-    // Round the exposed ends, including the small returns into other paths.
-    for(const [u,skew,dir] of [[0,startSkew,-1],[length,endSkew,1]]){
-      if(skew)continue;
-      for(let j=0;j<6;j++){
-        const at=i=>[u+dir*half*Math.sin(i*Math.PI/6),half*Math.cos(i*Math.PI/6)];
-        const p=at(j),q=at(j+1);
-        b.drape([u,0],p,q,[u,0],.079,kit.slab,0x9a9282);
-      }
-    }
   }
   if(dirt||!level||width<8)return;
   for(const [a,d] of pieces) {
@@ -146,10 +129,10 @@ function reservoir(b,r,h,level) {
     }
   }
 }
-function linear(b,kind,x,z,len,angle,width,level) {
+function linear(b,kind,x,z,len,angle,width,level,inset=0,outset=0) {
   const c=Math.cos(angle),s=Math.sin(angle);
   const height=t=>b.height(x+c*t,z+s*t);
-  const n=Math.max(1,Math.ceil(len/13));
+  const n=Math.max(1,Math.ceil(len/(kind==='quay'&&width>10?5:13)));
   b.place(x,z,angle,0);
   const start=-len/2,end=len/2;
   for(let j=0;j<n;j++){
@@ -160,19 +143,33 @@ function linear(b,kind,x,z,len,angle,width,level) {
     if(kind==='quay'||kind==='jetty'||kind==='wall'||kind==='levee') {
       const h=kind==='wall'?(width||2.45):kind==='jetty'?2.8:kind==='levee'?4:1.04;
       const k=kind==='wall'?.31:(width||3.1)/2;
-      for(const dir of [-1,1]) {
-        const q=k*dir;
-        b.quad([a,u-1.6,q],[d,v-1.6,q],[d,v+h,q],[a,u+h,q],kit.worn,0x887f73,2,1.1,.54);
-        if(level>0&&kind!=='wall')b.beam([a,u+h,q],[d,v+h,q],.33,0xb9afa0);
+      const left=j===0?inset:0,right=j===n-1?outset:0;
+      const quay=kind==='quay';
+      const deck=(t,q)=>quay?b.height(x+c*t-s*q,z+s*t+c*q)+.32:height(t)+h;
+      const side=(m,t,q)=>{
+        const y0=deck(m,q),y1=deck(t,q);
+        b.quad([m,y0-2.7,q],[t,y1-2.7,q],[t,y1,q],[m,y0,q],kit.worn,0x887f73,2,1.1,.54);
+        if(level>0&&kind!=='wall')b.beam([m,y0,q],[t,y1,q],.33,0xb9afa0);
         if(level===2&&kind!=='wall'&&k>2) {
-          b.box(a,u+h,q,.17,1.52,.17,iron);
-          b.beam([a,u+h+1.52,q],[d,v+h+1.52,q],.13,iron);
+          b.box(m,y0,q,.17,1.52,.17,iron);
+          b.beam([m,y0+1.52,q],[t,y1+1.52,q],.13,iron);
+          if(j===n-1&&!right)b.box(t,y1,q,.17,1.52,.17,iron);
         }
+      };
+      for(const dir of [-1,1]){
+        // Leave the opening to the narrow mole clear on the north apron.
+        if(quay&&k>5&&dir===-1&&!inset&&a-start<18&&d-start>10)continue;
+        side(a+left*dir,d+right*dir,k*dir);
       }
-      // Match the coping to the surface and close both exposed ends.
-      b.quad([a,u+h,k],[d,v+h,k],[d,v+h,-k],[a,u+h,-k],kit.slab,concrete,2,1);
-      if(!j)b.wall(a,-k,a,k,u-1.6,h+1.6,kit.worn,0x897d6c);
-      if(j===n-1)b.wall(d,k,d,-k,v-1.6,h+1.6,kit.worn,0x897d6c);
+      if(quay){
+        b.drape([a+left,k],[d+right,k],[d-right,-k],[a-left,-k],.32,kit.slab,concrete,(d-a)/5,k/3);
+      }else{
+        b.quad([a,u+h,k],[d,v+h,k],[d,v+h,-k],[a,u+h,-k],kit.slab,concrete,2,1);
+      }
+      const cap=(t,q)=>b.quad([t,deck(t,q)-2.7,q],[t,deck(t,-q)-2.7,-q],
+        [t,deck(t,-q),-q],[t,deck(t,q),q],kit.worn,0x897d6c);
+      if(!j&&!left)cap(a,-k);
+      if(j===n-1&&!right)cap(d,k);
     }else if(kind==='conduit'||kind==='pipe'){
       const h=width||2.55;
       const support=height(a+.44);
@@ -209,7 +206,8 @@ export function prop(b,data,level) {
   if(kind==='beam')return bridge(b,data,level);
   if(kind==='paving'){
     if(!level)return;
-    const finishes=[[.15,kit.slab,0xaaa090,4.7],[.19,kit.stone,0xbfb5a4,3.8],[.13,kit.road,0x777574,9]];
+    const finishes=[[.15,kit.slab,0xaaa090,4.7],[.19,kit.stone,0xbfb5a4,3.8],[.13,kit.road,0x777574,9],
+      [.103,kit.stone,0xb4a995,3.8],[.087,kit.slab,0xa19887,3.45]];
     for(const [i,[v,f]]of w.entries()){
       const [dy,id,color,scale]=finishes[i];
       const p=k=>[v[k*2],v[k*2+1],v[k*2]/scale,v[k*2+1]/scale];
@@ -228,7 +226,7 @@ export function prop(b,data,level) {
   if(kind==='rubble')return aftermath(b,data,level);
   if(kind==='tank')return reservoir(b,w,d,level);
   if(['wall','quay','jetty','pipe','conduit','levee','fence','rail'].includes(kind))
-    return linear(b,kind,x,z,w,d,data[5],level);
+    return linear(b,kind,x,z,w,d,data[5],level,data[6],data[7]);
   if(kind==='court'){
     b.drape([-w/2,d/2],[w/2,d/2],[w/2,-d/2],[-w/2,-d/2],.36,kit.court,0x9c988b);
     for(const dir of [-1,1]){

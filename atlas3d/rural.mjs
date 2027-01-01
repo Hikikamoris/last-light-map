@@ -6,7 +6,7 @@ const choose=(rng,arr)=>arr[Math.floor(rng()*arr.length)];
 
 // Low timber housing and the much smaller sheds traced in the village.
 // Neither the construction nor the palette enters DEI's game data.
-export function cottage(b,[x,z,w0,d0,n,type,,angle=0],level) {
+export function cottage(b,[x,z,w0,d0,n,type,,angle=0,bays],level) {
   const rng=random(Math.round(x*57+z*993));
   const shed=type==='L',w=Math.max(w0,d0),d=Math.min(w0,d0);
   const a=rad(angle+(d0>w0?90:0)),step=shed?4.3:5.31,y=b.height(x,z);
@@ -35,7 +35,7 @@ export function cottage(b,[x,z,w0,d0,n,type,,angle=0],level) {
     b.box(0,.84,.09,span,.31,.23,metal);b.box(0,h-.44,.17,span,.39,.38,timber);
     for(let i=0;i<cols;i++)for(let j=0;j<n;j++){
       const u=l+span*(i+.5)/cols;
-      if(face===0&&i===Math.floor(cols*.5)&&!j) {
+      if(!j&&!end&&(bays?bays.includes((face===0?1:-1)*(i+1)):face===0&&i===Math.floor(cols*.5))) {
         const half=shed?Math.min(span*.36,2.95):1.24;
         b.wall(u-half,.12,u+half,.12,.92,3.8,shed?kit.garage:kit.door,shed?0x807467:white);
         if(!shed&&level===2){
