@@ -70,6 +70,59 @@ test('DEI / every file has a single public owner and matches the measured survey
   assert.equal(count,houses.length);
 });
 
+
+// Build a graph from the shipped, rounded coordinates, independently of
+// the authoring code. Include joins in the middle of a segment (switches).
+const tracks=details.filter(d=>d[0]==='rail').map(([,x,z,len,angle])=>{
+  const u=Math.cos(angle)*len/2,v=Math.sin(angle)*len/2;
+  return [3,x-u,z-v,x+u,z+v];
+});
+function meet([,x,z,u,v],[,a,b,c,d]){
+  const dx=u-x,dz=v-z,ex=c-a,ez=d-b,k=dx*ez-dz*ex;
+  if(!k)return;
+  const t=((a-x)*ez-(b-z)*ex)/k,s=((a-x)*dz-(b-z)*dx)/k;
+  if(t>=0&&t<=1&&s>=0&&s<=1)return [x+dx*t,z+dz*t];
+}
+function distance([,x,z,u,v],a,b){
+  const dx=u-x,dz=v-z;
+  const t=Math.max(0,Math.min(1,((a-x)*dx+(b-z)*dz)/(dx*dx+dz*dz)));
+  return Math.hypot(x+t*dx-a,z+t*dz-b);
+}
+test('DEI / rail joins span streamed blocks and sidings have stops',()=>{
+  const stops=details.filter(d=>d[0]==='buffer');
+  const groups=tracks.map((_,i)=>i);
+  const root=i=>groups[i]===i?i:(groups[i]=root(groups[i]));
+  for(const [i,t] of tracks.entries()){
+    for(const [x,z] of [t.slice(1,3),t.slice(3,5)]){
+      let joined=false;
+      for(const [j,r] of tracks.entries()){
+        if(i===j)continue;
+        const d=distance(r,x,z);
+        if(d<2.01)joined=true;
+        if(d<.35||meet(t,r))groups[root(i)]=root(j);
+      }
+      if(!joined&&Math.min(x,z,10240-x,5720-z)>2)
+        assert(stops.some(([,a,b])=>Math.hypot(a-x,b-z)<.1),'open track '+[x,z]);
+    }
+  }
+  assert.equal(new Set(groups.map((_,i)=>root(i))).size,1);
+});
+test('DEI / every road and foot crossing has a fitted deck and no phantom decks',()=>{
+  const decks=details.filter(d=>d[0]==='crossing'),used=new Set();
+  for(const r of roads)for(const t of tracks){
+    const hit=meet(r,t);
+    if(!hit)continue;
+    const [x,z]=hit;
+    const deck=decks.find(([,a,b])=>Math.hypot(a-x,b-z)<.2);
+    assert(deck,'unprotected crossing '+hit);
+    assert.equal(deck[3],r[0]);
+    assert(Math.abs(Math.sin(deck[4]-deck[5]))>.35);
+    used.add(deck);
+  }
+  assert(used.size>0);
+  assert.equal(used.size,decks.length);
+});
+
 function inside(h,x,z) {
   const [a,b,w,d,,,,rotation]=h,r=(rotation||0)*Math.PI/180,u=x-a,v=z-b;
   return Math.min(w/2-Math.abs(u*Math.cos(r)+v*Math.sin(r)),d/2-Math.abs(-u*Math.sin(r)+v*Math.cos(r)));
@@ -78,7 +131,7 @@ test('DEI / road centrelines, neighbouring roof centres and vehicles do not cut 
   const avoid=new Set(['rail','plane','shell','wreck','wagon','engine','car','bus','tank','fountain','tent','barge','ward','canvas','haul','excavator','mast','dish','crane','switchyard']);
   for(const h of houses) {
     const [a,b,w,d]=h;
-    for(const [,x,z,x1,z1] of roads) {
+    for(const [,x,z,x1,z1] of roads.concat(tracks)) {
       if(Math.abs(x-a)+Math.abs(z-b)>Math.max(w,d)+200)continue;
       const n=Math.ceil(Math.hypot(x1-x,z1-z));
       for(let i=0;i<=n;i++) {

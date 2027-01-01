@@ -1,4 +1,5 @@
 import {kit,random} from './finish.mjs';
+import {crossing,buffer} from './crossings.mjs';
 import {vehicle} from './vehicles.mjs';
 import {aftermath} from './aftermath.mjs';
 import {machine} from './mine.mjs';
@@ -60,8 +61,18 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
       }
       continue;
     }
-    strip(u,v,-half,half,.117,width<=5?kit.slab:kit.road,width<=5?0x9c9284:0x777574,(v-u)/11);
-    if(!level||width<=5)continue;
+    if(width<=5){
+      // Low edging and staggered concrete slabs meet the higher kerb.
+      // Keep every layer below asphalt where a walk ends on a road axis.
+      strip(u,v,-half,half,.081,kit.slab,0x9a9282,(v-u)/3.45);
+      if(level>0)for(const dir of [-1,1]){
+        strip(u,v,dir*(half-.13),dir*half,.104,kit.stone,0xb4a995,(v-u)/3);
+        if(level>1)strip(u,v,dir*half,dir*(half+.36),.065,kit.ground,0x726856,(v-u)/3);
+      }
+      continue;
+    }
+    strip(u,v,-half,half,.117,kit.road,0x777574,(v-u)/11);
+    if(!level)continue;
     for(const dir of [-1,1]) for(const [a,d] of pieces){
       const start=Math.max(a,u),end=Math.min(d,v);
       if(end<=start)continue;
@@ -75,6 +86,7 @@ export function street(b,[width,x,z,x1,z1,startSkew=0,endSkew=0,gaps=[],phase=0,
   for(const [a,d] of pieces) {
     for(let u=Math.max(-phase,Math.floor((phase+a)/10)*10-phase);u<d;u+=10) {
       const part=Math.max(u,a);
+      if(Math.min(u+4,d)-part<1.6)continue;
       strip(part,Math.min(u+4,d),-.105,.105,.17,kit.worn,rng()<.13?0xa9a191:0xdfd5c1,1);
     }
     if(level>1&&d-a>13){
@@ -202,6 +214,8 @@ function linear(b,kind,x,z,len,angle,width,level) {
 }
 export function prop(b,data,level) {
   const [kind,x,z,w,d]=data;
+  if(kind==='crossing')return crossing(b,data,level);
+  if(kind==='buffer')return buffer(b,data,level);
   b.place(x,z);
   if(['ward','canvas','barge','wagon','engine','plane','wreck','tent','runway','crate','crane','track'].includes(kind))return equipment(b,data,level);
   if(['beds','glasshouse','logs'].includes(kind))return farm(b,data,level);

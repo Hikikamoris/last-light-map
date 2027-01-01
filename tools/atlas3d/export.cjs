@@ -25,6 +25,7 @@ for(const [,file] of app.matchAll(/(?:href|src)="\.\/([a-z0-9-]+\.(?:js|css))\b/
   if(/^(?:recon|firebase)-/.test(file))throw Error('Private module');
   if(!fs.existsSync(path.join(out,file)))copy(file);
 }
+copy('atlas3d/cover.png');
 from('atlas3d',/^[\w-]+\.(?:mjs|js|css)$/);
 from('atlas3d/blocks',/^(index|\d+-\d+)\.json$/);
 from('assets/maps',/^active-(mobile|overview-1920|restored)\.webp$/);

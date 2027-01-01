@@ -32,7 +32,14 @@ function grit() {
 
 // Snapped, camera-independent contact field. Each mesh only sees this small
 // near-field texture, never an additional full-resolution copy of the atlas.
-export function landscape(p,phone) {
+export function landscape(p,phone,invalidate) {
+  let alive=true,changed=false;
+  const coverage={value:0};
+  const cover=new T.TextureLoader().load(new URL('./cover.png',import.meta.url).href,()=>{
+    if(!alive){cover.dispose();return;}
+    coverage.value=1;changed=true;invalidate();
+  });
+  cover.flipY=false;cover.generateMipmaps=false;cover.minFilter=T.LinearFilter;
   const image=document.createElement('canvas'),size=phone?768:1024;
   image.width=image.height=size;
   const g=image.getContext('2d',{alpha:false});
@@ -172,9 +179,11 @@ export function landscape(p,phone) {
       shader.uniforms.atlasStep={value:new T.Vector2(1/(tile.width*UNIT),-1/(tile.depth*UNIT))};
       shader.uniforms.contactBox={value:box};
       shader.uniforms.landGrit={value:noise};
+      shader.uniforms.surfaceZones={value:cover};
+      shader.uniforms.zonesReady=coverage;
       shader.vertexShader='varying vec2 worldXZ;\n'+shader.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\nworldXZ=position.xz;');
-      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit;uniform vec4 contactBox;uniform vec2 atlasStep;\n'+shader.fragmentShader
+      shader.fragmentShader='varying vec2 worldXZ;uniform sampler2D contactField,landGrit,surfaceZones;uniform float zonesReady;uniform vec4 contactBox;uniform vec2 atlasStep;\n'+shader.fragmentShader
         .replace('#include <map_fragment>',`
           #include <map_fragment>
           if (contactBox.w > .001) {
@@ -218,6 +227,20 @@ export function landscape(p,phone) {
             vec2 pavement=abs(fract(worldXZ*vec2(.172,.214))-.5);
             float joint=smoothstep(.454,.493,max(pavement.x,pavement.y))*smoothstep(.26,.65,wear.r);
             vec3 dust=vec3(.161,.143,.120)*(.73+wear.g*.54-joint*.23);
+            // Replace old aerial roofs, roads, fallen branches and shadows
+            // under the 3D survey. Macro colour is shared across the atlas.
+            vec3 zone=texture2D(surfaceZones,worldXZ/vec2(10240.,5720.)).rgb;
+            float coverage=zonesReady*smoothstep(.02,.62,zone.b);
+            float wet=zonesReady*smoothstep(.16,.36,zone.g);
+            vec3 clumps=texture2D(landGrit,worldXZ*.0054+vec2(.17,.61)).rgb;
+            float meadow=smoothstep(.035,.65,zone.r+.85*(clumps.r-.5)+.52*mottle+.12);
+            vec3 earth=mix(vec3(.113,.094,.069),vec3(.062,.068,.035),meadow);
+            float grassBlade=smoothstep(.52,.92,dirt.b+.25*(tufts.b-.5));
+            earth*=clamp(.97+.71*mottle+.74*fleck+.44*(clumps.b-.5),.44,1.56);
+            earth+=vec3(.047,.051,.023)*grassBlade*meadow;
+            earth+=vec3(.042,.036,.027)*dirt.a;
+            tone=mix(tone,earth,coverage);
+            green=mix(green,meadow,coverage);
             float nearBuilt=smoothstep(.017,.13,f.g)+smoothstep(.013,.18,f.b);
             float contact=clamp(nearBuilt,0.,1.);
             // Recover the ground beneath the old overhead shadows. Mask tiny
@@ -236,10 +259,14 @@ export function landscape(p,phone) {
             tone+=vec3(.052,.042,.032)*dirt.a*max(f.g,green);
             tone+=mottle*vec3(.038,.037,.032)*max(f.g,contact*.4);
             tone*=(1.+fleck*mix(.19,1.06,max(contact,max(f.g,green))))*(1.-f.r*.78);
+            // The shoreline includes the narrow industrial canal. Distrust
+            // isolated bright marks, retaining dark water and animated ripples.
+            vec3 waterTone=vec3(.010,.016,.018)*(.84+.21*wear.b+.36*fleck);
+            tone=mix(tone,waterTone,wet);
             diffuseColor.rgb=mix(diffuseColor.rgb,tone,contactBox.w);
           }
         `);
     };
   }
-  return {update,bind,reset(){covered.clear();signature='';box.w=0;},dispose(){noise.dispose();field.dispose();}};
+  return {update,bind,consume(){const flag=changed;changed=false;return flag;},reset(){covered.clear();signature='';box.w=0;},dispose(){alive=false;cover.dispose();noise.dispose();field.dispose();}};
 }

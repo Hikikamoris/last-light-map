@@ -100,7 +100,7 @@ export function terrain(scene,p,renderer,phone,invalidate) {
     })();
     return task;
   }
-  const meshes=new Map(), caps=renderer.capabilities, ground=landscape(p,phone);
+  const meshes=new Map(), caps=renderer.capabilities, ground=landscape(p,phone,invalidate);
   const anisotropy=Math.min(phone?2:4,caps.getMaxAnisotropy());
   let age=0,active=0;
   function show(layers,season) {
@@ -131,7 +131,7 @@ export function terrain(scene,p,renderer,phone,invalidate) {
       const area=candidates.filter(t=>t.x<x && x<t.x+t.width && t.z<z && z<t.z+t.depth);
       if(area.length){areas.push(area);chosen.add(area[0]);}
     }
-    let changed=false;
+    let changed=ground.consume();
     const sizeBudget=phone?14e6:33e6;
     const cap=Math.sqrt(sizeBudget/Math.max(1,chosen.size));
     const wanted=new Set(),paint=new Set();
@@ -154,7 +154,7 @@ export function terrain(scene,p,renderer,phone,invalidate) {
       // A cancelled request frees a slot for a different visible tile.
       if(!task.ready)invalidate();
     }
-    changed=active!==paint.size;active=paint.size;
+    changed=changed||active!==paint.size;active=paint.size;
     for(const t of paint){
       let mesh=meshes.get(t.image);
       if(t.task?.ready){

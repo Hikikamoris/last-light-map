@@ -3,6 +3,8 @@
 import {createRequire} from 'node:module';
 import {writeFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {cover} from './cover.mjs';
+import {connect} from './connections.mjs';
 import {survey} from './survey.mjs';
 const sharp=createRequire(import.meta.url)('sharp');
 const out=new URL('../../atlas3d/blocks/',import.meta.url);
@@ -34,6 +36,7 @@ function features(details,ox,oz) {
       continue;
     }
     const [ex,ez,width]=args,dx=ex-x,dz=ez-z;
+    if(kind==='rail')tracks.push([width||2.6,x+ox,z+oz,ex+ox,ez+oz]);
     const length=Math.hypot(dx,dz),n=Math.ceil(length/93);
     for(let i=0;i<n;i++) {
       const px=ox+x+dx*(i+.5)/n,pz=oz+z+dz*(i+.5)/n;
@@ -95,7 +98,7 @@ function section(lines) {
   for(const edge of edges) {
     const {w,x,z,dx,dz,len,path,start,end,points}=edge,gaps=[];
     for(const o of edges) {
-      if(o.points===points)continue;
+      if(o.points===points||w>5&&o.w<=5)continue;
       const det=dx*o.dz-dz*o.dx;
       if(Math.abs(det)<len*o.len*.115)continue;
       const u=((o.x-x)*o.dz-(o.z-z)*o.dx)*len/det;
@@ -103,6 +106,19 @@ function section(lines) {
       if(u<-o.w||u>len+o.w||v<-w*.68||v>o.len+w*.68)continue;
       const space=(o.w*.54+1.55)/Math.max(.69,Math.abs(det)/(len*o.len));
       gaps.push([u-space,u+space]);
+    }
+    for(const c of crossings){
+      const u=((c.x-x)*dx+(c.z-z)*dz)/len;
+      const side=Math.abs((c.x-x)*dz-(c.z-z)*dx)/len;
+      const half=(4+Math.abs(Math.cos(c.rail-c.angle))*(w*.5+2.6))/Math.abs(Math.sin(c.rail-c.angle))+2;
+      if(side<3&&u>=-half&&u<=len+half)gaps.push([u-half,u+half]);
+    }
+    // A sliver of kerb between two junctions is not a pedestrian island.
+    gaps.sort((a,b)=>a[0]-b[0]);
+    for(let i=1;i<gaps.length;i++){
+      if(gaps[i][0]-gaps[i-1][1]>=4)continue;
+      gaps[i-1][1]=Math.max(gaps[i-1][1],gaps[i][1]);
+      gaps.splice(i--,1);
     }
     const count=Math.ceil(len/122);
     const round=n=>Math.round(n*100)/100;
@@ -114,7 +130,7 @@ function section(lines) {
     }
   }
 }
-const network=[];
+const network=[],tracks=[],samples=Buffer.alloc(1280*715);
 for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
   const name='r'+row+'c'+col;
   const tile=survey.find(v=>v.image===name)||{};
@@ -137,6 +153,14 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
   }
   const src=new URL('../../assets/maps/detail/'+name+'.webp',import.meta.url);
   const {data,info}=await sharp(fileURLToPath(src)).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  for(let y=0;y<143;y++)for(let x=0;x<160;x++){
+    let vegetation=0;
+    for(let j=0;j<8;j+=2)for(let i=0;i<8;i+=2){
+      const k=((y*8+j+(row?1:0))*info.width+x*8+i+(col?1:0))*3;
+      vegetation+=Math.min(1,Math.max(0,(data[k+1]-data[k+2]+.83*(data[k+1]-data[k])-3)/15));
+    }
+    samples[(row*143+y)*1280+col*160+x]=Math.round(255*vegetation/16);
+  }
   // A sparse canopy model, not an inventory of individual trees. Use green chroma,
   // local contrast and a dark neighbour to exclude asphalt, open fields and water.
   const step = buildings.length>40?10:14;
@@ -154,7 +178,13 @@ for(let row=0; row<5;row++)for(let col=0;col<8;col++) {
     add('trees',x+ox,z+oz,[x+ox,z+oz,h]);
   }
 }
+const mask=await sharp(fileURLToPath(new URL('../../assets/atmosphere/shoreline.png',import.meta.url)))
+  .extractChannel('alpha').raw().toBuffer({resolveWithObject:true});
+const wet=(x,z)=>mask.data[Math.floor(z/5720*mask.info.height)*mask.info.width+Math.floor(x/10240*mask.info.width)]>72;
+const crossings=connect(network,tracks,blocks,wet,add);
+count.trees=[...blocks.values()].reduce((s,b)=>s+b.trees.length,0);
 section(network);
+await cover(sharp,blocks,mask,samples,fileURLToPath(new URL('../cover.png',out)));
 const index=[];
 for(const [id,block] of [...blocks].sort(([a],[b])=>a.localeCompare(b))) {
   index.push([id,block.buildings.length+block.streets.length+block.details.length,block.trees.length]);

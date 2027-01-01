@@ -34,7 +34,8 @@ function partition(block) {
       include(x,z,w+2,w+2,11);include(a,b,w+2,w+2,11);
     }
     for(const [kind,x,z,len,angle] of cell.details) {
-      if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
+      if(kind==='crossing')include(x,z,36,36,11);
+      else if(['pipe','wall','quay','wire','rail','fence','beam','jetty','conduit','levee'].includes(kind)) {
         include(x,z,Math.abs(Math.cos(angle))*len*.5+7,Math.abs(Math.sin(angle))*len*.5+7,11);
       }else if(['pool','court','track','tent','ward','canvas','runway','yard','beds','glasshouse','logs','switchyard','rubble','shell'].includes(kind)){
         include(x,z,len*.5+5,angle*.5+5,10);
