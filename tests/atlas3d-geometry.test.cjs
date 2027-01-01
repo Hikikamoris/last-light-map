@@ -592,3 +592,30 @@ test('DEI / rotated lines follow the same triangles as markers and editing adds 
   assert.deepEqual(nearestEdge(p,1,1,[[1,1]],true),{index:0,t:0,distance:0});
   assert.equal(nearestEdge(p,1,1,[],false).index,-1);
 });
+
+test('West airfield / continuous runway clear of roads and trees, two apron links',()=>{
+  const strips=details.filter(d=>d[0]==='runway').sort((a,b)=>a[1]-b[1]);
+  assert.equal(strips.length,17);
+  for(const [i,[,x,z,w,d]] of strips.entries()){
+    assert.deepEqual([x,z,w,d],[208+96*i,3151,96,72]);
+    for(const [width,a,b,c,e] of roads){
+      const r=width/2+2;
+      assert(Math.max(a,c)+r<x-w/2||Math.min(a,c)-r>x+w/2||
+        Math.max(b,e)+r<z-d/2||Math.min(b,e)-r>z+d/2);
+    }
+  }
+  for(const block of blocks)for(const [x,z] of block.trees)
+    assert(x<150||x>1802||Math.abs(z-3151)>46);
+  const links=details.filter(d=>d[0]==='taxi');
+  assert.equal(links.length,2);
+  for(const [,x,z,w,d] of links){
+    assert.equal(z+d/2,3115);
+    assert(details.some(([k,a,b])=>k==='plane'&&a===x&&b<z));
+  }
+});
+test('Northern service road / detached cottage and workshop have separate footprints',()=>{
+  const pair=houses.filter(([x,z])=>Math.abs(x-3350)<30&&Math.abs(z-2070)<20);
+  assert.equal(pair.length,2);
+  const [a,b]=pair;
+  assert(Math.abs(a[0]-b[0])>(a[2]+b[2])/2+5);
+});

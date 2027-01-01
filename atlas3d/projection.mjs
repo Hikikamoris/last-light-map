@@ -49,6 +49,12 @@ export class Ground {
         if(distance<130)this.samples[j*stride+i]*=smooth((distance-64)/66);
       }
     }
+    // Grade the runway on the shared terrain grid, feathering into the apron.
+    for(let j=83;j<=94;j++)for(let i=1;i<=49;i++){
+      const k=j*stride+i;
+      const weight=smooth(Math.min(i/4,(49-i)/4,(j-83)/4,(94-j)/4));
+      this.samples[k]+=(1.68-this.samples[k])*weight;
+    }
     // Enforce an invertible slope at the steepest allowed camera angle.
     for(let pass=0;pass<6;pass++) {
       for(let k=1; k<this.samples.length-1; k++){
@@ -81,7 +87,7 @@ export class Ground {
   }
   static async publicAtlas() {
     const img = new Image();
-    img.src = new URL('./cover.png?v=pit4',import.meta.url).href;
+    img.src = new URL('./cover.png?v=air1',import.meta.url).href;
     try {
       await img.decode();
       const c=document.createElement('canvas');

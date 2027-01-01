@@ -53,7 +53,8 @@ export async function overview(sharp,blocks,path){
     for(const [x,z,w,d,,,cut=0,a=0] of block.buildings)
       paint(x,z,w/2,d/2,a*Math.PI/180,2,cut?170:255);
     for(const [kind,x,z,len,a,width] of block.details)
-      if(['rail','quay','beam','jetty'].includes(kind))paint(x,z,len/2,(width||4)/2,a,1,206);
+      if(kind==='runway'||kind==='taxi')paint(x,z,len/2,a/2,0,1,242);
+      else if(['rail','quay','beam','jetty'].includes(kind))paint(x,z,len/2,(width||4)/2,a,1,206);
   }
   await sharp(pixels,{raw:{width:w,height:h,channels:3}}).png().toFile(path);
 }

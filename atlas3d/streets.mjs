@@ -4,10 +4,10 @@ import {kit,random} from './finish.mjs';
 import {crossing,buffer} from './crossings.mjs';
 import {vehicle} from './vehicles.mjs';
 import {aftermath} from './aftermath.mjs';
-import {machine} from './mine.mjs?v=pit4';
+import {machine} from './mine.mjs?v=air1';
 import {landmark} from './landmarks.mjs';
 import {farm} from './rural.mjs';
-import {equipment} from './transport.mjs';
+import {equipment} from './transport.mjs?v=air1';
 import {rad} from './projection.mjs';
 
 const iron=0x5b5751,concrete=0xb3ada0,wood=0x89664d;
@@ -219,7 +219,7 @@ export function prop(b,data,level) {
   if(kind==='crossing')return crossing(b,data,level);
   if(kind==='buffer')return buffer(b,data,level);
   b.place(x,z);
-  if(['ward','canvas','barge','wagon','engine','plane','wreck','tent','runway','crate','crane','track'].includes(kind))return equipment(b,data,level);
+  if(['ward','canvas','barge','wagon','engine','plane','wreck','tent','runway','taxi','crate','crane','track'].includes(kind))return equipment(b,data,level);
   if(['beds','glasshouse','logs'].includes(kind))return farm(b,data,level);
   if(kind==='haul'||kind==='excavator'||kind==='crusher')return machine(b,data,level);
   if(['dam','mast','dish','aerial','switchyard'].includes(kind))return landmark(b,data,level);

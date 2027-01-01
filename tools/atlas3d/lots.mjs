@@ -21,7 +21,7 @@ export function lots(blocks,wet,add){
     for(const [kind,x,z,w,d,a] of block.details){
       if(['rail','pipe','wall','quay','beam','jetty','fence','levee','wire','conduit'].includes(kind))
         space.push(box(x,z,w+4,kind==='rail'?12:6,d));
-      else if(['court','pool','yard','beds','glasshouse','rubble','tent','runway','track','logs','switchyard','substation'].includes(kind))
+      else if(['court','pool','yard','beds','glasshouse','rubble','tent','runway','taxi','track','logs','switchyard','substation'].includes(kind))
         space.push(box(x,z,w+3,d+3,(a||0)*Math.PI/180));
       else space.push(box(x,z,kind==='crossing'?42:22,kind==='crossing'?42:22));
     }

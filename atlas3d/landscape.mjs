@@ -35,12 +35,12 @@ function grit() {
 export function landscape(p,phone,invalidate) {
   let alive=true,changed=false;
   const coverage={value:0};
-  const cover=new T.TextureLoader().load(new URL('./cover.png?v=pit4',import.meta.url).href,()=>{
+  const cover=new T.TextureLoader().load(new URL('./cover.png?v=air1',import.meta.url).href,()=>{
     if(!alive){cover.dispose();return;}
     coverage.value=1;changed=true;invalidate();
   });
   cover.flipY=false;cover.generateMipmaps=false;cover.minFilter=T.LinearFilter;
-  const distant=new T.TextureLoader().load(new URL('./overview.png?v=pit4',import.meta.url).href,()=>{
+  const distant=new T.TextureLoader().load(new URL('./overview.png?v=air1',import.meta.url).href,()=>{
     if(!alive){distant.dispose();return;}
     changed=true;invalidate();
   });

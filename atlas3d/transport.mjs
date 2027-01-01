@@ -265,16 +265,40 @@ export function equipment(b,[kind,x,z,w,d,a],level) {
       b.box(0,-.62,0,w,4.28,d,(x|0)%2?0x676851:oxide,kit.steel,kit.blister,0x978c78);
       if(level)b.wall(-w*.5,d*.51,w*.5,d*.51,0,3.44,kit.garage,0x807268);
       break;
+    case 'taxi': {
+      const lane=(x,r,start,end,h,color,tex=kit.worn)=>
+        b.drape([x-r,end],[x+r,end],[x+r,start],[x-r,start],h,tex,color,r/7,(end-start)/14);
+      lane(0,w/2,-d/2,d/2,.26,0x817c71,kit.road);
+      lane(0,.27,-d/2,d/2,.39,0xeabd52);
+      for(const sign of [-1,1]){
+        lane(sign*(w/2-.6),.18,-d/2,d/2,.39,0xeabd52);
+        for(let i=0;i<6;i++)lane(sign*(1+i*2),.62,d/2-13,d/2-12.4,.4,0xeabd52);
+      }
+      lane(0,w/2-1,d/2-15,d/2-14.4,.4,0xeabd52);
+      break;
+    }
     case 'runway': {
       const strip=(a,c,z,r,texture,color,h)=>{
         b.drape([a,z+r],[c,z+r],[c,z-r],[a,z-r],h,texture,color,(c-a)/17,r*.16);
       };
-      for(let j=-48;j<48;j+=12) {
-        strip(j,j+12,0,d*.5,kit.road,0x736e68,.28);
-        for(const k of [-1,1])strip(j,j+12,k*16,.22,kit.worn,0xe3dbce,.39);
+      const edge=d/2-2;
+      for(let j=-w/2;j<w/2;j+=12){
+        strip(j,j+12,0,d/2,kit.road,0x706d69,.28);
+        for(const k of [-1,1]){
+          const u=x+j+6;
+          if(k<0&&[1211,1328].some(c=>Math.abs(u-c)<15))continue;
+          strip(j,j+12,k*edge,.38,kit.worn,0xe3dbce,.39);
+        }
       }
-      if(a)for(let k=-2;k<=2;k++)strip(-23,23,k*5.2,1.22,kit.worn,0xf2eee6,.44);
-      else strip(-32,0,0,.49,kit.worn,0xf6f1e7,.42);
+      if(a){
+        for(const k of [-1,1])for(let i=0;i<6;i++)
+          strip(-25,25,k*(5+4.7*i),1.45,kit.worn,0xf2eee6,.44);
+        strip(a*38-1,a*38+1,0,edge,kit.worn,0xf2eee6,.44);
+      }else{
+        strip(-24,24,0,.62,kit.worn,0xf6f1e7,.42);
+        if([304,1696].includes(x))for(const k of [-1,1])
+          strip(-17,17,k*17,3.8,kit.worn,0xece7dd,.44);
+      }
       break;
     }
     case 'track': {
