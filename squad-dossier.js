@@ -50,13 +50,13 @@
 
  function personIdentity(m,i){
   var hasPortrait=!!(m.dossier&&m.dossier.portrait);
-  return '<section class="ds-box" style="margin-bottom:16px"><div class="ds-heading ds-person-heading"><div class="ds-person-identity">'+LLCharacterEquipment.portrait(m,'large')+'<div><h2>'+e(m.n)+'</h2><div class="ds-caption">'+e([m.spec,m.age?'Возраст: '+m.age:'',m.sex].filter(Boolean).join(' · '))+'</div></div></div><div class="ds-person-header-actions"><span class="ds-badge">'+(i===0?'Глава отряда':'Участник')+'</span>'+(isMaster()?button(hasPortrait?'Изменить портрет':'Добавить портрет','edit-portrait',i):'')+'</div></div></section>';
+  return '<section class="ds-box" style="margin-bottom:16px"><div class="ds-heading ds-person-heading"><div class="ds-person-identity">'+LLCharacterEquipment.portrait(m,'large')+'<div><h2>'+e(m.n)+'</h2><div class="ds-caption">'+e([m.callSign?'«'+m.callSign+'»':'',m.spec,m.age?'Возраст: '+m.age:'',m.sex].filter(Boolean).join(' · '))+'</div></div></div><div class="ds-person-header-actions"><span class="ds-badge">'+(i===0?'Глава отряда':'Участник')+'</span>'+(isMaster()?button(hasPortrait?'Изменить портрет':'Добавить портрет','edit-portrait',i):'')+'</div></div></section>';
  }
  function personnel(s){
   var list=roster(s),index=resolveMember(s,list,memberSelection);
   if(index>=0&&list[index])return '<div data-ds-person-key="'+memberSelection.serial+'">'+person(s,list[index],index)+'</div>';
   memberSelection=null;
-  return '<section class="ds-box">'+title('Личный состав','add-member','Добавить участника')+'<p class="ds-caption">Выберите участника, чтобы открыть состояние, навыки и снаряжение.</p>'+(list.length?'<div class="ds-card-list">'+list.map(function(m,i){var d=m.dossier||{};return '<button class="ds-person" data-ds="person" data-index="'+i+'"><span class="ds-person-main">'+LLCharacterEquipment.portrait(m)+'<span><b>'+e(m.n||'Без имени')+(i===0?' · глава':'')+'</b><span class="ds-caption">'+e([m.spec,d.mood].filter(Boolean).join(' · '))+'</span><small>Здоровье '+value(d.health)+' · Усталость '+value(d.fatigue)+'</small></span></span></button>'}).join('')+'</div>':empty('Состав ещё не заполнен. Мастер может добавить участников отряда.'))+'</section>';
+  return '<section class="ds-box">'+title('Личный состав','add-member','Добавить участника')+'<p class="ds-caption">Выберите участника, чтобы открыть состояние, навыки и снаряжение.</p>'+(list.length?'<div class="ds-card-list">'+list.map(function(m,i){var d=m.dossier||{};return '<button class="ds-person" data-ds="person" data-index="'+i+'"><span class="ds-person-main">'+LLCharacterEquipment.portrait(m)+'<span><b>'+e(m.n||'Без имени')+(i===0?' · глава':'')+'</b><span class="ds-caption">'+e([m.callSign?'«'+m.callSign+'»':'',m.spec,d.mood].filter(Boolean).join(' · '))+'</span><small>Здоровье '+value(d.health)+' · Усталость '+value(d.fatigue)+'</small></span></span></button>'}).join('')+'</div>':empty('Состав ещё не заполнен. Мастер может добавить участников отряда.'))+'</section>';
  }
  function person(s,m,i){
   var d=m.dossier||{},skills=d.skills||{};
@@ -131,7 +131,7 @@
   var v=get(editor.entity,path),control;
   if(type==='select')control='<select name="'+path+'">'+Object.keys(options).map(function(k){return '<option value="'+e(k)+'" '+(String(v)===k?'selected':'')+'>'+e(options[k])+'</option>'}).join('')+'</select>';
   else if(type==='textarea')control='<textarea name="'+path+'" maxlength="5000">'+e(v)+'</textarea>';
-  else control='<input name="'+path+'" type="'+(type||'text')+'" value="'+e(v)+'" '+(type==='number'?'min="'+(min==null?-1000000:min)+'" max="'+(max==null?100:max)+'" step="'+(step==='any'?'any':'1')+'"':'maxlength="200"')+(required?' required':'')+'>';
+  else control='<input name="'+path+'" type="'+(type||'text')+'" value="'+e(v)+'" '+(type==='number'?'min="'+(min==null?-1000000:min)+'" max="'+(max==null?100:max)+'" step="'+(step==='any'?'any':'1')+'"':'maxlength="'+(path==='callSign'?80:200)+'"')+(required?' required':'')+'>';
   return '<label class="ds-field '+(type==='textarea'?'wide':'')+'">'+e(label)+control+'</label>';
  }
  function numberFields(def,prefix){return def.map(function(a){return field(a[1],prefix+a[0],'number')}).join('')}
@@ -162,7 +162,7 @@
    content=field('Статус лагеря / отряда','dossier.status')+field('Местоположение','dossier.location')+field('Вместимость отряда','dossier.capacity','number',null,false,0,1000)+field('Мораль','mor','number',null,true)+numberFields(METRICS,'dossier.');
   }else if(kind==='stock'){content=STOCK.map(function(a){return field(a[1]+' · '+a[2],a[0]==='fuel'||a[0]==='equipment'?'dossier.stock.'+a[0]:'r.'+a[0],'number',null,a[0]!=='fuel'&&a[0]!=='equipment',-100000000,100000000,'any')}).join('');}
   else if(kind==='member'){
-   content=field('Имя и фамилия','n','text',null,true)+field('Специальность','spec')+field('Возраст','age','number',null,false,0,150)+field('Пол','sex')+numberFields(PHYSICAL,'dossier.')+field('Настроение','dossier.mood')+field('Уверенность','dossier.confidence','number')+SKILLS.map(function(a){return field(a[1],'dossier.skills.'+a[0],'number')}).join('')+field('Характер и черты','dossier.traits','textarea')+field('Предыстория','bio','textarea')+field('Личный инвентарь (прежняя запись)','inv','textarea')+field('Личная сюжетная линия','dossier.story','textarea');
+   content=field('Имя и фамилия','n','text',null,true)+field('Позывной (необязательно)','callSign')+field('Специальность','spec')+field('Возраст','age','number',null,false,0,150)+field('Пол','sex')+numberFields(PHYSICAL,'dossier.')+field('Настроение','dossier.mood')+field('Уверенность','dossier.confidence','number')+SKILLS.map(function(a){return field(a[1],'dossier.skills.'+a[0],'number')}).join('')+field('Характер и черты','dossier.traits','textarea')+field('Предыстория','bio','textarea')+field('Личный инвентарь (прежняя запись)','inv','textarea')+field('Личная сюжетная линия','dossier.story','textarea');
   }else if(kind==='task'){
    if(!entity.type)entity.type='project';if(!entity.status)entity.status='active';
    content=field('Название','title','text',null,true)+field('Тип','type','select',TYPES)+field('Состояние','status','select',STATUS)+field('Выполнение, %','progress','number')+field('Участники / ответственные','assignees')+field('Описание','description','textarea')+field('Условия и расходы','costs','textarea')+field('Возможный результат','result','textarea');

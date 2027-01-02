@@ -126,3 +126,11 @@ test('a malformed application cannot create a squad with an empty shared roster'
   assert.equal(documents.get('applications/applicant').status, 'pending');
   assert.equal(documents.get('users/applicant').status, 'visitor');
 });
+
+test('new squad keeps each supplied call sign and does not invent missing ones',async()=>{
+  const application={...draft,members:[{n:'Иван'},{n:'Анна',callSign:' Ива '}]};
+  const {api}=fixture([],application);
+  const squad=await api.assignApplication('applicant',{squad:{...setup,l:'Иван'}},api.applicationReviewSnapshot(application));
+  assert.equal(squad.mem[0].callSign,undefined);
+  assert.equal(squad.mem[1].callSign,'Ива');
+});

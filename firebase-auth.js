@@ -294,7 +294,8 @@ function withApplicationRoster(squad, application) {
     const n = field(member?.n);
     if (!n) return [];
     const spec = field(member?.spec);
-    return [{ id: `application-member-${squad.id}-${index + 1}`, n, ...(spec ? { spec } : {}) }];
+    const callSign = field(member?.callSign ?? (index === 0 ? application.callSign : "")).slice(0, 80);
+    return [{ id: `application-member-${squad.id}-${index + 1}`, n, ...(callSign ? { callSign } : {}), ...(spec ? { spec } : {}) }];
   });
   if (!mem.length) throw new Error("В заявке нет персонажей с именем. Уточните состав перед созданием отряда.");
   return {
@@ -1004,9 +1005,8 @@ const api = {
     }
     const field = (value, maxLength) => String(value ?? "").trim().slice(0, maxLength);
     const name = field(application.name, 80);
-    const callSign = field(application.callSign, 80);
     const entries = application.members;
-    if (!name || !callSign) throw new Error("Укажите название отряда и позывной главы.");
+    if (!name) throw new Error("Укажите название отряда.");
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 8) {
       throw new Error("Укажите главу отряда и до семи бойцов.");
     }
@@ -1018,7 +1018,8 @@ const api = {
         : `Укажите имя и описание бойца №${index}.`);
       const age = Number(member?.age || 0);
       if (!Number.isInteger(age) || age < 0 || age > 130) throw new Error("Укажите возраст от 1 до 130 лет или оставьте поле пустым.");
-      return { n, bio, age, sex: field(member?.sex, 40), spec: field(member?.spec, 100), inv: field(member?.inv, 2000) };
+      const callSign = field(member?.callSign ?? (index === 0 ? application.callSign : ""), 80);
+      return { n, callSign, bio, age, sex: field(member?.sex, 40), spec: field(member?.spec, 100), inv: field(member?.inv, 2000) };
     });
     const appRef = doc(db, "applications", user.uid);
     // Re-read both records on every retry, including concurrent submissions
@@ -1031,7 +1032,7 @@ const api = {
       if (world?.squads.some(s => s?.ownerUid === user.uid)) throw new Error("За вами уже закреплён отряд.");
       if (state.user?.uid !== user.uid) throw new Error("Аккаунт изменился. Откройте регистрацию заново.");
       tx.set(appRef, {
-        applicantUid: user.uid, submittedBy: user.uid, squadName: name, callSign, members,
+        applicantUid: user.uid, submittedBy: user.uid, squadName: name, callSign: members[0].callSign, members,
         status: "pending", decisionReason: "", submittedAt: serverTimestamp(), updatedAt: serverTimestamp()
       });
     });

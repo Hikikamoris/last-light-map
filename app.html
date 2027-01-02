@@ -812,10 +812,11 @@ var rAdmWithoutWorldSyncPanel=rAdm;
 function drawWorldSyncPanel(){if(!isMaster()||worldCloudExists&&!worldLocalBackupAvailable)return;var role=LLAuthState.profile&&LLAuthState.profile.role,html='<div class="card" style="max-width:850px;margin:10px 0 12px;border-color:#756536">';if(!worldSyncReady)html+='<b>Общая карта</b><p style="color:var(--mu);margin:6px 0 0">Подключаю общую базу…</p>';else if(!worldCloudExists&&role==='owner')html+='<b>Общая карта ещё не создана</b><p style="color:var(--mu);margin:6px 0 10px">Сейчас отряды и зоны сохранены только в этом браузере. Нажмите один раз, чтобы сделать эту версию общей для всех.</p><button class="pr" data-world-sync="init">Опубликовать текущие отряды и карту</button>';else if(!worldCloudExists)html+='<b>Ожидается первая общая публикация</b><p style="color:var(--mu);margin:6px 0 0">Создатель проекта должен один раз опубликовать текущие отряды и карту. После этого сохранения мастеров будут видны всем.</p>';else html+='<b>Общая версия активна</b><p style="color:var(--mu);margin:6px 0 0">Изменения отрядов и редактора карты сохраняются для всех игроков.</p>';if(worldLocalBackupAvailable)html+='<button style="margin-top:8px" data-world-sync="backup">Скачать прежнюю локальную копию</button>';html+='</div>';var tabs=$('adm').querySelector('.tabs');if(tabs)tabs.insertAdjacentHTML('afterend',html)}
 rAdm=function(){rAdmWithoutWorldSyncPanel();drawWorldSyncPanel()};
 function downloadPreSharedWorldBackup(){try{var raw=localStorage.getItem('lastlight_before_shared_world');if(!raw){toast('Локальной копии до общей синхронизации нет.','error');return}var a=document.createElement('a'),url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));a.href=url;a.download='divide-et-impera-before-shared-sync.json';a.click();setTimeout(function(){URL.revokeObjectURL(url)},1200);toast('Прежняя локальная копия скачана.','ok')}catch(e){toast('Не удалось скачать локальную копию.','error')}}
-function applicationRosterMarkup(members){
+function applicationRosterMarkup(members,leaderCallSign){
  return (Array.isArray(members)?members:[]).filter(Boolean).map(function(member,i){
   var title=i===0?'Персонаж игрока · глава':'Участник '+i;
-  var details=[member.age?member.age+' лет':'',member.sex,member.spec].filter(Boolean);
+  var callSign=member.callSign||(i===0?leaderCallSign:'');
+  var details=[callSign?'Позывной «'+callSign+'»':'',member.age?member.age+' лет':'',member.sex,member.spec].filter(Boolean);
   return '<div class="row application-character"><b>'+title+' · '+esc(member.n||'Без имени')+'</b>'+
    (details.length?'<small>'+esc(details.join(' · '))+'</small>':'')+
    (member.bio?'<p>'+esc(member.bio)+'</p>':'')+
@@ -842,7 +843,7 @@ function loadCloudApplications(){
    return '<article class="card application-review"><div class="application-heading"><div><h4>'+esc(application.squadName||'Заявка на отряд')+'</h4>'+
     '<small>'+esc(name)+(name===account?'':' · '+esc(account))+'</small></div>'+
     '<span class="st">'+(pending?'На рассмотрении':'Ожидает привязки')+'</span></div>'+
-    '<details><summary>Описания персонажей</summary>'+applicationRosterMarkup(application.members)+'</details>'+
+    '<details><summary>Описания персонажей</summary>'+applicationRosterMarkup(application.members,application.callSign)+'</details>'+
     (!worldAvailable?'<p>Сначала опубликуйте общую карту в панели мастера.</p>':'')+
     '<div class="application-actions"><button type="button" class="pr" data-app-action="create" data-app-index="'+index+'"'+(!worldAvailable?' disabled':'')+'>Создать отряд</button>'+
     (unassigned&&worldAvailable?'<button type="button" data-app-action="attach" data-app-index="'+index+'">Прикрепить существующий</button>':'')+
@@ -881,7 +882,7 @@ function openSquadApplication(application,player,action){
  var account=player&&(player.displayName||player.email)||application.callSign||application.id;
  if(player&&player.email&&player.email!==account)account+=' · '+player.email;
  var members=Array.isArray(application.members)?application.members.filter(Boolean):[];
- var squad={id:Date.now(),n:application.squadName||'',l:application.callSign||(members[0]&&members[0].n)||'',
+ var squad={id:Date.now(),n:application.squadName||'',l:members[0]?.callSign||application.callSign||members[0]?.n||'',
   c:COLORS[D.squads.length%COLORS.length],x:Math.round(W/2),y:Math.round(H/2)};
  ens(squad);
  squad.r.f=members.length||1;
@@ -897,14 +898,13 @@ function openSquadApplication(application,player,action){
    }).join('')+'</select></label>';
  }else{
   fields='<div class="grid"><label class="fi">Название отряда<input name="n" required maxlength="80" value="'+esc(squad.n)+'"></label>'+
-   '<label class="fi">Позывной главы<input name="l" required maxlength="80" value="'+esc(squad.l)+'"></label>'+
    '<label class="fi">Цвет на карте<input type="color" name="c" value="'+esc(squad.c)+'"></label></div>'+
-   '<p class="ds-caption">В состав нового отряда попадут имена и специализации персонажей из заявки. Описания останутся в самой заявке.</p>'+
+   '<p class="ds-caption">В состав нового отряда попадут имена, позывные и специализации персонажей из заявки. Описания останутся в самой заявке.</p>'+
    '<h4>Начальные показатели и положение на карте</h4><div class="grid">'+applicationSquadFields(squad)+'</div>'+
    '<label class="application-checkbox"><input type="checkbox" name="set"> Поселения открыты</label>';
  }
  dialog.innerHTML='<form><h3 id="squad-application-title">'+heading+'</h3><p class="application-account">'+esc(account)+'</p>'+
-  (action==='reject'?'':'<details><summary>Описания персонажей из заявки</summary>'+applicationRosterMarkup(members)+'</details>')+
+  (action==='reject'?'':'<details><summary>Описания персонажей из заявки</summary>'+applicationRosterMarkup(members,application.callSign)+'</details>')+
   fields+'<p data-application-error role="alert" hidden></p><div class="application-actions">'+
   '<button class="pr" type="submit">'+submitText+'</button><button type="button" data-application-refresh hidden>Обновить список заявок</button><button type="button" data-application-cancel>Отмена</button></div></form>';
  var form=dialog.querySelector('form'),submit=form.querySelector('[type="submit"]');
@@ -936,8 +936,7 @@ function openSquadApplication(application,player,action){
     await api.assignApplication(application.id,{squadId:String(data.get('squadId'))},expectedReview);
    }else{
     squad.n=String(data.get('n')||'').trim();
-    squad.l=String(data.get('l')||'').trim();
-    if(!squad.n||!squad.l)throw new Error('Укажите название отряда и позывной главы.');
+    if(!squad.n)throw new Error('Укажите название отряда.');
     squad.c=data.get('c');squad.set=data.has('set');
     PF.forEach(function(field){sv2(squad,field[0],Number(data.get(field[0])))});
     await api.assignApplication(application.id,{squad:squad},expectedReview);
@@ -1099,7 +1098,7 @@ function mHtml(m,i,at2,btn){var f=function(k,l,t){return'<label style="color:var
 function dl(){return'<datalist id="spl">'+SP.map(function(x){return'<option value="'+x+'">'}).join('')+'</datalist>'}
 function draftApplicationMember(member){
  var source=member||{};
- return{n:String(source.n||''),age:Number(source.age)||0,sex:String(source.sex||''),
+ return{n:String(source.n||''),...(source.callSign?{callSign:String(source.callSign).slice(0,80)}:{}),age:Number(source.age)||0,sex:String(source.sex||''),
   spec:String(source.spec||''),inv:String(source.inv||''),bio:String(source.bio||'')};
 }
 function applicationMemberForm(member,index){
@@ -1113,6 +1112,7 @@ function applicationMemberForm(member,index){
  return '<div class="card" style="margin-top:10px;background:var(--bg)">'+
   '<div class="eb" style="margin-bottom:8px">'+(isLeader?'Глава отряда · ваш персонаж':'Участник '+index)+'</div>'+
   '<div class="grid">'+field('n','Имя персонажа','required maxlength="100"',member.n)+
+  field('callSign','Позывной (необязательно)','maxlength="80"',member.callSign||'')+
   field('age','Возраст','type="number" min="1" max="130"',member.age||'')+
   '<label style="'+labelStyle+'">Пол<select data-rm="'+index+'.sex" style="'+fieldStyle+'">'+
   '<option value="">Не указан</option><option'+(member.sex==='Мужской'?' selected':'')+'>Мужской</option>'+
@@ -1170,6 +1170,9 @@ function rReg(s){
   };
   if(!RD.mem.length)RD.mem.push(draftApplicationMember());
  }
+ // Old drafts stored the leader’s call sign outside the roster.
+ if(RD.l&&!RD.mem[0].callSign)RD.mem[0].callSign=RD.l;
+ RD.l='';
  var labelStyle='display:block;color:var(--mu);font-size:12px';
  var h=heading+dl()+'<form id="squad-application-form" class="card" style="max-width:760px;margin-top:16px">'+
   '<h3>'+(rejected||legacyRejected?'Доработайте заявку':'Заявка на отряд')+'</h3>'+
@@ -1179,10 +1182,8 @@ function rReg(s){
  if(rejected||legacyRejected){
   h+='<div class="vd" style="margin:10px 0"><b>Причина отказа</b>\n'+esc((rejected?app.decisionReason:s.rej)||'не указана')+'</div>';
  }
- h+='<div class="grid"><label style="'+labelStyle+'">Предлагаемое название отряда'+
+ h+='<label style="'+labelStyle+'">Предлагаемое название отряда'+
   '<input data-rf="n" value="'+esc(RD.n)+'" required maxlength="80" style="width:100%;margin-top:3px"></label>'+
-  '<label style="'+labelStyle+'">Позывной главы'+
-  '<input data-rf="l" value="'+esc(RD.l)+'" required maxlength="80" style="width:100%;margin-top:3px"></label></div>'+
   RD.mem.map(applicationMemberForm).join('')+
   '<p id="application-draft-storage-status" role="status" class="ds-caption">'+esc(applicationDraftStorageMessage(RD))+'</p>'+
   '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">'+
@@ -1194,13 +1195,13 @@ function rReg(s){
 }
 function updateApplicationDraftField(draft,input){
  var field=input.getAttribute('data-rf'),memberField=input.getAttribute('data-rm');
- if(field==='n'||field==='l'){
+ if(field==='n'){
   if(draft[field]===input.value)return false;
   draft[field]=input.value;draft.edited=true;return true;
  }
  if(memberField){
   var parts=memberField.split('.'),member=draft.mem[Number(parts[0])],key=parts[1];
-  if(member&&['n','age','sex','spec','inv','bio'].indexOf(key)!==-1){
+  if(member&&['n','callSign','age','sex','spec','inv','bio'].indexOf(key)!==-1){
    var value=key==='age'?(Number(input.value)||0):input.value;
    if(member[key]===value)return false;
    member[key]=value;draft.edited=true;return true;
@@ -1256,7 +1257,7 @@ $('registration').addEventListener('submit',async function(e){
  var missing=Array.from(form.querySelectorAll('[required]')).find(function(field){return !field.value.trim()});
  if(missing){
   missing.focus();
-  toast('Заполните название отряда, позывной, имя и описание каждого персонажа.','error');
+  toast('Укажите название отряда, имя и описание каждого персонажа.','error');
   return;
  }
  if(!window.LLAuth){toast('Подключаемся к проекту. Попробуйте ещё раз через секунду.','error');return}
@@ -1268,7 +1269,7 @@ $('registration').addEventListener('submit',async function(e){
  button.disabled=true;
  button.textContent='Отправляем…';
  try{
-  await window.LLAuth.submitApplication({name:draft.n,callSign:draft.l,members:draft.mem});
+  await window.LLAuth.submitApplication({name:draft.n,members:draft.mem});
   removeSentApplicationDraft(draft);
   if(RD!==draft)return;
   if(LLAuthState.application===previousApplication){
@@ -1299,7 +1300,7 @@ function memHtml(s){
  members=members.filter(function(member){return member&&typeof member==='object'});
  if(!members.length)return '<h3>Бойцы</h3><p style="color:var(--mu)">Состав появится, когда мастер его внесёт.</p>';
  return '<h3 style="margin-bottom:8px">Бойцы ('+members.length+')</h3>'+members.map(function(member,index){
-  var details=[member.sex,member.age?'Возраст: '+member.age:'',member.spec].filter(Boolean).join(' · ');
+  var details=[member.callSign?'Позывной «'+member.callSign+'»':'',member.sex,member.age?'Возраст: '+member.age:'',member.spec].filter(Boolean).join(' · ');
   return '<div class="row" style="display:block;overflow-wrap:anywhere"><b>'+esc(member.n)+'</b>'+
    (index===0?' <span class="st">глава</span>':'')+
    (details?'<div style="color:var(--mu);font-size:12px;margin:2px 0 6px">'+esc(details)+'</div>':'')+
@@ -1559,6 +1560,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=atlas-v14-motion2"></script><script src="./rp-social.js?v=atlas-v14-motion2"></script><script src="./squad-orders.js?v=20261212-directory-retry1"></script><script src="./atmosphere.js?v=registration1"></script><script src="./character-equipment.js?v=atlas-v14-motion2"></script><script src="./squad-dossier.js?v=20261207-audit-fixes4"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261214-settlement-retry1"></script>
+</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=atlas-v14-motion2"></script><script src="./rp-social.js?v=atlas-v14-motion2"></script><script src="./squad-orders.js?v=20261212-directory-retry1"></script><script src="./atmosphere.js?v=registration1"></script><script src="./character-equipment.js?v=atlas-v14-motion2"></script><script src="./squad-dossier.js?v=callsigns1"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261214-settlement-retry1"></script>
 <script src="./squad-combat.js?v=20261207-audit-fixes4"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261214-rules-drafts1"></script>
-<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view2"></script><script type="module" src="./firebase-auth.js?v=registration1"></script><script src="./mobile-navigation.js?v=atlas-v14-motion2"></script></body></html>
+<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view2"></script><script type="module" src="./firebase-auth.js?v=callsigns1"></script><script src="./mobile-navigation.js?v=atlas-v14-motion2"></script></body></html>

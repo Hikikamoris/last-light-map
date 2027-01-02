@@ -163,3 +163,16 @@ test('player can register after losing squad, including with a previous approval
     await assert.rejects(api.submitApplication(draft),/на рассмотрении/);
   }
 });
+
+test('registration accepts optional per-character call signs and legacy leader input', async()=>{
+  for(const [leader,legacy,expected] of [[undefined,undefined,''],['  Дым  ',undefined,'Дым'],[undefined,'Лис','Лис']]){
+    const {api,docs}=fixture('player','player');
+    docs.delete(appRef);
+    await api.submitApplication({name:'Дозор',callSign:legacy,members:[
+      {n:'Иван',bio:'Врач',callSign:leader},{n:'Анна',bio:'Связист',callSign:' Ива '}
+    ]});
+    const result=docs.get(appRef);
+    assert.equal(result.callSign,expected);
+    assert.deepEqual(result.members.map(m=>m.callSign),[expected,'Ива']);
+  }
+});
