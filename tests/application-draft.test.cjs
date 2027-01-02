@@ -29,12 +29,13 @@ function draft(api, n='Local') {
   return {uid:api.uid(),base:api.base(null,null),edited:true,n,l:'Позывной',mem:[{n:'Игрок',bio:'Биография'}]};
 }
 
-test('drafts stay separate by account and cannot be saved by a guest or master', () => {
+test('drafts stay separate by account for players and masters and cannot be saved by guests', () => {
   const {drafts,state,api}=fixture();
   const a=draft(api);api.save(a);
   state.user=null;assert.equal(api.uid(),''); api.save(a); assert.equal(api.read(api.uid(),a.base),null);
   state.user={uid:'b'}; assert.equal(api.read(api.uid(),a.base),null); api.save(draft(api,'Draft B'));
-  state.master=true; assert.equal(api.uid(),''); api.save(a); assert.equal(drafts.size,2);
+  state.master=true; assert.equal(api.uid(),'b'); api.save(a); assert.equal(drafts.size,2);
+  api.save(draft(api,'Master'));assert.equal(api.read('b',a.base).n,'Master');
   state.master=false; state.user={uid:'a'}; assert.equal(api.read(api.uid(),a.base).n,'Local');
 });
 

@@ -458,7 +458,7 @@ function applyCloudWorld(v){
 window.addEventListener('ll:world-data',function(e){applyCloudWorld(e.detail||null);
  if(location.hash==='#registration'){
   if(syncRegistrationTab())go();
-  else if(!$('squad-application-form')||!worldSyncReady)rReg(me());
+  else if(!$('squad-application-form')||!worldSyncReady)rReg();
  }else syncRegistrationTab();
  if(location.hash==='#state'&&$('registration-link'))rState();
 });
@@ -524,6 +524,11 @@ function endMapDraft(){if(!mapDraftActive)return;if(mapDraftDirty){try{persistMa
 function me(){
  if(!LLAuthState.user)return null;
  if(isMaster())return D.squads.find(function(s){return s.id===D.me});
+ return accountSquad();
+}
+// The master can inspect any squad without joining it.
+function accountSquad(){
+ if(!LLAuthState.user)return null;
  var owned=D.squads.filter(function(s){return s.ownerUid===LLAuthState.user.uid});
  var squadId=LLAuthState.profile&&LLAuthState.profile.squadId;
  return owned.find(function(s){return squadId!=null&&String(s.id)===String(squadId)})||owned[0];
@@ -536,7 +541,7 @@ function registrationPending(){
  return LLAuthState.application?.status==='pending'||!!(RD?.sent&&RD.sentForApplication===LLAuthState.application);
 }
 function syncRegistrationTab(){
- var hidden=isMaster()||!!(LLAuthState.user&&(registrationPending()||(worldCloudExists&&me())));
+ var hidden=!!(LLAuthState.user&&(registrationPending()||(worldCloudExists&&accountSquad())));
  $('registration-tab').style.display=hidden?'none':'';
  if(hidden)$('registration').replaceChildren();
  return hidden;
@@ -550,7 +555,7 @@ function go(){var h=(location.hash||'#map').slice(1);
  V.forEach(function(v){$('v-'+v).classList.toggle('on',v===h)});
  Array.prototype.forEach.call($('nav').children,function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+h)});
  if(h==='map')queueMapLayout();else{clearTimeout(mapLayoutTimer);mapLayoutTimer=0}
- if(h==='wall')rWall();if(h==='state')rState();if(h==='registration')rReg(me());if(h==='rules')rRules();if(h==='admin')rAdm();if(h==='editor')queueEditorLayout();if(h==='marker-studio'&&window.renderMarkerStudio)window.renderMarkerStudio()}
+ if(h==='wall')rWall();if(h==='state')rState();if(h==='registration')rReg();if(h==='rules')rRules();if(h==='admin')rAdm();if(h==='editor')queueEditorLayout();if(h==='marker-studio'&&window.renderMarkerStudio)window.renderMarkerStudio()}
 function queueMapLayout(){
  clearTimeout(mapLayoutTimer);
  mapLayoutTimer=setTimeout(function(){
@@ -1006,7 +1011,7 @@ $('wall').addEventListener('click',function(e){var t=e.target,g=function(k){retu
 var RD=null,SP=['Медик','Инженер','Стрелок','Разведчик','Механик','Повар','Охотник','Связист','Учёный','Лидер'];
 var CH={pending:['На рассмотрении',''],approved:['Принят','ok'],rejected:['Отклонён','no']};
 var APPLICATION_DRAFT_PREFIX='lastlight_application_draft_v1:';
-function applicationDraftUid(){var user=LLAuthState.user;return user&&!isMaster()?String(user.uid||''):''}
+function applicationDraftUid(){var user=LLAuthState.user;return user?String(user.uid||''):''}
 function applicationDraftBase(app,legacy){
  function time(v){return v&&Number.isInteger(v.seconds)?[v.seconds,Number(v.nanoseconds)||0]:v&&typeof v.toMillis==='function'?v.toMillis():null}
  function fingerprint(parts){
@@ -1125,7 +1130,8 @@ function applicationMemberForm(member,index){
   (isLeader?'':'<button type="button" data-ract="mdel" data-i="'+index+'" style="margin-top:8px">Убрать участника</button>')+
   '</div>';
 }
-function rReg(s){
+function rReg(){
+ var s=accountSquad();
  var heading='<div class="eb">Заявка мастеру</div><h1>Регистрация</h1>';
  var app=LLAuthState.application;
  if(RD&&RD.sent&&RD.sentForApplication!==app)RD=null;
@@ -1138,11 +1144,6 @@ function rReg(s){
   statusCard('Войдите, чтобы подать заявку','Войдите через Google, чтобы создать игровой профиль. Затем заполните анкету отряда и отправьте её мастеру.',
    '<button class="pr" id="state-signin">Войти через Google</button>');
   $('state-signin').onclick=beginGoogleSignIn;return;
- }
- if(isMaster()){
-  statusCard('Управление отрядами','Создавать отряды и закреплять их за игроками можно в панели мастера.',
-   '<a href="#admin" style="color:var(--gd)">Открыть панель мастера →</a>');
-  return;
  }
  if(!LLAuthState.profile||!LLAuthState.applicationReady){
   statusCard('Проверяем статус заявки',LLAuthState.error?'Не удалось проверить заявку. Черновик остаётся в этом браузере. Проверьте соединение и обновите страницу.':'Когда загрузится статус заявки, здесь откроется её актуальная версия.');
@@ -1215,7 +1216,7 @@ $('registration').addEventListener('input',function(e){
 $('registration').addEventListener('change',function(e){
  if(e.target.id!=='application-draft-copies'||!RD||RD.sent||RD.submitting||RD.storageFailed)return;
  var copy=applicationDraftCopy(RD.uid,RD.base,e.target.value);
- if(copy){RD=copy;rememberOpenApplicationDraft(RD);rReg(me());$('application-draft-copies')?.focus()}
+ if(copy){RD=copy;rememberOpenApplicationDraft(RD);rReg();$('application-draft-copies')?.focus()}
  else paintApplicationDraftCopies(RD);
 });
 window.addEventListener('storage',function(e){
@@ -1230,7 +1231,7 @@ $('registration').addEventListener('click',function(e){
   RD.edited=true;
   RD.mem.push(draftApplicationMember());
   persistApplicationDraft(RD);
-  rReg(me());
+  rReg();
   var nameInput=$('registration').querySelector('[data-rm="'+(RD.mem.length-1)+'.n"]');
   if(nameInput)nameInput.focus();
  }
@@ -1240,7 +1241,7 @@ $('registration').addEventListener('click',function(e){
    RD.edited=true;
    RD.mem.splice(index,1);
    persistApplicationDraft(RD);
-   rReg(me());
+   rReg();
    var addButton=$('registration').querySelector('[data-ract="madd"]');
    if(addButton)addButton.focus();
   }
@@ -1560,6 +1561,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=atlas-v14-motion2"></script><script src="./rp-social.js?v=atlas-v14-motion2"></script><script src="./squad-orders.js?v=20261212-directory-retry1"></script><script src="./atmosphere.js?v=registration1"></script><script src="./character-equipment.js?v=atlas-v14-motion2"></script><script src="./squad-dossier.js?v=callsigns1"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261214-settlement-retry1"></script>
+</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=atlas-v14-motion2"></script><script src="./rp-social.js?v=atlas-v14-motion2"></script><script src="./squad-orders.js?v=20261212-directory-retry1"></script><script src="./atmosphere.js?v=registration1"></script><script src="./character-equipment.js?v=atlas-v14-motion2"></script><script src="./squad-dossier.js?v=callsigns1"></script><script src="./squad-settings.js?v=staffreg1"></script><script src="./squad-development.js?v=20261214-settlement-retry1"></script>
 <script src="./squad-combat.js?v=20261207-audit-fixes4"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261214-rules-drafts1"></script>
-<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view2"></script><script type="module" src="./firebase-auth.js?v=callsigns1"></script><script src="./mobile-navigation.js?v=atlas-v14-motion2"></script></body></html>
+<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view2"></script><script type="module" src="./firebase-auth.js?v=staffreg1"></script><script src="./mobile-navigation.js?v=atlas-v14-motion2"></script></body></html>

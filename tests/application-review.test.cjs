@@ -176,3 +176,17 @@ test('registration accepts optional per-character call signs and legacy leader i
     assert.deepEqual(result.members.map(m=>m.callSign),[expected,'Ива']);
   }
 });
+
+for(const role of ['master','owner'])test(role+' registers personally and keeps the same role after assignment',async()=>{
+  const {api,docs}=fixture('player',role);
+  docs.delete(appRef);
+  docs.set(profileRef,{role,status:'visitor'});
+  await api.submitApplication({name:'Дозор',members:[{n:'Иван',bio:'Врач'}]});
+  const app=docs.get(appRef);
+  assert.equal(app.status,'pending');
+  assert.equal(app.submittedBy,'player');
+  await api.assignApplication('player',{squad},api.applicationReviewSnapshot(app));
+  assert.equal(docs.get(profileRef).role,role);
+  assert.equal(docs.get(profileRef).squadId,String(squad.id));
+  assert.deepEqual(docs.get(worldRef).squadOwners,['player']);
+});

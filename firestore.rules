@@ -61,8 +61,8 @@ service cloud.firestore {
       function canSubmit() {
         let worldPath = /databases/$(database)/documents/public/world;
         let data = request.resource.data;
-        return own(uid) && role() == 'player' &&
-          get(userPath(uid)).data.status in ['visitor', 'active'] &&
+        return own(uid) && (role() in ['master', 'owner'] ||
+          (role() == 'player' && get(userPath(uid)).data.status in ['visitor', 'active'])) &&
           (!exists(worldPath) || unassigned(get(worldPath).data)) &&
           data.applicantUid == uid && data.submittedBy == uid &&
           data.status == 'pending' && data.decisionReason == '' &&

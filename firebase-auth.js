@@ -731,7 +731,7 @@ const api = {
     for(const [key,min,max] of [["x",-10000,10000],["y",-10000,10000],["territoryRadius",1,10000],["lvl",1,1000]]) if(!Number.isFinite(input[key])||input[key]<min||input[key]>max)throw new Error("Проверьте координаты, радиус и уровень отряда.");
     const nextOwner=String(input.playerUid||"");
     const oldOwner=String(expected?.ownerUid||""),master=state.user.uid;
-    if(nextOwner && nextOwner!==oldOwner){const users=await getDocs(collection(db,"users"));const user=users.docs.find(d=>d.id===nextOwner);if(!user||user.data().role!=="player")throw new Error("Выберите аккаунт игрока.");}
+    if(nextOwner && nextOwner!==oldOwner){const users=await getDocs(collection(db,"users"));const user=users.docs.find(d=>d.id===nextOwner);if(!user||!["player","master","owner"].includes(user.data().role))throw new Error("Выберите аккаунт игрока.");}
     const ref=doc(db,"public","world");
     return runTransaction(db,async tx=>{
       const snap=await tx.get(ref),world=snap.exists()?snap.data():null;if(!Array.isArray(world?.squads))throw new Error("Сначала опубликуйте общую карту в панели мастера.");
@@ -1000,8 +1000,8 @@ const api = {
   async submitApplication(application) {
     const user = state.user;
     if (!user || !db) throw new Error("Сначала войдите через Google.");
-    if (state.profile?.role !== "player") {
-      throw new Error("Заявку может подать только игрок.");
+    if (!["player", "master", "owner"].includes(state.profile?.role)) {
+      throw new Error("Не удалось подтвердить роль аккаунта.");
     }
     const field = (value, maxLength) => String(value ?? "").trim().slice(0, maxLength);
     const name = field(application.name, 80);
