@@ -50,35 +50,37 @@ service cloud.firestore {
     match /applications/{uid} {
       allow get: if own(uid) || isMaster();
       allow list: if isMaster();
-      allow create: if own(uid) &&
-        request.resource.data.applicantUid == uid &&
-        request.resource.data.submittedBy == uid &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.squadName is string &&
-        request.resource.data.callSign is string &&
-        request.resource.data.members is list &&
-        request.resource.data.members.size() > 0 &&
-        request.resource.data.members.size() <= 8 &&
-        request.resource.data.keys().hasOnly([
-          'applicantUid', 'submittedBy', 'squadName', 'callSign', 'members',
-          'status', 'decisionReason', 'submittedAt', 'updatedAt'
-        ]) &&
-        get(userPath(uid)).data.role == 'player' &&
-        get(userPath(uid)).data.status in ['visitor'];
+      // Only masters write the owner index alongside the public roster.
+      // The original single-squad world predates this index.
+      function unassigned(world) {
+        return 'squadOwners' in world
+          ? !(uid in world.squadOwners)
+          : world.squads.size() == 0 ||
+            (world.squads.size() == 1 && world.squads[0].get('ownerUid', '') != uid);
+      }
+      function canSubmit() {
+        let worldPath = /databases/$(database)/documents/public/world;
+        let data = request.resource.data;
+        return own(uid) && role() == 'player' &&
+          get(userPath(uid)).data.status in ['visitor', 'active'] &&
+          (!exists(worldPath) || unassigned(get(worldPath).data)) &&
+          data.applicantUid == uid && data.submittedBy == uid &&
+          data.status == 'pending' && data.decisionReason == '' &&
+          data.squadName is string && data.callSign is string &&
+          data.members is list && data.members.size() > 0 && data.members.size() <= 8 &&
+          data.keys().hasOnly([
+            'applicantUid', 'submittedBy', 'squadName', 'callSign', 'members',
+            'status', 'decisionReason', 'submittedAt', 'updatedAt'
+          ]);
+      }
+      allow create: if canSubmit();
       allow update: if (isMaster() &&
         request.resource.data.applicantUid == resource.data.applicantUid &&
         request.resource.data.status in ['approved', 'rejected'] &&
         request.resource.data.reviewedBy == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status', 'decisionReason', 'reviewedBy', 'reviewedAt', 'updatedAt'
-        ])) || (own(uid) &&
-        resource.data.status == 'rejected' &&
-        request.resource.data.applicantUid == uid &&
-        request.resource.data.submittedBy == uid &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'squadName', 'callSign', 'members', 'status', 'submittedAt', 'updatedAt', 'submittedBy', 'decisionReason'
-        ]));
+        ])) || (resource.data.status in ['rejected', 'approved'] && canSubmit());
       allow delete: if isMaster();
     }
 

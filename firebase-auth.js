@@ -171,6 +171,11 @@ function restoredTurnWorld(before, current) {
   return result;
 }
 
+// Firestore rules cannot project a list of squad maps onto ownerUid.
+function squadOwners(squads) {
+  return [...new Set(squads.map(s => s?.ownerUid).filter(Boolean))];
+}
+
 function worldDocument(world) {
   const squads = Array.isArray(world?.squads) ? world.squads : null;
   const map = world?.map;
@@ -183,7 +188,7 @@ function worldDocument(world) {
   if (new Blob([JSON.stringify(data)]).size > 850000) {
     throw new Error("Общая карта слишком большая для одной записи. Уменьшите число объектов или разделите их.");
   }
-  return { ...data, version: 1, updatedBy: state.user.uid, updatedAt: serverTimestamp() };
+  return { ...data, squadOwners: squadOwners(squads), version: 1, updatedBy: state.user.uid, updatedAt: serverTimestamp() };
 }
 
 function comparablePublicMap(map) {
@@ -748,7 +753,7 @@ const api = {
       if(nextOwner)updated.ownerUid=nextOwner;else delete updated.ownerUid;
       if(create)squads.push(updated);else squads[index]=updated;
       if(new Blob([JSON.stringify({...world,squads})]).size>850000)throw new Error("Общая база заполнена. Сократите старые описания.");
-      tx.update(ref,{squads,updatedBy:master,updatedAt:serverTimestamp()});
+      tx.update(ref,{squads,squadOwners:squadOwners(squads),updatedBy:master,updatedAt:serverTimestamp()});
       if(oldOwner&&oldOwner!==nextOwner){const other=squads.find(s=>s.ownerUid===oldOwner);tx.update(doc(db,"users",oldOwner),{status:other?"active":"visitor",squadId:other?String(other.id):"",updatedBy:master,updatedAt:serverTimestamp()});}
       if(app){tx.update(appRef,{status:"approved",decisionReason:"",reviewedBy:master,reviewedAt:serverTimestamp(),updatedAt:serverTimestamp()});tx.update(doc(db,"users",nextOwner),{status:"active",squadId:String(id),updatedBy:master,updatedAt:serverTimestamp()});}
       return updated;
@@ -807,7 +812,7 @@ const api = {
       const zones = map.zones.filter(z => !(z?.t === "terr" && z.squadId != null && String(z.squadId) === String(squadId)));
       const mapJson = zones.length === map.zones.length ? world.mapJson : JSON.stringify({ ...map, zones });
       writeTurnSave(tx, index.exists() ? index.data() : {}, world, clock.data(), "squad-delete", saveId);
-      tx.update(worldRef, { squads, mapJson, updatedBy: master, updatedAt: serverTimestamp() });
+      tx.update(worldRef, { squads, squadOwners: squadOwners(squads), mapJson, updatedBy: master, updatedAt: serverTimestamp() });
       if (squad.ownerUid) {
         const other = squads.find(s => s?.ownerUid === squad.ownerUid);
         tx.update(doc(db, "users", squad.ownerUid), {
@@ -945,7 +950,7 @@ const api = {
       const restoredWorld = restoredTurnWorld(value.before, world.data());
       writeTurnSave(tx,manifest,world.data(),current,"restore",safetyId);
       const restored = { ...normalizeGameClock(value.clock), revision: nextClockRevision(current) };
-      tx.update(worldRef,{...restoredWorld,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.update(worldRef,{...restoredWorld,squadOwners:squadOwners(restoredWorld.squads),updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.set(clockRef,{...restored,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.delete(doc(db,"public","turnUndo"));
       return {clock:restored,squads:restoredWorld.squads,mapJson:restoredWorld.mapJson};
@@ -986,7 +991,7 @@ const api = {
       if (!saved.clock) throw new Error("Сохранение повреждено.");
       const restoredWorld = restoredTurnWorld(saved.before, world.data());
       const restored = { ...normalizeGameClock(saved.clock), revision: nextClockRevision(current) };
-      tx.update(worldRef,{...restoredWorld,updatedBy:state.user.uid,updatedAt:serverTimestamp()});
+      tx.update(worldRef,{...restoredWorld,squadOwners:squadOwners(restoredWorld.squads),updatedBy:state.user.uid,updatedAt:serverTimestamp()});
       tx.set(clockRef,{...restored,updatedBy:state.user.uid,updatedAt:serverTimestamp()});tx.delete(undoRef);
       return {clock:restored,squads:restoredWorld.squads};
     });
@@ -994,8 +999,8 @@ const api = {
   async submitApplication(application) {
     const user = state.user;
     if (!user || !db) throw new Error("Сначала войдите через Google.");
-    if ((state.profile && state.profile.status === "active") || state.application?.status === "pending") {
-      throw new Error("Заявка уже отправлена или доступ уже одобрен.");
+    if (state.profile?.role !== "player") {
+      throw new Error("Заявку может подать только игрок.");
     }
     const field = (value, maxLength) => String(value ?? "").trim().slice(0, maxLength);
     const name = field(application.name, 80);
@@ -1015,17 +1020,21 @@ const api = {
       if (!Number.isInteger(age) || age < 0 || age > 130) throw new Error("Укажите возраст от 1 до 130 лет или оставьте поле пустым.");
       return { n, bio, age, sex: field(member?.sex, 40), spec: field(member?.spec, 100), inv: field(member?.inv, 2000) };
     });
-    await setDoc(doc(db, "applications", user.uid), {
-      applicantUid: user.uid,
-      submittedBy: user.uid,
-      squadName: name,
-      callSign,
-      members,
-      status: "pending",
-      decisionReason: "",
-      submittedAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    }, { merge: true });
+    const appRef = doc(db, "applications", user.uid);
+    // Re-read both records on every retry, including concurrent submissions
+    // in other tabs and assignments made while the form was open.
+    await runTransaction(db, async tx => {
+      const current = (await tx.get(appRef)).data();
+      if (current?.status === "pending") throw new Error("Ваша заявка уже на рассмотрении.");
+      const world = (await tx.get(doc(db, "public", "world"))).data();
+      if (world && !Array.isArray(world.squads)) throw new Error("Не удалось проверить отряды. Обновите страницу.");
+      if (world?.squads.some(s => s?.ownerUid === user.uid)) throw new Error("За вами уже закреплён отряд.");
+      if (state.user?.uid !== user.uid) throw new Error("Аккаунт изменился. Откройте регистрацию заново.");
+      tx.set(appRef, {
+        applicantUid: user.uid, submittedBy: user.uid, squadName: name, callSign, members,
+        status: "pending", decisionReason: "", submittedAt: serverTimestamp(), updatedAt: serverTimestamp()
+      });
+    });
   },
   wallEntries() { return wallEntries.slice().sort((a, b) => {
     const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
@@ -1382,7 +1391,7 @@ const api = {
       }
 
       if (new Blob([JSON.stringify({...world, squads})]).size > 850000) throw new Error("Общая база заполнена. Сократите старые описания.");
-      transaction.update(worldRef, { squads, updatedBy: masterUid, updatedAt: serverTimestamp() });
+      transaction.update(worldRef, { squads, squadOwners: squadOwners(squads), updatedBy: masterUid, updatedAt: serverTimestamp() });
       transaction.update(appRef, {
         status: "approved", decisionReason: "", reviewedBy: masterUid,
         reviewedAt: serverTimestamp(), updatedAt: serverTimestamp()
@@ -1412,7 +1421,7 @@ const api = {
       delete releasedSquad.ownerUid;
       squads[index] = releasedSquad;
       const otherSquad = squads.find((squad) => squad?.ownerUid === expectedOwnerUid);
-      transaction.update(worldRef, { squads, updatedBy: masterUid, updatedAt: serverTimestamp() });
+      transaction.update(worldRef, { squads, squadOwners: squadOwners(squads), updatedBy: masterUid, updatedAt: serverTimestamp() });
       transaction.update(doc(db, "users", expectedOwnerUid), {
         status: otherSquad ? "active" : "visitor",
         squadId: otherSquad ? String(otherSquad.id) : "",

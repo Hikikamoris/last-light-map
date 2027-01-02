@@ -199,7 +199,7 @@ nav a,.tabs button{font-size:13px}.st{font-size:11px}button.pr:hover{filter:brig
 </head><body>
 <header>
  <div class="logo"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v3M14 3v3M7 9a5 5 0 0110 0v8H7zM9 21h6M12 11v4"/></svg><span aria-label="Divide et Impera Последний рассвет"><span class="project-wordmark">Divide et Impera</span> <small>Последний рассвет</small></span></div>
- <nav id="nav"><a href="#map">Карта</a><a href="#wall">Стена</a><a href="#state">Отряд</a><a href="#rules">Правила и механики</a><a href="#editor" id="edlink" style="display:none">Редактор карты</a><a href="#marker-studio" id="markerlink" style="display:none">Редактор значков</a><a href="#admin" id="admlink" style="display:none"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg> Мастер</a></nav>
+ <nav id="nav"><a href="#map">Карта</a><a href="#wall">Стена</a><a href="#state">Отряд</a><a id="registration-tab" href="#registration">Регистрация</a><a href="#rules">Правила и механики</a><a href="#editor" id="edlink" style="display:none">Редактор карты</a><a href="#marker-studio" id="markerlink" style="display:none">Редактор значков</a><a href="#admin" id="admlink" style="display:none"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg> Мастер</a></nav>
  <div class="sp"></div><span class="gold" id="clock"></span>
  <button class="hb" id="bell" title="Уведомления"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4"/></svg></button><button class="hb" id="prof"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg> Профиль</button>
 </header>
@@ -222,6 +222,7 @@ nav a,.tabs button{font-size:13px}.st{font-size:11px}button.pr:hover{filter:brig
   <div class="fab"><button id="b-leg" class="on" title="Легенда"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button></div>
  </section>
  <section class="view" id="v-wall"><div class="wrap" id="wall"></div></section>
+ <section class="view" id="v-registration"><div class="wrap" id="registration"></div></section>
  <section class="view" id="v-state"><div class="wrap" id="state"></div></section>
  <section class="view" id="v-rules"><div class="wrap" id="rules"></div></section>
  <section class="view" id="v-admin"><div class="wrap" id="adm"></div></section>
@@ -351,11 +352,11 @@ function clearSignInPending(){signInPendingInPage=false;try{sessionStorage.remov
 function beginGoogleSignIn(e){if(signInInProgress)return;signInInProgress=true;var button=e&&e.currentTarget;if(button){button.disabled=true;button.setAttribute('aria-busy','true')}signInPendingInPage=true;try{sessionStorage.setItem(SIGNIN_PENDING_KEY,String(Date.now()))}catch(e){}if(!window.LLAuth){clearSignInPending();signInInProgress=false;if(button){button.disabled=false;button.removeAttribute('aria-busy')}toast('Сервис входа ещё загружается. Попробуйте снова через секунду.','error');return}window.LLAuth.signIn().then(function(user){if(user){clearSignInPending();scheduleSignInSuccess(user)}}).catch(function(e){clearSignInPending();authMessage(e)}).finally(function(){signInInProgress=false;if(button&&button.isConnected){button.disabled=false;button.removeAttribute('aria-busy')}})}
 function takeSignInPending(){var pending=signInPendingInPage;signInPendingInPage=false;try{var started=Number(sessionStorage.getItem(SIGNIN_PENDING_KEY)||0);sessionStorage.removeItem(SIGNIN_PENDING_KEY);if(started&&Date.now()-started<600000)pending=true}catch(e){}return pending}
 function hideSignInSuccess(){var box=$('signin-success');if(!box)return;box.classList.remove('on');box.setAttribute('aria-hidden','true');clearTimeout(signInSuccessTimer)}
-function showSignInSuccess(user){var box=$('signin-success');if(!box)return;var name=$('signin-success-name'),message=$('signin-success-message');if(name)name.textContent=user&&user.displayName?user.displayName:'Аккаунт Divide et Impera Последний рассвет';if(message)message.textContent=isMaster()?'Вход выполнен. Панель мастера доступна в меню.':isActivePlayer()?'Вход выполнен. Доступ к отряду подтверждён.':LLAuthState.application&&LLAuthState.application.status==='pending'?'Вход выполнен. Заявка на отряд ожидает решения мастера.':'Вход выполнен. Можно смотреть карту, стену и правила или подать заявку на отряд.';box.classList.add('on');box.setAttribute('aria-hidden','false');clearTimeout(signInSuccessTimer);signInSuccessTimer=setTimeout(hideSignInSuccess,4800);var b=$('signin-success-continue');if(b)b.focus()}
+function showSignInSuccess(user){var box=$('signin-success');if(!box)return;var name=$('signin-success-name'),message=$('signin-success-message');if(name)name.textContent=user&&user.displayName?user.displayName:'Аккаунт Divide et Impera Последний рассвет';if(message)message.textContent=isMaster()?'Вход выполнен. Панель мастера доступна в меню.':isActivePlayer()&&worldCloudExists&&ok(me())?'Вход выполнен. Доступ к отряду подтверждён.':LLAuthState.application&&LLAuthState.application.status==='pending'?'Вход выполнен. Заявка на отряд ожидает решения мастера.':'Вход выполнен. Можно смотреть карту, стену и правила или подать заявку на отряд.';box.classList.add('on');box.setAttribute('aria-hidden','false');clearTimeout(signInSuccessTimer);signInSuccessTimer=setTimeout(hideSignInSuccess,4800);var b=$('signin-success-continue');if(b)b.focus()}
 function scheduleSignInSuccess(user){var uid=user&&user.uid||'';if(signInSuccessScheduled||uid&&uid===lastSignInSuccessUid&&Date.now()-lastSignInSuccessAt<1800)return;signInSuccessScheduled=true;setTimeout(function(){showSignInSuccess(user);lastSignInSuccessUid=uid;lastSignInSuccessAt=Date.now();signInSuccessScheduled=false},450)}
 function setupSignInSuccess(){var box=$('signin-success'),close=$('signin-success-close'),next=$('signin-success-continue');if(close)close.onclick=hideSignInSuccess;if(next)next.onclick=hideSignInSuccess;if(box)box.onclick=function(e){if(e.target===box)hideSignInSuccess()};document.addEventListener('keydown',function(e){if(e.key==='Escape'&&box&&box.classList.contains('on'))hideSignInSuccess()})}
 function refreshAuthUi(){if(currentView==='editor'&&mapDraftActive&&isMaster()&&mapDraftOwner!==currentMapDraftOwner()){endMapDraft();beginMapDraft();UND=[];RED=[];SELO=null;if(EM)refresh()}go();if(!location.hash||location.hash==='#map')drawLeg();if(location.hash==='#state')rState();if(location.hash==='#wall')rWall();if(location.hash==='#admin'&&isMaster())rAdm()}
-setupSignInSuccess();window.addEventListener('ll:auth-state',function(e){LLAuthState=e.detail||LLAuthState;if(clockEditor&&clockEditor.owner!==visibleClockOwner())clockEditor=null;var user=LLAuthState.user,uid=user?user.uid:'';if(uid!==LLAuthUID){RD=null;LLAuthUID=uid}if(user&&takeSignInPending())scheduleSignInSuccess(user);refreshAuthUi()});
+setupSignInSuccess();window.addEventListener('ll:auth-state',function(e){LLAuthState=e.detail||LLAuthState;if(clockEditor&&clockEditor.owner!==visibleClockOwner())clockEditor=null;var user=LLAuthState.user,uid=user?user.uid:'';if(RD?.sent&&RD.sentForApplication!==LLAuthState.application)RD=null;if(uid!==LLAuthUID){$('registration').replaceChildren();RD=null;LLAuthUID=uid}if(user&&takeSignInPending())scheduleSignInSuccess(user);refreshAuthUi()});
 var MAP_KEYS=['lines','zones','labels','pts','zoneTypes'],MAP_DRAFT_KEY='lastlight_map_draft',mapDraftActive=false,mapDraftDirty=false,mapDraftSession=0,mapPublishInFlight=false,mapPublishedSnapshot=null,mapDraftSnapshot=null,currentView='',worldSyncReady=false,worldCloudExists=false,worldLocalBackupAvailable=false,pendingCloudMap=null;try{worldLocalBackupAvailable=!!localStorage.getItem('lastlight_before_shared_world')}catch(e){}
 function copyMapState(o){var r={};MAP_KEYS.forEach(function(k){r[k]=JSON.parse(JSON.stringify(Array.isArray(o&&o[k])?o[k]:[]));if(k==='lines')r[k]=r[k].filter(function(l){return l&&['river','road','route'].indexOf(l.t)!==-1})});return r}
 function applyMapState(o){MAP_KEYS.forEach(function(k){D[k]=JSON.parse(JSON.stringify(o[k]||[]))});D.lines=D.lines.filter(function(l){return l&&['river','road','route'].indexOf(l.t)!==-1})}
@@ -454,7 +455,13 @@ function applyCloudWorld(v){
  if(different){if(!worldLocalBackupAvailable){try{localStorage.setItem('lastlight_before_shared_world',JSON.stringify(D));worldLocalBackupAvailable=true}catch(e){toast('Общая версия загрузилась, но прежнюю копию этого браузера сохранить не удалось.','error',9000)}}D.squads=cloud.squads;applyMapState(cloud.map);try{localStorage.setItem('lastlight',JSON.stringify(D))}catch(e){storageError(e)}redrawSyncedMap()}
  else{D.squads=cloud.squads;if(location.hash==='#admin'&&isMaster())rAdm()}
 }
-window.addEventListener('ll:world-data',function(e){applyCloudWorld(e.detail||null)});
+window.addEventListener('ll:world-data',function(e){applyCloudWorld(e.detail||null);
+ if(location.hash==='#registration'){
+  if(syncRegistrationTab())go();
+  else if(!$('squad-application-form')||!worldSyncReady)rReg(me());
+ }else syncRegistrationTab();
+ if(location.hash==='#state'&&$('registration-link'))rState();
+});
 async function publishCurrentWorld(){if(!worldSyncReady){toast('Общая база ещё подключается. Попробуйте через секунду.','error');return false}if(!window.LLAuth){toast('Сервис общей базы ещё загружается.','error');return false}try{var world=sharedWorldSnapshot();if(worldCloudExists)await window.LLAuth.saveWorld(world);else await window.LLAuth.initializeWorld(world);worldCloudExists=true;toast('Отряды и карта опубликованы для всех игроков.','ok',7500);return true}catch(e){authMessage(e);return false}}
 function saveSharedWorldAfterAdmin(){if(!worldCloudExists){toast('Изменение сохранено у вас. Чтобы оно стало общим, создатель проекта должен один раз нажать «Опубликовать текущие отряды и карту».','error',10000);return}if(!window.LLAuth){toast('Не удалось подключиться к общей базе. Изменение пока есть только в этом браузере.','error',9000);return}window.LLAuth.saveWorld(sharedWorldSnapshot()).then(function(){worldCloudExists=true;toast('Изменения отряда опубликованы для всех игроков.','ok')}).catch(function(e){authMessage(e)})}
 function toast(msg,type,ms){var el=$('save-toast');if(!el)return;el.textContent=msg;el.className='on '+(type||'');clearTimeout(window._llToastTimer);window._llToastTimer=setTimeout(function(){el.className=''},ms||6500)}
@@ -524,12 +531,26 @@ function me(){
 function updateSeasonMapVisuals(month){var m=Math.min(12,Math.max(1,Number(month)||3)),s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3,key=['spring','summer','autumn','winter'][s];['map','emap'].forEach(function(id){var el=$(id);if(!el||el.getAttribute('data-season')===key)return;el.classList.remove('season-spring','season-summer','season-autumn','season-winter');el.classList.add('season-'+key);el.setAttribute('data-season',key)})}
 function clock(){var g=GAME_CLOCK||legacyGameClock(),m=g.month,s=m>=3&&m<=5?0:m>=6&&m<=8?1:m>=9&&m<=11?2:3;updateSeasonMapVisuals(m);$('clock').textContent='Ход '+g.turn+' · Год '+g.year+' · '+g.day+' '+MONTHS[m-1]+' · '+SEASONS[s]}
 // навигация
-var V=['map','wall','state','rules','admin','editor','marker-studio'];var mapViewInitialized=false,mapLayoutTimer=0,editorLayoutTimer=0;
-function go(){var h=(location.hash||'#map').slice(1);if(V.indexOf(h)<0||((h==='admin'||h==='editor'||h==='marker-studio')&&!isMaster()))h='map';if(h==='editor'&&currentView!=='editor')beginMapDraft();if(currentView==='editor'&&h!=='editor'){clearTimeout(editorLayoutTimer);editorLayoutTimer=0;endMapDraft();if(typeof toggleMobileInspector==='function')toggleMobileInspector(false)}currentView=h;$('admlink').style.display=isMaster()?'inline-block':'none';$('edlink').style.display=isMaster()?'inline-block':'none';$('markerlink').style.display=isMaster()?'inline-block':'none';$('pop').classList.remove('on');
+var V=['map','wall','state','registration','rules','admin','editor','marker-studio'];var mapViewInitialized=false,mapLayoutTimer=0,editorLayoutTimer=0;
+function registrationPending(){
+ return LLAuthState.application?.status==='pending'||!!(RD?.sent&&RD.sentForApplication===LLAuthState.application);
+}
+function syncRegistrationTab(){
+ var hidden=isMaster()||!!(LLAuthState.user&&(registrationPending()||(worldCloudExists&&me())));
+ $('registration-tab').style.display=hidden?'none':'';
+ if(hidden)$('registration').replaceChildren();
+ return hidden;
+}
+function go(){var h=(location.hash||'#map').slice(1);
+ if(syncRegistrationTab()&&h==='registration'){
+  history.replaceState(history.state,'','#state');
+  h='state';
+ }
+ if(V.indexOf(h)<0||((h==='admin'||h==='editor'||h==='marker-studio')&&!isMaster()))h='map';if(h==='editor'&&currentView!=='editor')beginMapDraft();if(currentView==='editor'&&h!=='editor'){clearTimeout(editorLayoutTimer);editorLayoutTimer=0;endMapDraft();if(typeof toggleMobileInspector==='function')toggleMobileInspector(false)}currentView=h;$('admlink').style.display=isMaster()?'inline-block':'none';$('edlink').style.display=isMaster()?'inline-block':'none';$('markerlink').style.display=isMaster()?'inline-block':'none';$('pop').classList.remove('on');
  V.forEach(function(v){$('v-'+v).classList.toggle('on',v===h)});
  Array.prototype.forEach.call($('nav').children,function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+h)});
  if(h==='map')queueMapLayout();else{clearTimeout(mapLayoutTimer);mapLayoutTimer=0}
- if(h==='wall')rWall();if(h==='state')rState();if(h==='rules')rRules();if(h==='admin')rAdm();if(h==='editor')queueEditorLayout();if(h==='marker-studio'&&window.renderMarkerStudio)window.renderMarkerStudio()}
+ if(h==='wall')rWall();if(h==='state')rState();if(h==='registration')rReg(me());if(h==='rules')rRules();if(h==='admin')rAdm();if(h==='editor')queueEditorLayout();if(h==='marker-studio'&&window.renderMarkerStudio)window.renderMarkerStudio()}
 function queueMapLayout(){
  clearTimeout(mapLayoutTimer);
  mapLayoutTimer=setTimeout(function(){
@@ -665,7 +686,18 @@ var RES=[['👥','Бойцы','f'],['🍖','Еда','food'],['💧','Вода','
 var BLD={farm:['🌾','Ферма','+4 еды за ход',10],well:['💧','Колодец / фильтр','+4 воды за ход',10],shop:['🔧','Мастерская','+3 материала за ход',15],wall:['🧱','Стены и баррикады','+защита, +мораль',20]};
 function inc(s){var n=window.LLSquadDossier?LLSquadDossier.roster(s).length:(s.mem||[]).length;if(!n&&!(s.dossier||{}).rosterManaged)n=Math.max(0,Number(s.r.f)||0);var p={food:0,water:0,mats:0};if(Array.isArray((s.dossier||{}).buildings)){s.dossier.buildings.forEach(function(b){Object.keys(p).forEach(function(k){p[k]+=(Number(b[k])||0)*Math.max(1,Number(b.quantity)||1)})})}else{p.food=(s.b.farm||0)*4;p.water=(s.b.well||0)*4;p.mats=(s.b.shop||0)*3}return{food:p.food-n,water:p.water-n,mats:p.mats}}
 function rState(){var s=me(),h='<div class="eb">Управление отрядом</div><h1>Отряд</h1>';
- if((!isActivePlayer()&&!isMaster())||!ok(s)){rReg(s);return}
+ if((!isActivePlayer()&&!isMaster())||!ok(s)){
+  var pending=registrationPending();
+  var rejected=LLAuthState.application?.status==='rejected';
+  var title=pending?'Заявка на рассмотрении':rejected?'Заявку нужно доработать':'Как получить отряд';
+  var text=pending?'Мастер получил вашу заявку. После одобрения здесь появятся бойцы, снаряжение и приказы.':
+   rejected?'Откройте регистрацию, прочитайте комментарий мастера и отправьте исправленную заявку.':
+   (LLAuthState.user?'':'Войдите через Google. ')+'Во вкладке «Регистрация» укажите название отряда, опишите главу и бойцов и отправьте заявку мастеру. После одобрения здесь появится ваш отряд.';
+  var link='<a id="registration-link" href="#registration" style="color:var(--gd)">'+(rejected?'Исправить заявку':'Перейти к регистрации')+' →</a>';
+  if(!pending&&worldCloudExists&&s){title='Отряд закреплён';text='Проверяем доступ к отряду.';link=''}
+  $('state').innerHTML=h+'<div class="card" style="max-width:640px;margin-top:16px"><h3>'+title+'</h3><p style="color:var(--mu);line-height:1.6">'+text+'</p>'+(pending?'':link)+'</div>';
+  return;
+ }
  if(sub==='Приказы'){h+='<div class="tabs">'+SUBS.map(function(t){return'<button data-s="'+t+'" class="'+(t===sub?'on':'')+'">'+t+'</button>'}).join('')+'</div><div id="squad-orders"></div>';$('state').innerHTML=h;if(window.LLSquadOrders)window.LLSquadOrders.renderPlayer();return}
  h+='<div class="tabs">'+SUBS.map(function(t){return'<button data-s="'+t+'" class="'+(t===sub?'on':'')+'">'+t+(t==='Поселения'&&!s.set?' '+ico('lock',12):'')+'</button>'}).join('')+'</div><div class="card" style="max-width:700px">';
  var i=inc(s);
@@ -1094,16 +1126,16 @@ function applicationMemberForm(member,index){
   '</div>';
 }
 function rReg(s){
- var heading='<div class="eb">Управление отрядом</div><h1>Отряд</h1>';
+ var heading='<div class="eb">Заявка мастеру</div><h1>Регистрация</h1>';
  var app=LLAuthState.application;
  if(RD&&RD.sent&&RD.sentForApplication!==app)RD=null;
  function statusCard(title,message,action){
-  $('state').innerHTML=heading+'<div class="card" style="max-width:640px;margin-top:16px"><h3>'+
+  $('registration').innerHTML=heading+'<div class="card" style="max-width:640px;margin-top:16px"><h3>'+
    esc(title)+'</h3><p style="color:var(--mu);line-height:1.6">'+esc(message)+'</p>'+(action||'')+'</div>';
  }
  if(!LLAuthState.configured){statusCard('Регистрация скоро откроется','Пока доступны карта, стена и правила.');return}
  if(!LLAuthState.user){
-  statusCard('Войдите, чтобы подать заявку','После входа вы сможете описать персонажей и отправить заявку мастеру.',
+  statusCard('Войдите, чтобы подать заявку','Войдите через Google, чтобы создать игровой профиль. Затем заполните анкету отряда и отправьте её мастеру.',
    '<button class="pr" id="state-signin">Войти через Google</button>');
   $('state-signin').onclick=beginGoogleSignIn;return;
  }
@@ -1116,16 +1148,14 @@ function rReg(s){
   statusCard('Проверяем статус заявки',LLAuthState.error?'Не удалось проверить заявку. Черновик остаётся в этом браузере. Проверьте соединение и обновите страницу.':'Когда загрузится статус заявки, здесь откроется её актуальная версия.');
   return;
  }
- if((app&&app.status==='pending')||(!app&&s&&s.reg==='pending')||(RD&&RD.sent)){
-  statusCard('Заявка на рассмотрении','Заявка отправлена мастеру. Когда он закрепит отряд за вами, здесь появятся его состав и показатели.');
-  return;
+ if(!worldSyncReady){
+  statusCard('Проверяем отряды','Дождитесь подключения к общей карте. Если подключение прервалось, обновите страницу.');return;
  }
- if(isActivePlayer()||(app&&app.status==='approved')){
-  if(!worldSyncReady){
-   statusCard('Загружаем отряд','Подключаемся к общей карте и ищем ваш отряд.');
-  }else{
-   statusCard('Ожидается назначение отряда','Когда мастер закрепит отряд за вашим аккаунтом, здесь появятся его состав и показатели.');
-  }
+ if(worldCloudExists&&s){
+  statusCard('За вами уже закреплён отряд','Повторная регистрация не требуется.', '<a href="#state" style="color:var(--gd)">Открыть отряд →</a>');return;
+ }
+ if(app?.status==='pending'||RD?.sent){
+  statusCard('Заявка на рассмотрении','Заявка отправлена мастеру. Когда он закрепит отряд за вами, здесь появятся его состав и показатели.');
   return;
  }
  var rejected=app&&app.status==='rejected',legacyRejected=!app&&s&&s.reg==='rejected';
@@ -1159,7 +1189,7 @@ function rReg(s){
   '<button type="button" data-ract="madd" '+(RD.mem.length>=8?'disabled':'')+'>+ Добавить участника</button>'+
   '<button type="submit" class="pr" '+(RD.submitting?'disabled':'')+'>'+
   (RD.submitting?'Отправляем…':'Отправить заявку мастеру')+'</button></div></fieldset></form>';
- $('state').innerHTML=h;
+ $('registration').innerHTML=h;
  paintApplicationDraftCopies(RD);
 }
 function updateApplicationDraftField(draft,input){
@@ -1178,10 +1208,10 @@ function updateApplicationDraftField(draft,input){
  }
  return false;
 }
-$('state').addEventListener('input',function(e){
+$('registration').addEventListener('input',function(e){
  if(RD&&!RD.submitting&&e.target.closest('#squad-application-form')&&updateApplicationDraftField(RD,e.target))persistApplicationDraft(RD);
 });
-$('state').addEventListener('change',function(e){
+$('registration').addEventListener('change',function(e){
  if(e.target.id!=='application-draft-copies'||!RD||RD.sent||RD.submitting||RD.storageFailed)return;
  var copy=applicationDraftCopy(RD.uid,RD.base,e.target.value);
  if(copy){RD=copy;rememberOpenApplicationDraft(RD);rReg(me());$('application-draft-copies')?.focus()}
@@ -1191,7 +1221,7 @@ window.addEventListener('storage',function(e){
  if(!RD||RD.sent||RD.submitting||RD.uid!==applicationDraftUid())return;
  if(!e.key||e.key===APPLICATION_DRAFT_PREFIX+RD.uid||e.key.startsWith(applicationDraftPrefix(RD.uid)))paintApplicationDraftCopies(RD);
 });
-$('state').addEventListener('click',function(e){
+$('registration').addEventListener('click',function(e){
  var button=e.target.closest('[data-ract]');
  if(!button||!button.closest('#squad-application-form')||!RD||RD.submitting||RD.sent||RD.uid!==applicationDraftUid())return;
  var action=button.getAttribute('data-ract');
@@ -1200,7 +1230,7 @@ $('state').addEventListener('click',function(e){
   RD.mem.push(draftApplicationMember());
   persistApplicationDraft(RD);
   rReg(me());
-  var nameInput=$('state').querySelector('[data-rm="'+(RD.mem.length-1)+'.n"]');
+  var nameInput=$('registration').querySelector('[data-rm="'+(RD.mem.length-1)+'.n"]');
   if(nameInput)nameInput.focus();
  }
  if(action==='mdel'){
@@ -1210,12 +1240,12 @@ $('state').addEventListener('click',function(e){
    RD.mem.splice(index,1);
    persistApplicationDraft(RD);
    rReg(me());
-   var addButton=$('state').querySelector('[data-ract="madd"]');
+   var addButton=$('registration').querySelector('[data-ract="madd"]');
    if(addButton)addButton.focus();
   }
  }
 });
-$('state').addEventListener('submit',async function(e){
+$('registration').addEventListener('submit',async function(e){
  var form=e.target,draft=RD;
  if(form.id!=='squad-application-form')return;
  e.preventDefault();
@@ -1247,7 +1277,7 @@ $('state').addEventListener('submit',async function(e){
   }else{
    RD=null;
   }
-  if(location.hash==='#state')rState();
+  if(location.hash==='#registration'||location.hash==='#state')go();else syncRegistrationTab();
   toast('Заявка отправлена мастеру.','ok');
  }catch(error){
   if(RD!==draft)return;
@@ -1529,6 +1559,6 @@ document.addEventListener('keydown',function(e){if(location.hash!=='#editor'||!E
 drawFeat();
 L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
 clock();drawMap();drawLeg();go();
-</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=atlas-v14-motion2"></script><script src="./rp-social.js?v=atlas-v14-motion2"></script><script src="./squad-orders.js?v=20261212-directory-retry1"></script><script src="./atmosphere.js?v=20261120-map-detail1"></script><script src="./character-equipment.js?v=atlas-v14-motion2"></script><script src="./squad-dossier.js?v=20261207-audit-fixes4"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261214-settlement-retry1"></script>
+</script><script src="./order-tables.js?v=20261207-audit-fixes2"></script><script src="./order-articles.js?v=atlas-v14-motion2"></script><script src="./rp-social.js?v=atlas-v14-motion2"></script><script src="./squad-orders.js?v=20261212-directory-retry1"></script><script src="./atmosphere.js?v=registration1"></script><script src="./character-equipment.js?v=atlas-v14-motion2"></script><script src="./squad-dossier.js?v=20261207-audit-fixes4"></script><script src="./squad-settings.js?v=20261208-squad-territory1"></script><script src="./squad-development.js?v=20261214-settlement-retry1"></script>
 <script src="./squad-combat.js?v=20261207-audit-fixes4"></script><script src="./order-reference.js?v=20261207-audit-fixes2"></script><script src="./squad-economy.js?v=20261207-economy-save1"></script><script src="./rules-editor.js?v=20261214-rules-drafts1"></script>
-<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view2"></script><script type="module" src="./firebase-auth.js?v=atlas-v14-recon-access1"></script><script src="./mobile-navigation.js?v=atlas-v14-motion2"></script></body></html>
+<script src="./turn-saves.js?v=20261208-squad-territory1"></script><script src="./map-player-preview.js?v=20261210-player-view2"></script><script type="module" src="./firebase-auth.js?v=registration1"></script><script src="./mobile-navigation.js?v=atlas-v14-motion2"></script></body></html>

@@ -34,7 +34,7 @@
   }
   function update() {
     fit();
-    main.classList.toggle("atmosphere-on", /^(#wall|#state|#rules)$/.test(location.hash));
+    main.classList.toggle("atmosphere-on", /^(#wall|#state|#registration|#rules)$/.test(location.hash));
     clearTimeout(timer); timer = null;
     if (active() && current < 0) next(); else schedule();
   }

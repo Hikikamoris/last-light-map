@@ -25,7 +25,7 @@ function makeClient(deps, uid = 'master', role = 'master') {
   `)({}, deps, uid, role);
 }
 
-function fixture() {
+function fixture(uid='master',role='master') {
   const docs = new Map(Object.entries({
     [appRef]: structuredClone(original),
     [worldRef]: { squads: [{ id: 17, n: 'Свободный', npc: 1 }] },
@@ -44,6 +44,7 @@ function fixture() {
             assert.equal(writes.length, 0, 'reads before writes');
             return { exists: () => docs.has(ref), data: () => structuredClone(docs.get(ref)) };
           },
+          set: (ref, value) => writes.push([ref, value, true]),
           update: (ref, value) => writes.push([ref, value])
         });
         if (retry) {
@@ -52,11 +53,11 @@ function fixture() {
           docs.set(appRef, replacement);
           continue; // Firestore discards scheduled writes when it retries.
         }
-        for (const [ref, value] of writes) docs.set(ref, { ...docs.get(ref), ...structuredClone(value) });
+        for (const [ref, value, replace] of writes) docs.set(ref, { ...(replace ? {} : docs.get(ref)), ...structuredClone(value) });
         return result;
       }
     }
-  });
+  }, uid, role);
   return { api, docs, replaceOnRetry: app => { retry = app; } };
 }
 
@@ -139,4 +140,26 @@ test('Firestore emulator: a newly submitted application rejects a stale master a
     assert.equal((await getDoc(appDoc)).data().status, 'approved');
     assert.equal((await getDoc(doc(db, worldRef))).data().squads[0].ownerUid, 'player');
   } finally { await env.cleanup(); }
+});
+
+test('player can register after losing squad, including with a previous approval', async () => {
+  const {api,docs,replaceOnRetry}=fixture('player','player');
+  const draft={name:'Маяк',callSign:'Север',members:[{n:'Иван',bio:'Врач'}]};
+  const approved={...original,status:'approved',reviewedBy:'master'};
+  docs.set(appRef,approved);
+  docs.set(profileRef,{role:'player',status:'active',squadId:'old'});
+  docs.set(worldRef,{squads:[{id:17,ownerUid:'player'}]});
+  await assert.rejects(api.submitApplication(draft),/закреплён/);
+  docs.set(worldRef,{squads:[]});
+  replaceOnRetry(original);
+  await assert.rejects(api.submitApplication(draft),/на рассмотрении/);
+  assert.deepEqual(docs.get(appRef),original);
+  for(const previous of [approved,{...original,status:'rejected'},undefined]){
+    if(previous)docs.set(appRef,previous);else docs.delete(appRef);
+    await api.submitApplication(draft);
+    assert.equal(docs.get(appRef).status,'pending');
+    assert.equal(docs.get(appRef).reviewedBy,undefined);
+    assert.equal(docs.get(appRef).squadName,draft.name);
+    await assert.rejects(api.submitApplication(draft),/на рассмотрении/);
+  }
 });
